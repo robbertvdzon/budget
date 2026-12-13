@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../store'
+import { inBudget, TakeOver } from './Items'
 import { everyText, perMonth, recurring, type Recurring } from '../recurring'
 import { day, euro, euroExact, plural, today } from '../format'
 import { CategoryBadge, Empty } from '../ui'
@@ -8,10 +9,12 @@ import { CategoryBadge, Empty } from '../ui'
 export function Fixed() {
   const s = useStore()
   const [view, setView] = useState<'all' | 'rare'>('all')
+  const [takeOver, setTakeOver] = useState(false)
   const all = recurring(s)
   const shown = view === 'rare' ? all.filter((r) => r.every > 1) : all
   const total = all.reduce((sum, r) => sum + perMonth(r), 0)
   const rare = all.filter((r) => r.every > 1)
+  const missing = all.filter((r) => !inBudget(s, r)).length
   // Wat niet elke maand komt, verrast het meest: laat zien wat er de komende weken aankomt.
   const now = today()
   const soonLimit = new Date(Date.now() + 45 * 86_400_000).toISOString().slice(0, 10)
@@ -42,6 +45,12 @@ export function Fixed() {
             </p>
           </section>
 
+          {missing > 0 && (
+            <button className="button button-block" onClick={() => setTakeOver(true)}>
+              Zet {missing === all.length ? 'ze' : `de ${missing} nieuwe`} in het budget
+            </button>
+          )}
+
           {soon.length > 0 && (
             <section>
               <h2 className="section-title">Komt eraan</h2>
@@ -71,6 +80,7 @@ export function Fixed() {
           </p>
         </>
       )}
+      {takeOver && <TakeOver s={s} onClose={() => setTakeOver(false)} />}
     </div>
   )
 }

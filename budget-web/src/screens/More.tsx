@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { session } from '../api'
 import {
-  active, averages, byMerchant, categoryMap, deleteCategory, deleteRule, describeRule, reorderCategories, ruleMatches, saveBudgets,
+  active, averages, byMerchant, categoryMap, deleteCategory, deleteRule, describeRule, itemsByCategory, reorderCategories, ruleMatches, saveBudgets,
   saveCategory, saveRule, saveSettings, showToast, syncNow, UNKNOWN, updateAccount, useStore,
-  type Category, type Kind, type Rule, type RuleDraft, type State,
+  type Category, type Item, type Kind, type Rule, type RuleDraft, type State,
 } from '../store'
+import { recurring } from '../recurring'
+import { inBudget, ItemEditor, itemWhen, TakeOver } from './Items'
 import { ago, euro, euroExact, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
 import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
@@ -88,9 +90,25 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
 function Budgets({ s }: { s: State }) {
   const expense = s.categories.filter((c) => c.kind === 'EXPENSE')
   const average = averages(s)
-  const initial = () => Object.fromEntries(expense.map((c) => [c.id, { text: c.budget ? String(c.budget).replace('.', ',') : '', per: c.period }]))
-  const [form, setForm] = useState<Record<number, { text: string; per: 'M' | 'Y' }>>(initial)
-  useEffect(() => setForm(initial()), [s.rev])
+  const entryOf = (c: Category) => ({ text: c.budget ? String(c.budget).replace('.', ',') : '', per: c.period })
+  const [form, setForm] = useState<Record<number, { text: string; per: 'M' | 'Y' }>>(() => Object.fromEntries(expense.map((c) => [c.id, entryOf(c)])))
+  const [post, setPost] = useState<{ item?: Item; categoryId: number } | null>(null)
+  const [takeOver, setTakeOver] = useState<number | 'all' | null>(null)
+  // Na een wijziging ververst alleen wat op de server veranderd is; een bedrag dat je net hebt getypt blijft staan.
+  const stored = useRef(new Map(expense.map((c) => [c.id, `${c.budget}|${c.period}`])))
+  useEffect(() => setForm((old) => {
+    const next = { ...old }
+    for (const c of expense) {
+      const key = `${c.budget}|${c.period}`
+      if (stored.current.get(c.id) !== key || !next[c.id]) next[c.id] = entryOf(c)
+      stored.current.set(c.id, key)
+    }
+    return next
+  }), [s.rev])
+  const posts = itemsByCategory(s)
+  /** Wat de terugkerende posten van een categorie gemiddeld per maand kosten, in euro's. */
+  const postsMonthly = (c: Category) => (posts.get(c.id) ?? []).reduce((total, item) => total + (item.every > 0 ? item.amount / item.every : 0), 0)
+  const missing = recurring(s).filter((r) => !inBudget(s, r))
 
   const changed = expense.filter((c) => {
     const value = parseEuro(form[c.id]?.text ?? '') || null
@@ -98,11 +116,12 @@ function Budgets({ s }: { s: State }) {
   })
   const monthlyTotal = expense.reduce((sum, c) => {
     const value = parseEuro(form[c.id]?.text ?? '') ?? 0
-    return sum + (form[c.id]?.per === 'Y' ? value / 12 : value)
+    return sum + (form[c.id]?.per === 'Y' ? value / 12 : value) + postsMonthly(c)
   }, 0)
   const set = (id: number, patch: Partial<{ text: string; per: 'M' | 'Y' }>) => setForm((f) => ({ ...f, [id]: { ...f[id], ...patch } }))
   const suggestion = (c: Category, per: 'M' | 'Y') => {
-    const monthly = (average.byCat.get(c.id) ?? 0) / 100
+    // Wat al als post in het budget staat, hoeft niet nog eens in het maandbedrag.
+    const monthly = (average.byCat.get(c.id) ?? 0) / 100 - postsMonthly(c)
     return monthly > 0 ? roundUp(per === 'Y' ? monthly * 12 : monthly) : 0
   }
   const fillAll = () => setForm((f) => {
@@ -119,16 +138,24 @@ function Budgets({ s }: { s: State }) {
     <div className="page has-footer">
       <PageHeader title="Budgetten" backTo="#/meer" />
       <p className="muted">
-        Vul in wat je per categorie wilt uitgeven. Leeg laten mag: dan houdt de app die categorie wel bij, maar zonder grens.
+        Vul in wat je per categorie per maand wilt uitgeven. Een post is een bedrag dat in bepaalde maanden daar bovenop komt,
+        zoals een kwartaalnota, een jaarpremie of een vakantie. Leeg laten mag: dan houdt de app die categorie wel bij, maar zonder grens.
         {average.months > 0 && ` Het gemiddelde is berekend over de laatste ${plural(average.months, 'volle maand', 'volle maanden')}.`}
       </p>
-      {average.months > 0 && (
-        <button className="button" onClick={fillAll}>Vul lege budgetten met het gemiddelde</button>
-      )}
+      <div className="button-row button-row-left">
+        {average.months > 0 && <button className="button" onClick={fillAll}>Vul lege budgetten met het gemiddelde</button>}
+        {missing.length > 0 && (
+          <button className="button" onClick={() => setTakeOver('all')}>Neem {plural(missing.length, 'vaste last', 'vaste lasten')} over</button>
+        )}
+      </div>
       <div className="card list">
         {expense.map((c) => {
           const entry = form[c.id] ?? { text: '', per: c.period }
           const hint = suggestion(c, entry.per)
+          const times = entry.per === 'Y' ? 12 : 1
+          const usual = (average.byCat.get(c.id) ?? 0) * times
+          const inPosts = postsMonthly(c) * 100 * times
+          const usualText = `Gemiddeld ${euro(usual)} per ${entry.per === 'Y' ? 'jaar' : 'maand'}${inPosts > 0 ? `, waarvan ${euro(inPosts)} in posten` : ''}`
           return (
             <div key={c.id} className="row budget-edit">
               <CategoryBadge category={c} size={32} />
@@ -143,18 +170,36 @@ function Budgets({ s }: { s: State }) {
                 {entry.per === 'M' ? '/mnd' : '/jaar'}
               </button>
               {hint > 0 ? (
-                <button className="link budget-hint" onClick={() => set(c.id, { text: String(hint) })}>
-                  Gemiddeld {euro((average.byCat.get(c.id) ?? 0) * (entry.per === 'Y' ? 12 : 1))} per {entry.per === 'Y' ? 'jaar' : 'maand'} · neem {euro(hint * 100)}
-                </button>
-              ) : <span className="budget-hint muted">Nog geen uitgaven in deze categorie</span>}
+                <button className="link budget-hint" onClick={() => set(c.id, { text: String(hint) })}>{usualText} · neem {euro(hint * 100)}</button>
+              ) : <span className="budget-hint muted">{usual > 0 ? `${usualText}.` : 'Nog geen uitgaven in deze categorie'}</span>}
+              {c.sys !== UNKNOWN && (
+                <div className="budget-posts">
+                  {(posts.get(c.id) ?? []).map((item) => (
+                    <button key={item.id} className="post-line" onClick={() => setPost({ item, categoryId: c.id })}>
+                      <span>{item.name} <span className="muted">· {itemWhen(item)}</span></span>
+                      <span>{euro(Math.round(item.amount * 100))}</span>
+                    </button>
+                  ))}
+                  <div className="post-links">
+                    <button className="link" onClick={() => setPost({ categoryId: c.id })}>+ Post toevoegen</button>
+                    {missing.some((r) => r.categoryId === c.id) && (
+                      <button className="link" onClick={() => setTakeOver(c.id)}>
+                        Neem {plural(missing.filter((r) => r.categoryId === c.id).length, 'vaste last', 'vaste lasten')} over
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )
         })}
       </div>
       <div className="footer-bar">
-        <span>Samen <strong>{euro(monthlyTotal * 100)}</strong> per maand</span>
+        <span>Gemiddeld <strong>{euro(monthlyTotal * 100)}</strong> per maand</span>
         <button className="button button-primary" disabled={changed.length === 0 || s.busy > 0} onClick={save}>Opslaan</button>
       </div>
+      {post && <ItemEditor s={s} item={post.item} categoryId={post.categoryId} onClose={() => setPost(null)} />}
+      {takeOver !== null && <TakeOver s={s} categoryId={takeOver === 'all' ? undefined : takeOver} onClose={() => setTakeOver(null)} />}
     </div>
   )
 }

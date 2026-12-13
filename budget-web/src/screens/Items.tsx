@@ -1,0 +1,213 @@
+import { useState } from 'react'
+import { deleteItem, pickable, saveItems, type BudgetChange, type Item, type ItemDraft, type State } from '../store'
+import { everyText, perMonth, recurring, type Recurring } from '../recurring'
+import { euro, euroExact, monthName, monthShort, parseEuro, plural, today } from '../format'
+import { CategoryBadge, Icon, Sheet } from '../ui'
+
+const RHYTHMS = [
+  { every: 0, title: 'Eenmalig' },
+  { every: 1, title: 'Maand' },
+  { every: 3, title: 'Kwartaal' },
+  { every: 6, title: 'Halfjaar' },
+  { every: 12, title: 'Jaar' },
+]
+const monthOf = (index: number) => `2000-${String(index + 1).padStart(2, '0')}`
+
+/** Wanneer een post valt, in gewone woorden: "eenmalig in juli 2027", "elk kwartaal (jan, apr, jul, okt)". */
+export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
+  if (item.every === 0) return `eenmalig in ${monthName(item.start)}`
+  if (item.every === 1) return 'elke maand'
+  const first = Number(item.start.slice(5, 7)) - 1
+  if (item.every === 12) return `elk jaar in ${monthName(monthOf(first), false)}`
+  const months = Array.from({ length: 12 / item.every }, (_, i) => (first + i * item.every) % 12).sort((a, b) => a - b)
+  return `${everyText(item.every)} (${months.map((m) => monthShort(monthOf(m))).join(', ')})`
+}
+
+/** Eén post in een lijst; een tik opent hem om te wijzigen. */
+export function ItemRow({ s, item, showCategory = false, onEdit }: { s: State; item: Item; showCategory?: boolean; onEdit: (item: Item) => void }) {
+  const category = showCategory ? s.categories.find((c) => c.id === item.categoryId) : undefined
+  return (
+    <button className="row row-button" onClick={() => onEdit(item)}>
+      {category && <CategoryBadge category={category} />}
+      <span className="row-main">
+        <span className="row-title wrap">{item.name}</span>
+        <span className="row-sub">{itemWhen(item)}</span>
+      </span>
+      <span className="txn-value">{euroExact(Math.round(item.amount * 100))}</span>
+      <Icon name="right" size={16} />
+    </button>
+  )
+}
+
+/** Een post toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. */
+export function ItemEditor({ s, item, categoryId, month, onClose }: { s: State; item?: Item; categoryId?: number; month?: string; onClose: () => void }) {
+  const current = today().slice(0, 7)
+  const categories = s.categories.filter((c) => c.kind === 'EXPENSE' && (pickable(c) || c.id === item?.categoryId))
+  const [name, setName] = useState(item?.name ?? '')
+  const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : '')
+  const [every, setEvery] = useState(item?.every ?? 0)
+  const [category, setCategory] = useState(item?.categoryId ?? categoryId ?? categories[0]?.id ?? 0)
+  const [start, setStart] = useState(item?.start ?? month ?? current)
+  const amount = parseEuro(text)
+  const valid = name.trim().length > 0 && amount !== null && amount > 0 && category > 0
+  const year = Number(start.slice(0, 4))
+  const thisYear = Number(current.slice(0, 4))
+  const years = [...new Set([thisYear - 1, thisYear, thisYear + 1, thisYear + 2, year])].sort()
+  const draft: ItemDraft = { id: item?.id, categoryId: category, name: name.trim(), amount: amount ?? 0, every, start, merchantKey: item?.merchantKey ?? '' }
+  const save = async () => {
+    if (valid && await saveItems([draft], [], item ? 'Post gewijzigd.' : `${draft.name} staat in het budget.`)) onClose()
+  }
+  return (
+    <Sheet title={item ? 'Post wijzigen' : 'Post toevoegen'} onClose={onClose}>
+      <label className="field">
+        <span>Waarvoor</span>
+        <input value={name} maxLength={80} placeholder="Bijvoorbeeld zomervakantie of opstalverzekering" autoFocus={!item}
+          onChange={(event) => setName(event.target.value)} />
+      </label>
+      <div className="field-row">
+        <label className="field money">
+          <span>Bedrag per keer</span>
+          <span className="money-input">
+            <span aria-hidden="true">€</span>
+            <input inputMode="decimal" value={text} placeholder="0" onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => event.key === 'Enter' && save()} />
+          </span>
+        </label>
+        <label className="field">
+          <span>Categorie</span>
+          <select className="select" value={category} onChange={(event) => setCategory(Number(event.target.value))}>
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="field">
+        <span>Hoe vaak</span>
+        <div className="segmented segmented-wide">
+          {RHYTHMS.map((r) => <button key={r.every} className={every === r.every ? 'is-active' : ''} onClick={() => setEvery(r.every)}>{r.title}</button>)}
+        </div>
+      </div>
+      <div className="field">
+        <span>{every === 0 ? 'In welke maand' : every === 1 ? 'Vanaf' : 'Eerste keer in'}</span>
+        <div className="field-row">
+          <select className="select" value={start.slice(5, 7)} aria-label="Maand" onChange={(event) => setStart(`${start.slice(0, 4)}-${event.target.value}`)}>
+            {Array.from({ length: 12 }, (_, i) => <option key={i} value={String(i + 1).padStart(2, '0')}>{monthName(monthOf(i), false)}</option>)}
+          </select>
+          <select className="select" value={year} aria-label="Jaar" onChange={(event) => setStart(`${event.target.value}-${start.slice(5, 7)}`)}>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+      </div>
+      <p className="muted small">
+        {valid ? `${euroExact(Math.round(amount * 100))}, ${itemWhen({ every, start })}. ` : ''}
+        De post komt in zijn maand bovenop het maandbedrag van de categorie.
+      </p>
+      <div className="button-row">
+        {item && (
+          <button className="button button-danger" onClick={async () => {
+            if (await deleteItem(item.id)) onClose()
+          }}>
+            <Icon name="trash" size={16} /> Verwijderen
+          </button>
+        )}
+        <button className="button button-primary" disabled={!valid || s.busy > 0} onClick={save}>Opslaan</button>
+      </div>
+    </Sheet>
+  )
+}
+
+/** Staat deze herkende vaste last al als post in het budget? */
+export function inBudget(s: State, r: Recurring): boolean {
+  return s.items.some((item) => item.merchantKey === r.key && item.categoryId === r.categoryId && item.every === r.every
+    && Math.abs(item.amount * 100 - r.cents) <= r.cents * 0.15)
+}
+
+/** De herkende vaste last als post: de eerste maand waarin hij voorkwam bepaalt in welke maanden hij valt. */
+function draftOf(r: Recurring): ItemDraft {
+  const first = r.txns.reduce((earliest, t) => (t.ym < earliest ? t.ym : earliest), r.txns[0].ym)
+  return {
+    categoryId: r.categoryId, name: (r.label ? `${r.name} · ${r.label}` : r.name).slice(0, 80),
+    amount: Math.round(r.cents) / 100, every: r.every, start: first, merchantKey: r.key,
+  }
+}
+
+/**
+ * Herkende vaste lasten overnemen als posten in het budget. Ze zaten al in het gemiddelde waarop
+ * het maandbedrag is gebaseerd; daarom gaat dat bedrag standaard evenveel omlaag.
+ */
+export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: number; onClose: () => void }) {
+  const fresh = recurring(s).filter((r) => (categoryId === undefined || r.categoryId === categoryId) && !inBudget(s, r))
+  const [picked, setPicked] = useState(() => new Set(fresh.map((r) => r.id)))
+  const [lower, setLower] = useState(true)
+  const chosen = fresh.filter((r) => picked.has(r.id)).slice(0, 60)
+  const sections = s.categories.map((category) => ({ category, list: fresh.filter((r) => r.categoryId === category.id) })).filter((x) => x.list.length > 0)
+  // Per categorie het nieuwe vaste bedrag: wat er was, min wat nu als post in het budget komt.
+  const budgets: BudgetChange[] = []
+  for (const { category, list } of sections) {
+    if (!category.budget) continue
+    const monthly = list.filter((r) => picked.has(r.id)).reduce((sum, r) => sum + perMonth(r), 0) / 100
+    if (monthly <= 0) continue
+    const next = Math.max(0, Math.round(category.budget - (category.period === 'Y' ? monthly * 12 : monthly)))
+    budgets.push({ id: category.id, budget: next || null, period: category.period })
+  }
+  const toggle = (id: string) => setPicked((old) => {
+    const next = new Set(old)
+    if (!next.delete(id)) next.add(id)
+    return next
+  })
+  const save = async () => {
+    const lowered = lower ? budgets : []
+    const message = `${plural(chosen.length, 'post', 'posten')} in het budget gezet.${lowered.length > 0 ? ' Het maandbedrag is evenveel verlaagd.' : ''}`
+    if (await saveItems(chosen.map(draftOf), lowered, message)) onClose()
+  }
+  return (
+    <Sheet title="Vaste lasten in het budget" onClose={onClose}>
+      {fresh.length === 0 ? (
+        <p className="muted">Alle herkende vaste lasten staan al in het budget.</p>
+      ) : (
+        <>
+          <p className="sheet-sub">Kies wat je als post in het budget wilt. Elke post telt mee in de maanden waarin hij valt.</p>
+          {sections.map(({ category, list }) => (
+            <div key={category.id}>
+              {categoryId === undefined && (
+                <div className="fixed-head">
+                  <CategoryBadge category={category} size={26} />
+                  <span className="fixed-head-name">{category.name}</span>
+                </div>
+              )}
+              <div className="sheet-section">
+                {list.map((r) => (
+                  <label key={r.id} className="row check-row">
+                    <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} />
+                    <span className="row-main">
+                      <span className="row-title wrap">{r.name}{r.label && <span className="fixed-label"> · {r.label}</span>}</span>
+                      <span className="row-sub">{everyText(r.every)}{r.varying ? ' · wisselend bedrag' : ''}</span>
+                    </span>
+                    <span className="txn-value">{r.varying ? `± ${euro(r.cents)}` : euroExact(r.cents)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          {budgets.length > 0 && (
+            <label className="row check-row lower-row">
+              <input type="checkbox" checked={lower} onChange={() => setLower(!lower)} />
+              <span className="row-main">
+                <span className="row-title wrap">Maandbedrag evenveel verlagen</span>
+                <span className="row-sub full">
+                  Deze kosten zitten nu al in het bedrag dat je per maand hebt ingevuld. Laat dit aan staan, anders tellen ze dubbel.
+                  {budgets.length === 1 && ` Het wordt ${budgets[0].budget ? euro(budgets[0].budget * 100) : '€ 0'} per ${budgets[0].period === 'Y' ? 'jaar' : 'maand'}.`}
+                </span>
+              </span>
+            </label>
+          )}
+          <div className="button-row">
+            <button className="button" onClick={onClose}>Annuleren</button>
+            <button className="button button-primary" disabled={chosen.length === 0 || s.busy > 0} onClick={save}>
+              {plural(chosen.length, 'post', 'posten')} toevoegen
+            </button>
+          </div>
+        </>
+      )}
+    </Sheet>
+  )
+}

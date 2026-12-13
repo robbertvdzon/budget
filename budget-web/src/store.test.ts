@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveRules, plan, review, ruleMatches, siblingCategory, squash, tokens, type Category, type State, type Txn } from './store'
+import { deriveRules, itemDue, monthBudget, plan, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -55,7 +55,7 @@ describe('indelen: alleen wat de app niet herkent', () => {
   const state = (txns: Txn[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
-    categories, rules: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    categories, rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
     notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null): Txn => ({ ...txn(detail, cents, key), name: key, src, cat })
@@ -91,5 +91,37 @@ describe('indelen: alleen wat de app niet herkent', () => {
     // Zonder onderscheidend woord krijgen alleen deze betalingen een eigen keuze.
     const same = [pay('SHOP', 'Bestelling', -1000, 'N', 9), pay('SHOP', 'Bestelling', -2000, 'S', 1)]
     expect(plan(state(same), 'SHOP', [same[0]], 3)).toEqual({ items: [{ txns: [same[0].n], categoryId: 3 }], rules: [], how: 'manual' })
+  })
+})
+
+describe('posten in het budget', () => {
+  const category = (id: number, budget: number | null, period: 'M' | 'Y'): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, budget, period, sys: '' })
+  const item = (id: number, categoryId: number, amount: number, every: number, start: string): Item => ({ id, categoryId, name: `P${id}`, amount, every, start, merchantKey: '' })
+  let rev = 500
+  const state = (categories: Category[], items: Item[]): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], items, mixed: new Set(),
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+  })
+
+  it('weet in welke maanden een post valt', () => {
+    expect(['2026-06', '2026-07', '2026-08', '2027-07'].map((ym) => itemDue({ every: 0, start: '2026-07' }, ym))).toEqual([false, true, false, false])
+    expect(['2026-01', '2026-02', '2026-05', '2026-08', '2027-02'].map((ym) => itemDue({ every: 3, start: '2026-02' }, ym))).toEqual([false, true, true, true, true])
+    expect(['2026-03', '2027-03', '2027-04'].map((ym) => itemDue({ every: 12, start: '2026-03' }, ym))).toEqual([true, true, false])
+  })
+
+  it('telt posten in hun maand bij het maandbedrag op', () => {
+    const transport = category(1, 600, 'M')
+    const holiday = category(2, null, 'M')
+    const s = state([transport, holiday], [item(1, 1, 300, 3, '2026-01'), item(2, 2, 3000, 0, '2026-07'), item(3, 1, 58.5, 1, '2026-06')])
+    expect(['2026-01', '2026-02', '2026-07'].map((ym) => monthBudget(s, transport, ym))).toEqual([90000, 60000, 95850])
+    expect(['2026-06', '2026-07'].map((ym) => monthBudget(s, holiday, ym))).toEqual([0, 300000])
+    expect(planned(s, holiday, '2026-07')).toBe(300000)
+  })
+
+  it('rekent bij een jaarbudget de posten bij het jaar en spreidt de rest over de maanden', () => {
+    const trips = category(3, 1200, 'Y')
+    const s = state([trips], [item(1, 3, 2000, 0, '2026-07'), item(2, 3, 500, 0, '2027-02')])
+    expect([yearBudget(s, trips, '2026'), yearBudget(s, trips, '2027'), monthBudget(s, trips, '2026-07')]).toEqual([320000, 170000, 0])
+    expect([planned(s, trips, '2026-06'), planned(s, trips, '2026-07')]).toEqual([10000, 210000])
   })
 })

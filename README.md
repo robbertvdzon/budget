@@ -26,6 +26,11 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
   kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
   categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.
+- **Budget per maand** is het maandbedrag van een categorie plus de *posten* die in die maand vallen.
+  Een post is een bedrag met een ritme (eenmalig, elke maand, elk kwartaal, halfjaar of jaar) en een
+  eerste maand: een jaarpremie, een kwartaalnota of een vakantie. Herkende vaste lasten zijn met
+  één tik als post over te nemen; het maandbedrag gaat dan evenveel omlaag, zodat niets dubbel telt.
+  Het jaaroverzicht zet per maand naast elkaar wat er begroot en wat er uitgegeven is.
 - **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de
   waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
   niet kan indelen. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.

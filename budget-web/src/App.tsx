@@ -12,6 +12,7 @@ import { Overview } from './screens/Overview'
 import { Review } from './screens/Review'
 import { Transactions } from './screens/Transactions'
 import { TxnSheet } from './screens/TxnSheet'
+import { Year } from './screens/Year'
 
 type Phase = { name: 'starting' } | { name: 'login'; clientId: string; error?: string } | { name: 'app'; preview: boolean } | { name: 'down'; message: string }
 
@@ -105,7 +106,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const month = route.query.get('m') ?? today().slice(0, 7)
   const open = review(s).open
   const tabs = [
-    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' },
+    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' || section === 'jaar' },
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
     { href: '#/vast', icon: 'repeat', label: 'Vaste lasten', active: section === 'vast' },
@@ -116,6 +117,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   else if (section === 'betalingen') screen = <Transactions route={route} />
   else if (section === 'categorie') screen = <CategoryDetail id={Number(route.path[1])} month={month} />
   else if (section === 'vast') screen = <Fixed />
+  else if (section === 'jaar') screen = <Year year={route.query.get('j') ?? today().slice(0, 4)} />
   else if (section === 'meer') screen = <More page={route.path[1] ?? ''} preview={preview} />
   else screen = <Overview month={month} />
 

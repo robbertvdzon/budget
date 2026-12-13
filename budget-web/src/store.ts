@@ -50,6 +50,21 @@ export interface Rule {
   createdBy: string
   merchantOnly: boolean
 }
+/** Een post in het budget: een bedrag dat in bepaalde maanden bovenop het maandbedrag van de categorie komt. */
+export interface Item {
+  id: number
+  categoryId: number
+  name: string
+  /** Bedrag per keer, in euro's. */
+  amount: number
+  /** Om de hoeveel maanden de post terugkomt (1, 3, 6 of 12); 0 = eenmalig. */
+  every: number
+  /** De eerste of enige maand, als "2026-07". */
+  start: string
+  /** De tegenpartij waar de post van is overgenomen; leeg bij een eigen post. */
+  merchantKey: string
+}
+export type ItemDraft = Omit<Item, 'id'> & { id?: number }
 export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number }
 export interface Account {
   id: string
@@ -92,6 +107,7 @@ export interface State {
   accounts: Account[]
   categories: Category[]
   rules: Rule[]
+  items: Item[]
   mixed: Set<string>
   settings: Settings
   lastSync: string | null
@@ -110,6 +126,7 @@ interface Meta {
   accounts: Account[]
   categories: Category[]
   rules: Rule[]
+  items?: Item[]
   mixed: string[]
   settings: Settings
   lastSync: string | null
@@ -139,7 +156,7 @@ function parse(row: Row): Txn {
 }
 
 let state: State = {
-  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [],
+  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], items: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
   notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
 }
@@ -159,7 +176,7 @@ export function useStore(): State {
 
 function metaPatch(meta: Meta): Partial<State> {
   return {
-    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
+    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules, items: meta.items ?? [],
     mixed: new Set(meta.mixed), settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
@@ -261,6 +278,11 @@ export const deleteCategory = (id: number, moveTo: number | null) =>
 export const reorderCategories = (ids: number[]) => change('/categories/order', { ids })
 export const saveBudgets = (budgets: { id: number; budget: number | null; period: 'M' | 'Y' }[], message?: string) =>
   change('/budgets', { budgets }, message)
+export type BudgetChange = { id: number; budget: number | null; period: 'M' | 'Y' }
+/** Bewaart posten in het budget; [budgets] past in dezelfde stap een maandbedrag aan, zodat één keer ongedaan maken volstaat. */
+export const saveItems = (items: ItemDraft[], budgets: BudgetChange[] = [], message = 'Post opgeslagen.') =>
+  change('/items', { items, budgets }, message)
+export const deleteItem = (id: number) => change(`/items/${id}`, undefined, 'Post verwijderd.', 'DELETE')
 export const updateAccount = (id: string, label: string, included: boolean) => change(`/accounts/${id}`, { label, included })
 export const saveSettings = (values: Partial<Settings>) => change('/settings', values)
 
@@ -397,6 +419,45 @@ export function history(s: State, categoryId: number, until: string, size = 12):
     result.push({ ym, net: period(s, ym).byCat.get(categoryId)?.net ?? 0 })
   }
   return result
+}
+
+// ---------------------------------------------------------------- budget per maand
+
+const monthNumber = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1
+/** Valt deze post in maand [ym]? Eenmalig alleen in zijn eigen maand, anders om de zoveel maanden vanaf de start. */
+export function itemDue(item: Pick<Item, 'every' | 'start'>, ym: string): boolean {
+  const gap = monthNumber(ym) - monthNumber(item.start)
+  return item.every === 0 ? gap === 0 : gap >= 0 && gap % item.every === 0
+}
+export const itemsByCategory = derived((s) => {
+  const map = new Map<number, Item[]>()
+  for (const item of s.items) {
+    const list = map.get(item.categoryId)
+    if (list) list.push(item)
+    else map.set(item.categoryId, [item])
+  }
+  return map
+})
+/** De posten van een categorie die in [ym] vallen. */
+export const itemsDue = (s: State, categoryId: number, ym: string) => (itemsByCategory(s).get(categoryId) ?? []).filter((item) => itemDue(item, ym))
+const postsDue = (s: State, categoryId: number, ym: string) => itemsDue(s, categoryId, ym).reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
+
+/** Het budget van een categorie in één maand, in centen: het maandbedrag plus de posten van die maand. Bij een jaarbudget 0. */
+export function monthBudget(s: State, c: Category, ym: string): number {
+  if (c.kind !== 'EXPENSE' || c.period === 'Y') return 0
+  return Math.round((c.budget ?? 0) * 100) + postsDue(s, c.id, ym)
+}
+/** Het jaarbudget van een categorie, in centen: het jaarbedrag plus alle posten van dat jaar. Bij een maandbudget 0. */
+export function yearBudget(s: State, c: Category, year: string): number {
+  if (c.kind !== 'EXPENSE' || c.period !== 'Y') return 0
+  let total = Math.round((c.budget ?? 0) * 100)
+  for (let m = 1; m <= 12; m++) total += postsDue(s, c.id, `${year}-${String(m).padStart(2, '0')}`)
+  return total
+}
+/** Wat er in een maand begroot is: het maandbudget, of bij een jaarbudget een twaalfde deel plus de posten van die maand. */
+export function planned(s: State, c: Category, ym: string): number {
+  if (c.kind !== 'EXPENSE') return 0
+  return c.period === 'Y' ? Math.round(((c.budget ?? 0) * 100) / 12) + postsDue(s, c.id, ym) : monthBudget(s, c, ym)
 }
 
 // ---------------------------------------------------------------- zoeken en regels

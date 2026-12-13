@@ -181,4 +181,55 @@ class BudgetApiTest {
         assertTrue(post("/push/unsubscribe", device).path("ok").asBoolean())
         assertEquals(0, repo.subscriptions().size)
     }
+    @Test @Order(7)
+    fun `posten in het budget tellen mee in de maanden waarin ze vallen`() {
+        val ledger = get("/ledger")
+        val wonen = ledger.category("WONEN")
+        val vakantie = ledger.category("VAKANTIE")
+        val month = java.time.YearMonth.now()
+        fun status(body: Any) = rest.exchange("/api/v1/items", HttpMethod.POST,
+            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
+        fun item(category: Long, name: String, amount: Number, every: Int, start: String) =
+            mapOf("categoryId" to category, "name" to name, "amount" to amount, "every" to every, "start" to start)
+
+        // Een eenmalige post in een andere maand verandert het budget van deze maand niet.
+        val planned = post("/items", mapOf("items" to listOf(item(vakantie, "Zomervakantie", 3000, 0, month.plusMonths(7).toString()))))
+        val holiday = planned.path("meta").path("items").single()
+        assertEquals("Zomervakantie", holiday.path("name").asText())
+        assertEquals(0, holiday.path("every").asInt())
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertTrue(repo.notifications().none { it.title.contains("Vakantie") })
+
+        // Een maandelijkse post is het budget van de categorie, ook zonder vast maandbedrag; de hypotheek gaat daar ruim overheen.
+        val saved = post("/items", mapOf(
+            "items" to listOf(item(wonen, "  Hypotheek  ", 1000, 1, month.minusMonths(2).toString())),
+            "budgets" to listOf(mapOf("id" to vakantie, "budget" to 500, "period" to "Y"))))
+        assertEquals(2, saved.path("meta").path("items").size())
+        assertEquals("Hypotheek", saved.path("meta").path("items").first { it.path("categoryId").asLong() == wonen }.path("name").asText())
+        assertEquals(500, saved.path("meta").path("categories").first { it.path("id").asLong() == vakantie }.path("budget").asInt())
+        repo.clearAlert(month.toString(), wonen, 100)
+        repo.clearAlert(month.toString(), wonen, 90)
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertEquals(1, repo.notifications().count { it.kind == "OVER" && it.title.contains("Wonen") })
+
+        // Ongedaan maken draait de post en het aangepaste budget samen terug.
+        val undone = post("/undo", mapOf("token" to saved.path("undo").asText())).path("meta")
+        assertEquals(1, undone.path("items").size())
+        assertTrue(undone.path("categories").first { it.path("id").asLong() == vakantie }.path("budget").isNull)
+
+        // Wijzigen en verwijderen.
+        val id = holiday.path("id").asLong()
+        val changed = post("/items", mapOf("items" to listOf(item(vakantie, "Zomervakantie", 3500, 12, month.toString()) + mapOf("id" to id)))).path("meta").path("items").single()
+        assertEquals(3500, changed.path("amount").asInt())
+        assertEquals(12, changed.path("every").asInt())
+        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "", 10, 1, month.toString())))))
+        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Fout ritme", 10, 5, month.toString())))))
+        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Geen maand", 10, 1, "volgend jaar")))))
+        assertEquals(400, status(mapOf("items" to listOf(item(ledger.category("SALARIS"), "Bij inkomen", 10, 1, month.toString())))))
+        val removed = rest.exchange("/api/v1/items/$id", HttpMethod.DELETE, null, String::class.java)
+        assertTrue(removed.statusCode.is2xxSuccessful) { removed.body.orEmpty() }
+        assertEquals(0, mapper.readTree(removed.body).path("meta").path("items").size())
+        assertEquals(0, get("/ledger").path("items").size())
+    }
 }

@@ -81,16 +81,24 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
             message?.let(messages::add)
         }
 
-        val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE && it.budget != null && it.budget.signum() > 0 }
-        budgeted.forEach { c ->
+        // Het budget van een periode is het vaste bedrag van de categorie plus de posten die in die periode vallen.
+        val items = repo.items().groupBy { it.categoryId }
+        val yearMonths = (1..12).map { YearMonth.of(today.year, it) }
+        fun budgetOf(c: nl.vdzon.budget.ledger.Category): BigDecimal {
+            val periods = if (c.period == "Y") yearMonths else listOf(month)
+            val posts = items[c.id].orEmpty().fold(BigDecimal.ZERO) { sum, item -> sum + item.amount.multiply(BigDecimal(periods.count(item::due))) }
+            return (c.budget ?: BigDecimal.ZERO) + posts
+        }
+        val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE }.map { it to budgetOf(it) }.filter { (_, budget) -> budget.signum() > 0 }
+        budgeted.forEach { (c, budget) ->
             val yearly = c.period == "Y"
-            check(c.id, "${c.icon} ${c.name}".trim(), (if (yearly) thisYear else thisMonth)[c.id] ?: BigDecimal.ZERO, c.budget!!,
+            check(c.id, "${c.icon} ${c.name}".trim(), (if (yearly) thisYear else thisMonth)[c.id] ?: BigDecimal.ZERO, budget,
                 if (yearly) today.year.toString() else month.toString(), yearly)
         }
-        val monthly = budgeted.filter { it.period == "M" }
+        val monthly = budgeted.filter { (c, _) -> c.period == "M" }
         if (monthly.size > 1) {
-            val total = monthly.fold(BigDecimal.ZERO) { sum, c -> sum + c.budget!! }
-            val used = monthly.fold(BigDecimal.ZERO) { sum, c -> sum + (thisMonth[c.id] ?: BigDecimal.ZERO) }
+            val total = monthly.fold(BigDecimal.ZERO) { sum, (_, budget) -> sum + budget }
+            val used = monthly.fold(BigDecimal.ZERO) { sum, (c, _) -> sum + (thisMonth[c.id] ?: BigDecimal.ZERO) }
             if (used >= total) {
                 if (repo.markAlert(month.toString(), 0, 100) && notifyOver) messages += Message("OVER", "Het totale maandbudget is op",
                     "Samen ${euro(used)} uitgegeven van ${euro(total)} in $monthName.", "#/")

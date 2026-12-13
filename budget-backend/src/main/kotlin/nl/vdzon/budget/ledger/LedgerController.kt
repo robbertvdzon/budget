@@ -22,6 +22,7 @@ data class MixedRequest(val merchantKey: String = "", val mixed: Boolean = true)
 data class UndoRequest(val token: String = "")
 data class OrderRequest(val ids: List<Long> = emptyList())
 data class BudgetsRequest(val budgets: List<BudgetInput> = emptyList())
+data class ItemsRequest(val items: List<ItemInput> = emptyList(), val budgets: List<BudgetInput> = emptyList())
 data class AccountRequest(val label: String = "", val included: Boolean = true)
 data class ReadRequest(val upTo: Long = 0)
 data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", val auth: String = "", val device: String = "")
@@ -90,6 +91,16 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     @PostMapping("/budgets")
     fun budgets(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: BudgetsRequest): ResponseEntity<Mutation> {
         user(h); return private(ledger.saveBudgets(request.budgets))
+    }
+
+    @PostMapping("/items")
+    fun items(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: ItemsRequest): ResponseEntity<Mutation> {
+        user(h); return private(ledger.saveItems(request.items, request.budgets))
+    }
+
+    @DeleteMapping("/items/{id}")
+    fun deleteItem(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.deleteItem(id))
     }
 
     @PostMapping("/accounts/{id}")

@@ -321,6 +321,32 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .fixed-amount { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .fixed-label { font-weight: 500; color: var(--text-2); }
 
+/* ---------------------------------------------------------------- posten in het budget en het jaaroverzicht */
+.select { height: 46px; width: 100%; min-width: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; font-size: 16px; color: var(--text); }
+.check-row { cursor: pointer; }
+.check-row input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
+.lower-row { align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; margin-top: 6px; }
+.button-row-left { justify-content: flex-start; }
+.budget-posts { flex-basis: 100%; padding-left: 40px; display: flex; flex-direction: column; gap: 2px; }
+.post-line { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; width: 100%; border: 0; background: none; padding: 5px 0; text-align: left; font-size: 14.5px; }
+.post-line:hover { text-decoration: underline; }
+.post-line > span:last-child { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.post-links { display: flex; gap: 4px 18px; flex-wrap: wrap; font-size: 13.5px; padding-top: 2px; }
+.chart-col { position: relative; }
+.chart-tick { position: absolute; left: 0; right: 0; border-top: 2px solid var(--text-3); pointer-events: none; }
+.plan-bar { position: absolute; left: 10%; right: 10%; bottom: 0; border-radius: 4px 4px 0 0; background: var(--bar-rest); }
+.spent-bar { position: absolute; left: 34%; right: 34%; bottom: 0; border-radius: 3px 3px 0 0; background: var(--meter-ok); }
+.plan-col.is-selected { background: var(--surface-2); }
+.legend-box { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.legend-box.is-plan { background: var(--bar-rest); }
+.legend-box.is-spent { background: var(--meter-ok); }
+.year-row { align-items: flex-start; }
+.year-row.is-current .year-month { color: var(--accent-strong); }
+.year-month { flex: none; width: 36px; padding-top: 1px; font-weight: 700; color: var(--text-2); }
+.year-more { font-size: 13.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.year-row .row-title { white-space: normal; }
+.txn-value.is-over { color: var(--over-text); }
+
 /* ---------------------------------------------------------------- vensters */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(10, 14, 20, 0.45); display: flex; align-items: flex-end; justify-content: center; animation: fade 0.15s; }
 .sheet {

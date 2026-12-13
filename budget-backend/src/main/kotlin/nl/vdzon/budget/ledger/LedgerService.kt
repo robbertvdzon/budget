@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
+import java.time.YearMonth
 import java.util.UUID
 
 data class AssignItem(val merchantKey: String? = null, val txns: List<Long>? = null, val categoryId: Long? = null)
@@ -18,6 +19,8 @@ data class RuleInput(val id: Long? = null, val categoryId: Long = 0, val merchan
 data class CategoryInput(val id: Long? = null, val name: String = "", val icon: String = "", val color: String = "",
     val kind: String = Knowledge.EXPENSE, val budget: BigDecimal? = null, val period: String = "M")
 data class BudgetInput(val id: Long = 0, val budget: BigDecimal? = null, val period: String = "M")
+data class ItemInput(val id: Long? = null, val categoryId: Long = 0, val name: String = "", val amount: BigDecimal = BigDecimal.ZERO,
+    val every: Int = 0, val start: String = "", val merchantKey: String = "")
 
 /** Antwoord op elke wijziging: de gewijzigde betalingen plus alle kleine lijsten opnieuw. */
 data class Mutation(val version: Long, val rows: List<List<Any?>>, val meta: Map<String, Any?>, val undo: String?)
@@ -147,6 +150,7 @@ class LedgerService(
                 "included" to it.included, "balance" to it.balance, "balanceAt" to it.balanceAt?.toString()) },
             "categories" to repo.categories(),
             "rules" to repo.rules(),
+            "items" to repo.items(),
             "mixed" to repo.mixed().sorted(),
             "settings" to mapOf(
                 "warnAt" to (settings["warnAt"]?.toIntOrNull() ?: 80),
@@ -318,6 +322,8 @@ class LedgerService(
         }
         repo.moveRules(id, moveTo)
         repo.moveManual(id, moveTo)
+        // Posten horen bij een uitgavencategorie; anders vervallen ze.
+        repo.moveItems(id, moveTo?.takeIf { to -> all.any { it.id == to && it.kind == Knowledge.EXPENSE } })
         repo.deleteCategory(id)
     }
 
@@ -327,14 +333,52 @@ class LedgerService(
         ordered.forEachIndexed { index, c -> if (c.sort != (index + 1) * 10) repo.updateCategory(c.copy(sort = (index + 1) * 10)) }
     }
 
-    fun saveBudgets(budgets: List<BudgetInput>): Mutation = mutate(undoable = false) {
+    fun saveBudgets(budgets: List<BudgetInput>): Mutation = mutate(undoable = false) { applyBudgets(budgets) }
+
+    private fun applyBudgets(budgets: List<BudgetInput>, undo: MutableList<() -> Unit>? = null) {
         val all = repo.categories().associateBy { it.id }
         budgets.forEach { b ->
             val c = all[b.id] ?: return@forEach
             require(b.budget == null || b.budget.signum() >= 0) { "Een budget kan niet negatief zijn" }
             require(b.period in setOf("M", "Y")) { "Onbekende periode" }
             repo.updateCategory(c.copy(budget = b.budget?.takeIf { it.signum() > 0 }, period = b.period))
+            undo?.add { repo.updateCategory(repo.categories().first { it.id == c.id }.copy(budget = c.budget, period = c.period)) }
         }
+    }
+
+    /**
+     * Bewaart posten in het budget, nieuw of gewijzigd. [budgets] past in dezelfde stap het maandbedrag
+     * aan: wie een vaste last overneemt die al in het maandbedrag zat, verlaagt dat bedrag meteen.
+     */
+    fun saveItems(items: List<ItemInput>, budgets: List<BudgetInput> = emptyList()): Mutation = mutate { undo ->
+        require(items.isNotEmpty() && items.size <= 60 && budgets.size <= 60) { "Geen post om te bewaren" }
+        val categories = repo.categories().associateBy { it.id }
+        val existing = repo.items().associateBy { it.id }
+        items.forEach { input ->
+            val name = input.name.trim().replace(Regex("\\s+"), " ")
+            require(name.isNotEmpty() && name.length <= 80) { "Geef de post een naam" }
+            require(categories[input.categoryId]?.kind == Knowledge.EXPENSE) { "Kies een uitgavencategorie" }
+            require(input.amount.signum() > 0 && input.amount < BigDecimal(10_000_000)) { "Vul een bedrag in" }
+            require(input.every in setOf(0, 1, 3, 6, 12)) { "Onbekend ritme" }
+            require(runCatching { YearMonth.parse(input.start) }.isSuccess) { "Kies een maand" }
+            val item = BudgetItem(input.id ?: 0, input.categoryId, name, input.amount.setScale(2, RoundingMode.HALF_UP), input.every,
+                input.start, input.merchantKey.trim().take(120))
+            if (input.id == null) {
+                val id = repo.insertItem(item)
+                undo += { repo.deleteItem(id) }
+            } else {
+                val before = existing[input.id] ?: throw IllegalArgumentException("Deze post bestaat niet meer")
+                repo.updateItem(item)
+                undo += { repo.updateItem(before) }
+            }
+        }
+        applyBudgets(budgets, undo)
+    }
+
+    fun deleteItem(id: Long): Mutation = mutate { undo ->
+        val before = repo.items().firstOrNull { it.id == id } ?: return@mutate
+        repo.deleteItem(id)
+        undo += { repo.insertItem(before) }
     }
 
     fun updateAccount(shortId: String, label: String, included: Boolean): Mutation = mutate(undoable = false) {

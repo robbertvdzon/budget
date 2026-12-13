@@ -11,6 +11,8 @@ import java.sql.Timestamp
 import java.sql.Types
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 
 data class Account(val id: String, val iban: String, val name: String, val label: String, val included: Boolean,
     val balance: BigDecimal?, val balanceAt: Instant?)
@@ -29,6 +31,16 @@ data class Txn(val id: String, val n: Long, val accountId: String, val booked: L
     val counterparty: String, val counterpartyIban: String, val description: String, val merchantKey: String,
     val merchantName: String, val detail: String, val hint: String, val manualCategoryId: Long?, val categoryId: Long?,
     val source: String, val ruleId: Long?)
+
+/** Een post in het budget: [amount] in de maanden waarin hij valt, bovenop het maandbedrag van de categorie. */
+data class BudgetItem(val id: Long, val categoryId: Long, val name: String, val amount: BigDecimal, val every: Int,
+    val start: String, val merchantKey: String = "") {
+    /** Valt deze post in [month]? Eenmalig ([every] 0) alleen in de startmaand, anders om de [every] maanden vanaf de start. */
+    fun due(month: YearMonth): Boolean {
+        val first = YearMonth.parse(start)
+        return if (every == 0) month == first else !month.isBefore(first) && ChronoUnit.MONTHS.between(first, month) % every == 0L
+    }
+}
 
 data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val userEmail: String, val device: String)
 data class Notification(val id: Long, val createdAt: Instant, val kind: String, val title: String, val body: String, val link: String)
@@ -97,6 +109,34 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     fun updateRule(r: Rule) = jdbc.update("update rule set category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ? where id = ?",
         r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.id)
     fun deleteRule(id: Long) = jdbc.update("delete from rule where id = ?", id)
+
+    // ---- posten in het budget
+    private val itemMapper = RowMapper { rs, _ ->
+        BudgetItem(rs.getLong("id"), rs.getLong("category_id"), rs.getString("name"), rs.getBigDecimal("amount"), rs.getInt("every_months"),
+            rs.getString("start_month"), rs.getString("merchant_key"))
+    }
+    fun items(): List<BudgetItem> = jdbc.query("select * from budget_item order by category_id, start_month, id", itemMapper)
+    /** Met [BudgetItem.id] 0 krijgt de post een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
+    fun insertItem(i: BudgetItem): Long {
+        if (i.id != 0L) {
+            jdbc.update("insert into budget_item (id, category_id, name, amount, every_months, start_month, merchant_key) values (?, ?, ?, ?, ?, ?, ?)",
+                i.id, i.categoryId, i.name, i.amount, i.every, i.start, i.merchantKey)
+            return i.id
+        }
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into budget_item (category_id, name, amount, every_months, start_month, merchant_key) values (?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setLong(1, i.categoryId); setString(2, i.name); setBigDecimal(3, i.amount); setInt(4, i.every); setString(5, i.start); setString(6, i.merchantKey)
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun updateItem(i: BudgetItem) = jdbc.update("update budget_item set category_id = ?, name = ?, amount = ?, every_months = ?, start_month = ?, merchant_key = ? where id = ?",
+        i.categoryId, i.name, i.amount, i.every, i.start, i.merchantKey, i.id)
+    fun deleteItem(id: Long) = jdbc.update("delete from budget_item where id = ?", id)
+    fun moveItems(from: Long, to: Long?) =
+        if (to == null) jdbc.update("delete from budget_item where category_id = ?", from)
+        else jdbc.update("update budget_item set category_id = ? where category_id = ?", to, from)
 
     // ---- wisselende tegenpartijen
     fun mixed(): Set<String> = jdbc.queryForList("select merchant_key from merchant where mixed", String::class.java).toSet()
