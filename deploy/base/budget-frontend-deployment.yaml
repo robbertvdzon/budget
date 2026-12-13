@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: budget-frontend
+  labels:
+    app: budget-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: budget-frontend
+  template:
+    metadata:
+      labels:
+        app: budget-frontend
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/robbertvdzon/budget-frontend:main
+          # Kustomize pint onveranderlijke SHA-tags; hergebruik het gecachete image.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi

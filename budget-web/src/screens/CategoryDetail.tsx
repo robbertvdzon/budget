@@ -1,0 +1,178 @@
+import { useState } from 'react'
+import { active, averages, categoryMap, history, period, saveBudgets, useStore, type Category, type State } from '../store'
+import { daysInMonth, euro, monthName, monthShort, parseEuro, plural, today } from '../format'
+import { budgetLevel, CategoryBadge, Empty, go, Icon, Meter, PageHeader, Sheet } from '../ui'
+import { TxnRow } from './TxnRow'
+
+export function CategoryDetail({ id, month }: { id: number; month: string }) {
+  const s = useStore()
+  const [editing, setEditing] = useState(false)
+  const category = categoryMap(s).get(id)
+  if (!category) {
+    return (
+      <div className="page">
+        <PageHeader title="Categorie" backTo="#/" />
+        <Empty icon="🤷" title="Deze categorie bestaat niet meer" />
+      </div>
+    )
+  }
+  const current = today().slice(0, 7)
+  const yearly = category.period === 'Y'
+  const income = category.kind === 'INCOME'
+  const sign = income ? -1 : 1
+  const monthNet = (period(s, month).byCat.get(id)?.net ?? 0) * sign
+  const yearNet = (period(s, month.slice(0, 4), month).byCat.get(id)?.net ?? 0) * sign
+  const budget = category.budget ? category.budget * 100 : 0
+  const spent = yearly ? yearNet : monthNet
+  const txns = active(s).filter((t) => t.cat === id && t.ym === month)
+  const marker = month === current
+    ? yearly ? (Number(month.slice(5, 7)) - 1 + Number(today().slice(8, 10)) / daysInMonth(month)) / 12 : Number(today().slice(8, 10)) / daysInMonth(month)
+    : undefined
+  const level = budget ? budgetLevel(spent, budget, s.settings.warnAt) : 'ok'
+
+  return (
+    <div className="page">
+      <PageHeader title={category.name} backTo="#/" />
+
+      <section className="card hero">
+        <div className="hero-row">
+          <CategoryBadge category={category} size={44} />
+          <div>
+            <div className="hero-label">{income ? 'Ontvangen' : 'Uitgegeven'} in {monthName(month)}</div>
+            <div className="hero-number hero-number-small">{euro(monthNet)}</div>
+          </div>
+        </div>
+        {category.kind === 'EXPENSE' && (
+          budget ? (
+            <>
+              <Meter spent={spent} budget={budget} warnAt={s.settings.warnAt} marker={marker} />
+              <div className="hero-foot">
+                <span className={`budget-state state-${level}`}>
+                  {level !== 'ok' && <Icon name="warn" size={14} />}
+                  {spent > budget ? `${euro(spent - budget)} boven het budget` : `Nog ${euro(budget - spent)} van ${euro(budget)}`}
+                  {yearly && ` dit jaar (${euro(yearNet)} uitgegeven)`}
+                </span>
+                <button className="link" onClick={() => setEditing(true)}>Budget wijzigen</button>
+              </div>
+            </>
+          ) : (
+            <div className="hero-foot">
+              <span className="muted">Geen budget ingesteld.</span>
+              <button className="link" onClick={() => setEditing(true)}>Budget instellen</button>
+            </div>
+          )
+        )}
+        {category.kind === 'EXCLUDED' && <p className="muted small">Deze categorie telt niet mee in het budget.</p>}
+      </section>
+
+      <section>
+        <h2 className="section-title">Per maand</h2>
+        <div className="card">
+          <MonthChart s={s} category={category} month={month} sign={sign} />
+        </div>
+      </section>
+
+      <section>
+        <h2 className="section-title">{plural(txns.length, 'betaling', 'betalingen')} in {monthName(month, false)}</h2>
+        {txns.length === 0 ? <p className="muted">Geen betalingen in deze maand.</p> : (
+          <div className="card list">{txns.map((t) => <TxnRow key={t.n} s={s} t={t} showCategory={false} />)}</div>
+        )}
+      </section>
+
+      {editing && <BudgetEditor s={s} category={category} onClose={() => setEditing(false)} />}
+    </div>
+  )
+}
+
+/**
+ * Twaalf maanden van één categorie. Eén reeks, dus één kleur; de gekozen maand is vol, de rest
+ * teruggezet. Het budget is een stippellijn. Tik op een staaf om die maand te bekijken.
+ */
+function MonthChart({ s, category, month, sign }: { s: State; category: Category; month: string; sign: number }) {
+  const current = today().slice(0, 7)
+  const data = history(s, category.id, current > month ? (addWindow(month, current)) : current).map((d) => ({ ...d, net: d.net * sign }))
+  const [hover, setHover] = useState<string | null>(null)
+  const budget = category.budget && category.period === 'M' ? category.budget * 100 : 0
+  const max = Math.max(budget, ...data.map((d) => d.net), 1)
+  const shown = hover ?? month
+  const value = data.find((d) => d.ym === shown)
+  return (
+    <div className="chart">
+      <div className="chart-readout">
+        <strong>{value ? euro(value.net) : '–'}</strong> <span className="muted">{monthName(shown)}</span>
+        {budget > 0 && <span className="muted chart-legend"><span className="chart-dash" /> budget {euro(budget)}</span>}
+      </div>
+      <div className="chart-plot" onMouseLeave={() => setHover(null)}>
+        {budget > 0 && <div className="chart-line" style={{ bottom: `${(budget / max) * 100}%` }} />}
+        {data.map((d) => (
+          <button key={d.ym} className={`chart-col${d.ym === month ? ' is-selected' : ''}`} onMouseEnter={() => setHover(d.ym)} onFocus={() => setHover(d.ym)}
+            onBlur={() => setHover(null)} onClick={() => go(`#/categorie/${category.id}?m=${d.ym}`, true)}
+            aria-label={`${monthName(d.ym)}: ${euro(d.net)}`} aria-pressed={d.ym === month}>
+            <span className="chart-bar" style={{ height: `${Math.max(0, d.net / max) * 100}%` }} />
+          </button>
+        ))}
+      </div>
+      <div className="chart-axis">
+        {data.map((d) => <span key={d.ym} className={d.ym === month ? 'is-selected' : ''}>{monthShort(d.ym)}</span>)}
+      </div>
+    </div>
+  )
+}
+
+/** Het venster van twaalf maanden schuift mee als je ver terugkijkt, maar eindigt nooit na de lopende maand. */
+function addWindow(month: string, current: string): string {
+  const [y, m] = month.split('-').map(Number)
+  const end = new Date(y, m - 1 + 5, 1)
+  const candidate = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`
+  return candidate > current ? current : candidate
+}
+
+export function BudgetEditor({ s, category, onClose }: { s: State; category: Category; onClose: () => void }) {
+  const [text, setText] = useState(category.budget ? String(category.budget).replace('.', ',') : '')
+  const [per, setPer] = useState<'M' | 'Y'>(category.period)
+  const average = averages(s)
+  const monthly = (average.byCat.get(category.id) ?? 0) / 100
+  const suggestion = monthly > 0 ? roundUp(per === 'Y' ? monthly * 12 : monthly) : 0
+  const value = parseEuro(text)
+  const save = async (budget: number | null) => {
+    if (await saveBudgets([{ id: category.id, budget, period: per }], budget ? `Budget voor ${category.name}: € ${budget} per ${per === 'Y' ? 'jaar' : 'maand'}.` : `Budget voor ${category.name} verwijderd.`)) onClose()
+  }
+  return (
+    <Sheet title={`Budget voor ${category.name}`} onClose={onClose}>
+      <div className="field-row">
+        <label className="field money">
+          <span>Bedrag</span>
+          <span className="money-input">
+            <span aria-hidden="true">€</span>
+            <input inputMode="decimal" value={text} onChange={(event) => setText(event.target.value)} placeholder="0" autoFocus
+              onKeyDown={(event) => event.key === 'Enter' && value !== null && save(value || null)} />
+          </span>
+        </label>
+        <div className="field">
+          <span>Per</span>
+          <div className="segmented">
+            <button className={per === 'M' ? 'is-active' : ''} onClick={() => setPer('M')}>maand</button>
+            <button className={per === 'Y' ? 'is-active' : ''} onClick={() => setPer('Y')}>jaar</button>
+          </div>
+        </div>
+      </div>
+      {suggestion > 0 && (
+        <p className="muted small">
+          Gemiddeld gaf je hier {euro(monthly * 100)} per maand aan uit (laatste {plural(average.months, 'maand', 'maanden')}).{' '}
+          <button className="link" onClick={() => setText(String(suggestion))}>Neem {euro(suggestion * 100)}</button>
+        </p>
+      )}
+      <p className="muted small">Een jaarbudget past bij uitgaven die niet elke maand terugkomen, zoals vakantie.</p>
+      <div className="button-row">
+        {category.budget !== null && <button className="button" onClick={() => save(null)}>Geen budget</button>}
+        <button className="button button-primary" disabled={value === null} onClick={() => save(value || null)}>Opslaan</button>
+      </div>
+    </Sheet>
+  )
+}
+
+/** Een rond bedrag net boven het gemiddelde: op tientallen, boven de 500 op vijftigtallen. */
+export function roundUp(amount: number): number {
+  const step = amount >= 500 ? 50 : amount >= 100 ? 10 : 5
+  return Math.ceil(amount / step) * step
+}

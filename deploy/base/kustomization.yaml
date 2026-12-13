@@ -1,0 +1,19 @@
+namespace: budget
+resources:
+- sealed-secret-budget.yaml
+- sealed-central-postgres.yaml
+- postgres-ca.yaml
+- budget-backend-deployment.yaml
+- budget-backend-service.yaml
+- budget-frontend-deployment.yaml
+- budget-frontend-service.yaml
+- budget-frontend-route.yaml
+images:
+- name: ghcr.io/robbertvdzon/budget-backend
+  newName: ghcr.io/robbertvdzon/budget-backend
+  newTag: main
+- name: ghcr.io/robbertvdzon/budget-frontend
+  newName: ghcr.io/robbertvdzon/budget-frontend
+  newTag: main
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization

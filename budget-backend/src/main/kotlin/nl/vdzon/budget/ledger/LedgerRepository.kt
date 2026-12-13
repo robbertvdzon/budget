@@ -1,0 +1,192 @@
+package nl.vdzon.budget.ledger
+
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowMapper
+import org.springframework.jdbc.support.GeneratedKeyHolder
+import org.springframework.stereotype.Repository
+import java.math.BigDecimal
+import java.sql.Date
+import java.sql.Statement
+import java.sql.Timestamp
+import java.sql.Types
+import java.time.Instant
+import java.time.LocalDate
+
+data class Account(val id: String, val iban: String, val name: String, val label: String, val included: Boolean,
+    val balance: BigDecimal?, val balanceAt: Instant?)
+
+data class Category(val id: Long, val name: String, val icon: String, val color: String, val kind: String, val sort: Int,
+    val budget: BigDecimal?, val period: String, val sys: String)
+
+data class Rule(val id: Long, val categoryId: Long, val merchantKey: String = "", val contains: String = "",
+    val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null,
+    val createdBy: String = "", val createdAt: Instant = Instant.now()) {
+    /** Alleen "tegenpartij is ..."; de regel die ontstaat als je een tegenpartij indeelt. */
+    val merchantOnly get() = merchantKey.isNotBlank() && contains.isBlank() && direction.isBlank() && amountMin == null && amountMax == null
+}
+
+data class Txn(val id: String, val n: Long, val accountId: String, val booked: LocalDate, val amount: BigDecimal,
+    val counterparty: String, val counterpartyIban: String, val description: String, val merchantKey: String,
+    val merchantName: String, val detail: String, val hint: String, val manualCategoryId: Long?, val categoryId: Long?,
+    val source: String, val ruleId: Long?)
+
+data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val userEmail: String, val device: String)
+data class Notification(val id: Long, val createdAt: Instant, val kind: String, val title: String, val body: String, val link: String)
+
+@Repository
+class LedgerRepository(private val jdbc: JdbcTemplate) {
+    private fun java.sql.ResultSet.longOrNull(column: String): Long? = getLong(column).takeUnless { wasNull() }
+
+    // ---- rekeningen
+    private val accountMapper = RowMapper { rs, _ ->
+        Account(rs.getString("id"), rs.getString("iban"), rs.getString("name"), rs.getString("label"), rs.getBoolean("included"),
+            rs.getBigDecimal("balance"), rs.getTimestamp("balance_at")?.toInstant())
+    }
+    fun accounts(): List<Account> = jdbc.query("select * from account order by name, id", accountMapper)
+    fun upsertAccount(id: String, iban: String, name: String, balance: BigDecimal?, balanceAt: Instant?) {
+        val updated = jdbc.update("update account set iban = ?, name = ?, balance = coalesce(?, balance), balance_at = coalesce(?, balance_at) where id = ?",
+            iban, name, balance, balanceAt?.let(Timestamp::from), id)
+        if (updated == 0) jdbc.update("insert into account (id, iban, name, balance, balance_at) values (?, ?, ?, ?, ?)",
+            id, iban, name, balance, balanceAt?.let(Timestamp::from))
+    }
+    fun updateAccount(id: String, label: String, included: Boolean) =
+        jdbc.update("update account set label = ?, included = ? where id = ?", label, included, id)
+
+    // ---- categorieën
+    private val categoryMapper = RowMapper { rs, _ ->
+        Category(rs.getLong("id"), rs.getString("name"), rs.getString("icon"), rs.getString("color"), rs.getString("kind"),
+            rs.getInt("sort"), rs.getBigDecimal("budget"), rs.getString("period"), rs.getString("sys"))
+    }
+    fun categories(): List<Category> = jdbc.query("select * from category order by sort, id", categoryMapper)
+    fun insertCategory(c: Category): Long {
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into category (name, icon, color, kind, sort, budget, period, sys) values (?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setString(1, c.name); setString(2, c.icon); setString(3, c.color); setString(4, c.kind); setInt(5, c.sort)
+                setBigDecimal(6, c.budget); setString(7, c.period); setString(8, c.sys)
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun updateCategory(c: Category) = jdbc.update("update category set name = ?, icon = ?, color = ?, kind = ?, sort = ?, budget = ?, period = ? where id = ?",
+        c.name, c.icon, c.color, c.kind, c.sort, c.budget, c.period, c.id)
+    fun deleteCategory(id: Long) = jdbc.update("delete from category where id = ?", id)
+
+    // ---- regels
+    private val ruleMapper = RowMapper { rs, _ ->
+        Rule(rs.getLong("id"), rs.getLong("category_id"), rs.getString("merchant_key"), rs.getString("contains"), rs.getString("direction"),
+            rs.getBigDecimal("amount_min"), rs.getBigDecimal("amount_max"), rs.getString("created_by"), rs.getTimestamp("created_at").toInstant())
+    }
+    fun rules(): List<Rule> = jdbc.query("select * from rule order by id", ruleMapper)
+    /** Met [Rule.id] 0 krijgt de regel een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
+    fun insertRule(r: Rule): Long {
+        if (r.id != 0L) {
+            jdbc.update("insert into rule (id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                r.id, r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.createdBy, Timestamp.from(r.createdAt))
+            return r.id
+        }
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into rule (category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setLong(1, r.categoryId); setString(2, r.merchantKey); setString(3, r.contains); setString(4, r.direction)
+                setBigDecimal(5, r.amountMin); setBigDecimal(6, r.amountMax); setString(7, r.createdBy); setTimestamp(8, Timestamp.from(r.createdAt))
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun updateRule(r: Rule) = jdbc.update("update rule set category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ? where id = ?",
+        r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.id)
+    fun deleteRule(id: Long) = jdbc.update("delete from rule where id = ?", id)
+
+    // ---- wisselende tegenpartijen
+    fun mixed(): Set<String> = jdbc.queryForList("select merchant_key from merchant where mixed", String::class.java).toSet()
+    fun knownMerchants(): Set<String> = jdbc.queryForList("select merchant_key from merchant", String::class.java).toSet()
+    fun setMixed(key: String, mixed: Boolean) {
+        if (jdbc.update("update merchant set mixed = ? where merchant_key = ?", mixed, key) == 0)
+            jdbc.update("insert into merchant (merchant_key, mixed) values (?, ?)", key, mixed)
+    }
+
+    // ---- transacties
+    private val txnMapper = RowMapper { rs, _ ->
+        Txn(rs.getString("id"), rs.getLong("n"), rs.getString("account_id"), rs.getDate("booked").toLocalDate(), rs.getBigDecimal("amount"),
+            rs.getString("counterparty"), rs.getString("counterparty_iban"), rs.getString("description"), rs.getString("merchant_key"),
+            rs.getString("merchant_name"), rs.getString("detail"), rs.getString("hint"), rs.longOrNull("manual_category_id"),
+            rs.longOrNull("category_id"), rs.getString("source"), rs.longOrNull("rule_id"))
+    }
+    fun transactions(): List<Txn> = jdbc.query("select * from txn order by booked, n", txnMapper)
+    fun transactionCount(): Int = jdbc.queryForObject("select count(*) from txn", Int::class.java) ?: 0
+    fun latestBooked(): LocalDate? = jdbc.queryForObject("select max(booked) from txn", Date::class.java)?.toLocalDate()
+    fun insertTxn(t: Txn, firstSeen: Instant) = jdbc.update(
+        "insert into txn (id, account_id, booked, amount, counterparty, counterparty_iban, description, merchant_key, merchant_name, detail, hint, first_seen) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        t.id, t.accountId, Date.valueOf(t.booked), t.amount, t.counterparty, t.counterpartyIban, t.description, t.merchantKey, t.merchantName,
+        t.detail, t.hint, Timestamp.from(firstSeen))
+    fun updateTxnFacts(t: Txn) = jdbc.update(
+        "update txn set account_id = ?, booked = ?, amount = ?, counterparty = ?, counterparty_iban = ?, description = ?, merchant_key = ?, merchant_name = ?, detail = ?, hint = ? where id = ?",
+        t.accountId, Date.valueOf(t.booked), t.amount, t.counterparty, t.counterpartyIban, t.description, t.merchantKey, t.merchantName, t.detail, t.hint, t.id)
+    fun updateOutcomes(rows: List<Txn>) {
+        if (rows.isEmpty()) return
+        jdbc.batchUpdate("update txn set category_id = ?, source = ?, rule_id = ? where id = ?", rows, 500) { ps, t ->
+            if (t.categoryId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, t.categoryId)
+            ps.setString(2, t.source)
+            if (t.ruleId == null) ps.setNull(3, Types.BIGINT) else ps.setLong(3, t.ruleId)
+            ps.setString(4, t.id)
+        }
+    }
+    fun setManual(ns: Collection<Long>, categoryId: Long?) {
+        if (ns.isEmpty()) return
+        jdbc.batchUpdate("update txn set manual_category_id = ? where n = ?", ns.toList(), 500) { ps, n ->
+            if (categoryId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, categoryId)
+            ps.setLong(2, n)
+        }
+    }
+    fun moveManual(from: Long, to: Long?) = jdbc.update("update txn set manual_category_id = ? where manual_category_id = ?", to, from)
+    fun moveRules(from: Long, to: Long?) =
+        if (to == null) jdbc.update("delete from rule where category_id = ?", from)
+        else jdbc.update("update rule set category_id = ? where category_id = ?", to, from)
+
+    // ---- instellingen
+    fun settings(): Map<String, String> = jdbc.query("select name, val from setting") { rs, _ -> rs.getString(1) to rs.getString(2) }.toMap()
+    fun setting(name: String): String? = jdbc.query("select val from setting where name = ?", { rs, _ -> rs.getString(1) }, name).firstOrNull()
+    fun putSetting(name: String, value: String) {
+        if (jdbc.update("update setting set val = ? where name = ?", value, name) == 0)
+            jdbc.update("insert into setting (name, val) values (?, ?)", name, value)
+    }
+
+    // ---- meldingen
+    private val notificationMapper = RowMapper { rs, _ ->
+        Notification(rs.getLong("id"), rs.getTimestamp("created_at").toInstant(), rs.getString("kind"), rs.getString("title"),
+            rs.getString("body"), rs.getString("link"))
+    }
+    fun notifications(limit: Int = 50): List<Notification> =
+        jdbc.query("select * from notification order by id desc limit ?", notificationMapper, limit)
+    fun insertNotification(kind: String, title: String, body: String, link: String, at: Instant): Long {
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into notification (created_at, kind, title, body, link) values (?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setTimestamp(1, Timestamp.from(at)); setString(2, kind); setString(3, title); setString(4, body); setString(5, link)
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    /** Legt vast dat deze grens gemeld is; false als dat al zo was. */
+    fun markAlert(periodKey: String, categoryId: Long, level: Int): Boolean {
+        val exists = (jdbc.queryForObject("select count(*) from alert_state where period_key = ? and category_id = ? and level = ?",
+            Int::class.java, periodKey, categoryId, level) ?: 0) > 0
+        if (!exists) jdbc.update("insert into alert_state (period_key, category_id, level) values (?, ?, ?)", periodKey, categoryId, level)
+        return !exists
+    }
+    fun clearAlert(periodKey: String, categoryId: Long, level: Int) =
+        jdbc.update("delete from alert_state where period_key = ? and category_id = ? and level = ?", periodKey, categoryId, level)
+
+    fun subscriptions(): List<PushSubscription> = jdbc.query("select * from push_subscription") { rs, _ ->
+        PushSubscription(rs.getString("endpoint"), rs.getString("p256dh"), rs.getString("auth"), rs.getString("user_email"), rs.getString("device"))
+    }
+    fun saveSubscription(s: PushSubscription, at: Instant) {
+        if (jdbc.update("update push_subscription set p256dh = ?, auth = ?, user_email = ?, device = ?, failures = 0 where endpoint = ?",
+                s.p256dh, s.auth, s.userEmail, s.device, s.endpoint) == 0)
+            jdbc.update("insert into push_subscription (endpoint, p256dh, auth, user_email, device, created_at) values (?, ?, ?, ?, ?, ?)",
+                s.endpoint, s.p256dh, s.auth, s.userEmail, s.device, Timestamp.from(at))
+    }
+    fun deleteSubscription(endpoint: String) = jdbc.update("delete from push_subscription where endpoint = ?", endpoint)
+    fun subscriptionFailed(endpoint: String) = jdbc.update("update push_subscription set failures = failures + 1 where endpoint = ?", endpoint)
+}

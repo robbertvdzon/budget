@@ -1,0 +1,584 @@
+import { useSyncExternalStore } from 'react'
+import { api, ApiError } from './api'
+import { addMonths, today } from './format'
+
+// ---------------------------------------------------------------- gegevens
+
+/** M = eigen keuze, R = regel, I = eigen rekeningen, S = voorstel, N = onbekend. Alleen M, R en I gelden als nagekeken. */
+export type Source = 'M' | 'R' | 'I' | 'S' | 'N'
+export type Kind = 'EXPENSE' | 'INCOME' | 'EXCLUDED'
+
+export interface Txn {
+  n: number
+  acc: string
+  date: string
+  ym: string
+  cents: number
+  key: string
+  name: string
+  detail: string
+  cp: string
+  desc: string
+  cat: number | null
+  src: Source
+  rule: number | null
+}
+export interface Category {
+  id: number
+  name: string
+  icon: string
+  color: string
+  kind: Kind
+  sort: number
+  budget: number | null
+  period: 'M' | 'Y'
+  sys: string
+}
+export interface Rule {
+  id: number
+  categoryId: number
+  merchantKey: string
+  contains: string
+  direction: '' | 'AF' | 'BIJ'
+  amountMin: number | null
+  amountMax: number | null
+  createdBy: string
+  merchantOnly: boolean
+}
+export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number }
+export interface Account {
+  id: string
+  iban: string
+  name: string
+  label: string
+  included: boolean
+  balance: number | null
+  balanceAt: string | null
+}
+export interface Notice {
+  id: number
+  createdAt: string
+  kind: string
+  title: string
+  body: string
+  link: string
+}
+export interface Settings {
+  warnAt: number
+  notifyOver: boolean
+  notifyReview: boolean
+}
+export interface Toast {
+  id: number
+  text: string
+  undo?: string
+  error?: boolean
+}
+
+export interface State {
+  status: 'loading' | 'ready' | 'error'
+  error: string
+  user: string
+  demo: boolean
+  version: number
+  /** Loopt op bij elke wijziging van de gegevens; afgeleide lijsten rekenen dan opnieuw. */
+  rev: number
+  txns: Txn[]
+  accounts: Account[]
+  categories: Category[]
+  rules: Rule[]
+  mixed: Set<string>
+  settings: Settings
+  lastSync: string | null
+  bankLastSync: string | null
+  notifications: Notice[]
+  readUpTo: number
+  pushKey: string
+  busy: number
+  toast: Toast | null
+  /** Kaarten die net zijn afgehandeld; ze verdwijnen direct, nog voor de server antwoordt. */
+  hidden: Set<string>
+}
+
+type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null]
+interface Meta {
+  accounts: Account[]
+  categories: Category[]
+  rules: Rule[]
+  mixed: string[]
+  settings: Settings
+  lastSync: string | null
+  bankLastSync: string | null
+}
+interface Mutation {
+  version: number
+  rows: Row[]
+  meta: Meta
+  undo: string | null
+}
+interface LedgerResponse extends Meta {
+  user: string
+  version: number
+  demo: boolean
+  transactions: Row[]
+  notifications: Notice[]
+  readUpTo: number
+  pushKey: string
+}
+
+function parse(row: Row): Txn {
+  return {
+    n: row[0], acc: row[1], date: row[2], ym: row[2].slice(0, 7), cents: row[3], key: row[4], name: row[5], detail: row[6],
+    cp: row[7], desc: row[8], cat: row[9], src: row[10], rule: row[11],
+  }
+}
+
+let state: State = {
+  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [],
+  mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+}
+const listeners = new Set<() => void>()
+function set(patch: Partial<State>) {
+  state = { ...state, ...patch }
+  listeners.forEach((listener) => listener())
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+export const getState = () => state
+export function useStore(): State {
+  return useSyncExternalStore(subscribe, getState)
+}
+
+function metaPatch(meta: Meta): Partial<State> {
+  return {
+    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
+    mixed: new Set(meta.mixed), settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+  }
+}
+
+// ---------------------------------------------------------------- laden en bijhouden
+
+export async function load(): Promise<void> {
+  try {
+    const data = await api<LedgerResponse>('/ledger')
+    const txns = data.transactions.map(parse).sort((a, b) => (a.date === b.date ? b.n - a.n : a.date < b.date ? 1 : -1))
+    set({
+      ...metaPatch(data), status: 'ready', error: '', user: data.user, demo: data.demo, version: data.version, rev: state.rev + 1, txns,
+      notifications: data.notifications, readUpTo: data.readUpTo, pushKey: data.pushKey,
+    })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return
+    if (state.status !== 'ready') set({ status: 'error', error: error instanceof Error ? error.message : 'Laden mislukt' })
+  }
+}
+
+/** Heeft de ander (of de bank) iets veranderd? Dan alles opnieuw ophalen. */
+export async function refreshIfChanged(): Promise<void> {
+  if (state.status !== 'ready' || state.busy > 0) return
+  try {
+    const { version } = await api<{ version: number }>('/version')
+    if (version !== state.version && state.busy === 0) await load()
+  } catch {
+    /* stil: bij de volgende keer opnieuw */
+  }
+}
+
+let toastId = 0
+export function showToast(text: string, options: { undo?: string | null; error?: boolean } = {}) {
+  set({ toast: { id: ++toastId, text, undo: options.undo ?? undefined, error: options.error } })
+}
+export function clearToast(id?: number) {
+  if (state.toast && (id === undefined || state.toast.id === id)) set({ toast: null })
+}
+
+function apply(mutation: Mutation) {
+  const position = new Map<number, number>()
+  state.txns.forEach((t, index) => position.set(t.n, index))
+  const txns = state.txns.slice()
+  for (const row of mutation.rows) {
+    const t = parse(row)
+    const index = position.get(t.n)
+    if (index === undefined) txns.push(t)
+    else txns[index] = t
+  }
+  set({ ...metaPatch(mutation.meta), txns, version: mutation.version, rev: state.rev + 1 })
+}
+
+/** Voert een wijziging uit; fouten komen als melding onderin beeld. Geeft `null` als het mislukte. */
+async function change(path: string, body: unknown, message?: string, method?: string): Promise<Mutation | null> {
+  set({ busy: state.busy + 1 })
+  try {
+    const mutation = await api<Mutation>(path, body, method)
+    apply(mutation)
+    if (message) showToast(message, { undo: mutation.undo })
+    return mutation
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Dat lukte niet.', { error: true })
+    return null
+  } finally {
+    set({ busy: state.busy - 1 })
+  }
+}
+
+// ---------------------------------------------------------------- wijzigingen
+
+export interface AssignItem {
+  merchantKey?: string
+  txns?: number[]
+  categoryId: number | null
+}
+
+/** Indelen. [hide] zijn de kaarten die hiermee klaar zijn; die verdwijnen meteen uit de lijst. */
+export async function assign(items: AssignItem[], rules: RuleDraft[], message: string, hide: string[] = []): Promise<boolean> {
+  if (hide.length) set({ hidden: new Set([...state.hidden, ...hide]) })
+  const result = await change('/assign', { items, rules }, message)
+  if (hide.length) {
+    const hidden = new Set(state.hidden)
+    hide.forEach((id) => hidden.delete(id))
+    set({ hidden })
+  }
+  return result !== null
+}
+export async function undo(token: string) {
+  clearToast()
+  if (await change('/undo', { token })) showToast('Ongedaan gemaakt.')
+}
+export const setMixed = (merchantKey: string, mixed: boolean) =>
+  change('/mixed', { merchantKey, mixed }, mixed ? 'Voortaan per betaling bekijken.' : 'Niet meer wisselend.')
+export const saveRule = (rule: RuleDraft, message = 'Regel opgeslagen.') => change('/rules', rule, message)
+export const deleteRule = (id: number) => change(`/rules/${id}`, undefined, 'Regel verwijderd.', 'DELETE')
+export const saveCategory = (input: Partial<Category> & { name: string }) => change('/categories', input)
+export const deleteCategory = (id: number, moveTo: number | null) =>
+  change(`/categories/${id}${moveTo ? `?moveTo=${moveTo}` : ''}`, undefined, 'Categorie verwijderd.', 'DELETE')
+export const reorderCategories = (ids: number[]) => change('/categories/order', { ids })
+export const saveBudgets = (budgets: { id: number; budget: number | null; period: 'M' | 'Y' }[], message?: string) =>
+  change('/budgets', { budgets }, message)
+export const updateAccount = (id: string, label: string, included: boolean) => change(`/accounts/${id}`, { label, included })
+export const saveSettings = (values: Partial<Settings>) => change('/settings', values)
+
+export async function syncNow(): Promise<void> {
+  set({ busy: state.busy + 1 })
+  try {
+    const { added } = await api<{ added: number }>('/sync', {})
+    await load()
+    showToast(added === 0 ? 'Geen nieuwe betalingen.' : `${added} nieuwe ${added === 1 ? 'betaling' : 'betalingen'} opgehaald.`)
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Ophalen mislukt.', { error: true })
+  } finally {
+    set({ busy: state.busy - 1 })
+  }
+}
+
+export async function markNotificationsRead(): Promise<void> {
+  const upTo = state.notifications.reduce((max, n) => Math.max(max, n.id), 0)
+  if (upTo <= state.readUpTo) return
+  set({ readUpTo: upTo })
+  try {
+    await api('/notifications/read', { upTo })
+  } catch {
+    /* niet erg: de volgende keer opnieuw */
+  }
+}
+
+// ---------------------------------------------------------------- afgeleide gegevens
+
+/** Rekent iets uit over de gegevens en onthoudt het tot de gegevens veranderen. */
+function derived<T>(compute: (s: State) => T): (s: State) => T {
+  let rev = -1
+  let value!: T
+  return (s) => {
+    if (s.rev !== rev) {
+      value = compute(s)
+      rev = s.rev
+    }
+    return value
+  }
+}
+
+export const categoryMap = derived((s) => new Map(s.categories.map((c) => [c.id, c])))
+export const ruleMap = derived((s) => new Map(s.rules.map((r) => [r.id, r])))
+/** Betalingen op de rekeningen die meetellen; daar gaan alle overzichten en het nakijken over. */
+export const active = derived((s) => {
+  const included = new Set(s.accounts.filter((a) => a.included).map((a) => a.id))
+  return s.txns.filter((t) => included.has(t.acc))
+})
+export const byMerchant = derived((s) => {
+  const map = new Map<string, Txn[]>()
+  for (const t of s.txns) {
+    const list = map.get(t.key)
+    if (list) list.push(t)
+    else map.set(t.key, [t])
+  }
+  return map
+})
+export const months = derived((s) => [...new Set(active(s).map((t) => t.ym))].sort().reverse())
+export const reviewed = (t: Txn) => t.src === 'M' || t.src === 'R' || t.src === 'I'
+
+export interface Bucket {
+  /** Netto uitgegeven in centen (positief = geld uit); terugbetalingen tellen als min. */
+  net: number
+  count: number
+  open: number
+}
+export interface Period {
+  byCat: Map<number, Bucket>
+  /** Betalingen zonder categorie, gesplitst in af en bij. */
+  unknownOut: Bucket
+  unknownIn: Bucket
+}
+
+function periodOf(s: State, match: (t: Txn) => boolean): Period {
+  const byCat = new Map<number, Bucket>()
+  const unknownOut: Bucket = { net: 0, count: 0, open: 0 }
+  const unknownIn: Bucket = { net: 0, count: 0, open: 0 }
+  for (const t of active(s)) {
+    if (!match(t)) continue
+    let bucket: Bucket
+    if (t.cat === null) bucket = t.cents < 0 ? unknownOut : unknownIn
+    else {
+      bucket = byCat.get(t.cat) ?? { net: 0, count: 0, open: 0 }
+      byCat.set(t.cat, bucket)
+    }
+    bucket.net -= t.cents
+    bucket.count++
+    if (!reviewed(t)) bucket.open++
+  }
+  return { byCat, unknownOut, unknownIn }
+}
+
+const periodCache = new Map<string, Period>()
+let periodRev = -1
+/** Totalen van een maand ("2026-12") of een heel jaar ("2026", desgewenst tot en met een maand). */
+export function period(s: State, key: string, upTo?: string): Period {
+  if (periodRev !== s.rev) {
+    periodCache.clear()
+    periodRev = s.rev
+  }
+  const cacheKey = `${key}|${upTo ?? ''}`
+  let value = periodCache.get(cacheKey)
+  if (!value) {
+    value = key.length === 7 ? periodOf(s, (t) => t.ym === key) : periodOf(s, (t) => t.date.startsWith(key) && (!upTo || t.ym <= upTo))
+    periodCache.set(cacheKey, value)
+  }
+  return value
+}
+
+/** Gemiddelde maanduitgave per categorie over de laatste volle maanden (hooguit zes); basis voor een budgetvoorstel. */
+export const averages = derived((s) => {
+  const all = months(s)
+  const current = today().slice(0, 7)
+  const first = active(s).at(-1)?.date
+  // De eerste maand telt alleen mee als de gegevens vanaf het begin van die maand lopen.
+  const full = all.filter((ym) => ym < current && !(first && ym === first.slice(0, 7) && Number(first.slice(8, 10)) > 3)).slice(0, 6)
+  const result = new Map<number, number>()
+  if (full.length === 0) return { months: 0, byCat: result }
+  for (const ym of full) for (const [id, bucket] of period(s, ym).byCat) result.set(id, (result.get(id) ?? 0) + bucket.net)
+  for (const [id, total] of result) result.set(id, total / full.length)
+  return { months: full.length, byCat: result }
+})
+
+/** Netto uitgaven van één categorie per maand, de laatste [size] maanden tot en met [until]. */
+export function history(s: State, categoryId: number, until: string, size = 12): { ym: string; net: number }[] {
+  const result: { ym: string; net: number }[] = []
+  for (let i = size - 1; i >= 0; i--) {
+    const ym = addMonths(until, -i)
+    result.push({ ym, net: period(s, ym).byCat.get(categoryId)?.net ?? 0 })
+  }
+  return result
+}
+
+// ---------------------------------------------------------------- zoeken en regels
+
+/** De bank breekt omschrijvingen af op vaste breedte; daarom tellen spaties en hoofdletters nergens mee. */
+export const squash = (text: string) => text.toLowerCase().replace(/\s+/g, '')
+const haystacks = new WeakMap<Txn, string>()
+export function haystack(t: Txn): string {
+  let value = haystacks.get(t)
+  if (value === undefined) {
+    value = squash(`${t.name} ${t.cp} ${t.desc}`)
+    haystacks.set(t, value)
+  }
+  return value
+}
+
+/** Zelfde voorwaarden als de backend (`Classifier.matches`), voor het voorbeeld bij een regel. */
+export function ruleMatches(rule: RuleDraft, t: Txn, mixed: Set<string>): boolean {
+  if (rule.merchantKey && rule.merchantKey !== t.key) return false
+  const needle = squash(rule.contains)
+  const merchantOnly = !!rule.merchantKey && !needle && !rule.direction && rule.amountMin == null && rule.amountMax == null
+  if (merchantOnly && mixed.has(t.key)) return false
+  if (rule.direction === 'AF' && t.cents >= 0) return false
+  if (rule.direction === 'BIJ' && t.cents <= 0) return false
+  const size = Math.abs(t.cents) / 100
+  if (rule.amountMin != null && size < rule.amountMin) return false
+  if (rule.amountMax != null && size > rule.amountMax) return false
+  return !needle || haystack(t).includes(needle)
+}
+
+export function merchantName(s: State, key: string): string {
+  return byMerchant(s).get(key)?.[0]?.name ?? key
+}
+
+/** Een regel in gewone taal: "Belastingdienst, met de tekst 'AB-123-C'". */
+export function describeRule(s: State, rule: RuleDraft): string {
+  const parts: string[] = []
+  if (rule.merchantKey) parts.push(merchantName(s, rule.merchantKey))
+  if (rule.contains) parts.push(`${rule.merchantKey ? 'met de tekst' : 'Tekst'} ‘${rule.contains}’`)
+  if (rule.direction === 'AF') parts.push('alleen afschrijvingen')
+  if (rule.direction === 'BIJ') parts.push('alleen bijschrijvingen')
+  if (rule.amountMin != null && rule.amountMax != null) parts.push(`€ ${rule.amountMin} tot € ${rule.amountMax}`)
+  else if (rule.amountMin != null) parts.push(`vanaf € ${rule.amountMin}`)
+  else if (rule.amountMax != null) parts.push(`tot € ${rule.amountMax}`)
+  return parts.join(', ')
+}
+
+/** Waarom een betaling in deze categorie staat. */
+export function explain(s: State, t: Txn): string {
+  switch (t.src) {
+    case 'M': return 'Zelf zo ingedeeld'
+    case 'R': {
+      const rule = t.rule ? ruleMap(s).get(t.rule) : undefined
+      return rule ? `Regel: ${describeRule(s, rule)}` : 'Via een regel'
+    }
+    case 'I': return 'Overboeking tussen eigen rekeningen'
+    case 'S': return 'Voorstel, nog niet nagekeken'
+    default: return 'Nog geen categorie'
+  }
+}
+
+const dateLike = /^[\d\-./:]+$/
+/** Vulwoorden die toevallig in een omschrijving staan en niets zeggen over het soort betaling. */
+const filler = new Set(['meer', 'info', 'voor', 'naar', 'over', 'deze', 'door', 'betreft', 'nummer', 'kenmerk', 'betaling', 'periode', 'datum', 'bedrag', 'totaal'])
+/** Woorden uit de omschrijving waarmee een regel betalingen kan herkennen. */
+export function tokens(t: Txn): string[] {
+  return t.detail.split(/\s+/).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((word) => word.length >= 4 && !dateLike.test(word) && /\p{L}/u.test(word) && !filler.has(word.toLowerCase()))
+}
+
+/**
+ * Bedenkt regels die precies [subset] vangen en niets anders van dezelfde tegenpartij: eerst op
+ * richting (alleen bij- of afschrijvingen), anders op hooguit drie woorden die alleen in deze
+ * betalingen voorkomen. Lukt dat niet, dan `null`: de betalingen krijgen dan elk een eigen keuze.
+ */
+export function deriveRules(all: Txn[], subset: Txn[], categoryId: number): RuleDraft[] | null {
+  if (subset.length === 0) return null
+  const chosen = new Set(subset)
+  const others = all.filter((t) => !chosen.has(t))
+  const key = subset[0].key
+  const base = { categoryId, merchantKey: key, contains: '', direction: '' as const, amountMin: null, amountMax: null }
+  if (others.length === 0) return [base]
+  if (subset.every((t) => t.cents > 0) && others.every((t) => t.cents <= 0)) return [{ ...base, direction: 'BIJ' }]
+  if (subset.every((t) => t.cents < 0) && others.every((t) => t.cents >= 0)) return [{ ...base, direction: 'AF' }]
+
+  const candidates = new Map<string, { word: string; hits: Set<Txn> }>()
+  for (const t of subset) {
+    for (const word of tokens(t)) {
+      const needle = squash(word)
+      if (candidates.has(needle) || others.some((o) => haystack(o).includes(needle))) continue
+      candidates.set(needle, { word, hits: new Set(subset.filter((x) => haystack(x).includes(needle))) })
+    }
+  }
+  const left = new Set(subset)
+  const picked: string[] = []
+  while (left.size > 0 && picked.length < 3) {
+    let best: { word: string; hits: Set<Txn> } | null = null
+    let bestGain = 0
+    for (const candidate of candidates.values()) {
+      let gain = 0
+      for (const t of candidate.hits) if (left.has(t)) gain++
+      if (gain > bestGain || (gain === bestGain && gain > 0 && best && candidate.word.length > best.word.length)) {
+        best = candidate
+        bestGain = gain
+      }
+    }
+    if (!best || bestGain === 0) break
+    picked.push(best.word)
+    best.hits.forEach((t) => left.delete(t))
+  }
+  return left.size === 0 ? picked.map((word) => ({ ...base, contains: word })) : null
+}
+
+// ---------------------------------------------------------------- nakijken
+
+export interface Option {
+  id: string
+  /** Het voorstel; `null` als de app geen idee heeft (alleen bij een tegenpartij met geld in én uit). */
+  categoryId: number | null
+  /** Gevuld als de kaart is gesplitst in bij- en afschrijvingen. */
+  dir: '' | 'AF' | 'BIJ'
+  txns: Txn[]
+}
+/** Eén kaart in de nakijklijst: een tegenpartij, of één losse betaling bij een wisselende tegenpartij. */
+export interface Group {
+  id: string
+  key: string
+  name: string
+  single: boolean
+  txns: Txn[]
+  total: number
+  last: string
+  detail: string
+  /** Voorstellen, de meest voorkomende eerst. Leeg = geen idee. */
+  options: Option[]
+  /** Meer dan één soort betaling: elk voorstel deelt alleen zijn eigen betalingen in. */
+  split: boolean
+}
+
+function groupOf(id: string, txns: Txn[], single: boolean, everything: Txn[], categories: Map<number, Category>): Group {
+  // Komt er van een tegenpartij meer binnen dan er naartoe gaat, terwijl je er ook betaalt (een klant
+  // bij wie je ook boodschappen doet), dan zijn bij en af verschillende dingen. Is het andersom, dan
+  // zijn de bijschrijvingen terugbetalingen en horen ze gewoon bij dezelfde categorie.
+  let moneyIn = 0
+  let moneyOut = 0
+  for (const t of everything) {
+    if (t.src === 'I') continue
+    if (t.cents > 0) moneyIn += t.cents
+    else moneyOut -= t.cents
+  }
+  const dual = !single && moneyIn > 0 && moneyOut > 0 && moneyIn > moneyOut
+  const buckets = new Map<string, Option>()
+  for (const t of txns) {
+    let categoryId = t.cat
+    const dir = dual ? (t.cents > 0 ? 'BIJ' : 'AF') : ''
+    if (dual && categoryId !== null) {
+      // Een voorstel voor uitgaven zegt niets over wat er binnenkomt, en omgekeerd.
+      const kind = categories.get(categoryId)?.kind
+      if ((dir === 'BIJ' && kind === 'EXPENSE') || (dir === 'AF' && kind === 'INCOME')) categoryId = null
+    }
+    if (categoryId === null && !dual) continue
+    const key = `${dir}:${categoryId ?? ''}`
+    const option = buckets.get(key)
+    if (option) option.txns.push(t)
+    else buckets.set(key, { id: key, categoryId, dir, txns: [t] })
+  }
+  const options = [...buckets.values()].sort((a, b) => b.txns.length - a.txns.length)
+  const details = [...new Set(txns.map((t) => t.detail).filter(Boolean))]
+  return {
+    id, key: txns[0].key, name: txns[0].name, single, txns, total: txns.reduce((sum, t) => sum + t.cents, 0), last: txns[0].date,
+    detail: single ? txns[0].detail : details.slice(0, 2).join(' · '), options, split: options.length > 1,
+  }
+}
+
+export const review = derived((s) => {
+  const all = active(s)
+  const open = all.filter((t) => !reviewed(t))
+  const categories = categoryMap(s)
+  const merchants = byMerchant(s)
+  const perMerchant = new Map<string, Txn[]>()
+  const groups: Group[] = []
+  for (const t of open) {
+    if (s.mixed.has(t.key)) groups.push(groupOf(`t${t.n}`, [t], true, [t], categories))
+    else {
+      const list = perMerchant.get(t.key)
+      if (list) list.push(t)
+      else perMerchant.set(t.key, [t])
+    }
+  }
+  for (const [key, list] of perMerchant) groups.push(groupOf(`m${key}`, list, false, merchants.get(key) ?? list, categories))
+  // Eerst wat het meeste oplevert: tegenpartijen met veel betalingen; bij gelijke stand het grootste bedrag.
+  groups.sort((a, b) => b.txns.length - a.txns.length || Math.abs(b.total) - Math.abs(a.total))
+  return { groups, total: all.length, open: open.length, done: all.length - open.length }
+})

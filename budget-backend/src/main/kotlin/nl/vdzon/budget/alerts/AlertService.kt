@@ -1,0 +1,131 @@
+package nl.vdzon.budget.alerts
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import nl.vdzon.budget.config.AppSecrets
+import nl.vdzon.budget.ledger.Classifier
+import nl.vdzon.budget.ledger.Knowledge
+import nl.vdzon.budget.ledger.LedgerRepository
+import nl.vdzon.budget.ledger.PushSubscription
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.security.interfaces.ECPrivateKey
+import java.security.interfaces.ECPublicKey
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.Locale
+
+/**
+ * Meldingen: een budget dat bijna op is of overschreden wordt, en af en toe een herinnering dat
+ * er betalingen klaarstaan om na te kijken. Elke melding komt in de lijst in de app en gaat als
+ * pushbericht naar alle telefoons die meldingen hebben aangezet.
+ */
+@Service
+class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, private val mapper: ObjectMapper) {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val zone = ZoneId.of("Europe/Amsterdam")
+    private val months = listOf("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december")
+
+    private val sender: WebPushSender? = when {
+        secrets.vapidPublic.isNotBlank() && secrets.vapidPrivate.isNotBlank() -> WebPushSender(secrets.vapidPublic, secrets.vapidPrivate, secrets.vapidSubject)
+        // Lokaal volstaat een sleutelpaar dat tot de volgende herstart leeft.
+        secrets.previewSkipGoogleAuth -> WebPush.generateKeyPair().let { pair ->
+            WebPushSender(WebPush.encode(WebPush.publicBytes(pair.public as ECPublicKey)), WebPush.encode(WebPush.privateBytes(pair.private as ECPrivateKey)), secrets.vapidSubject)
+        }
+        else -> null
+    }
+    val publicKey: String get() = sender?.publicKey.orEmpty()
+
+    private data class Message(val kind: String, val title: String, val body: String, val link: String)
+
+    /**
+     * Legt de stand van elk budget naast de grenzen. Met [notify] gaat er een bericht uit voor elke
+     * grens die sinds de vorige keer is gepasseerd; zonder wordt alleen bijgehouden wat al gepasseerd
+     * is (bij een eigen wijziging in de app is een pushbericht overbodig).
+     */
+    @Synchronized
+    fun evaluate(notify: Boolean, added: Int = 0, today: LocalDate = LocalDate.now(zone)) {
+        val settings = repo.settings()
+        val warnAt = settings["warnAt"]?.toIntOrNull() ?: 80
+        val notifyOver = settings["notifyOver"] != "false"
+        val included = repo.accounts().filter { it.included }.map { it.id }.toSet()
+        val transactions = repo.transactions().filter { it.accountId in included }
+        val month = YearMonth.from(today)
+        val monthName = months[today.monthValue - 1]
+        val daysLeft = month.lengthOfMonth() - today.dayOfMonth
+        fun spent(inPeriod: (LocalDate) -> Boolean) = transactions.filter { it.categoryId != null && inPeriod(it.booked) }
+            .groupBy { it.categoryId!! }.mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, t -> sum - t.amount } }
+        val thisMonth = spent { YearMonth.from(it) == month }
+        val thisYear = spent { it.year == today.year }
+        val messages = mutableListOf<Message>()
+
+        fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, yearly: Boolean) {
+            val percent = spent.multiply(BigDecimal(100)).divide(budget, 0, RoundingMode.DOWN).toInt()
+            val period = if (yearly) "dit jaar" else "in $monthName"
+            var message: Message? = null
+            if (warnAt in 1..99) {
+                if (percent >= warnAt) {
+                    if (repo.markAlert(periodKey, id, warnAt) && percent < 100) message = Message("WARN", "$label: $percent% van het budget gebruikt",
+                        "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + (if (yearly) "." else " voor de laatste $daysLeft dagen."), "#/categorie/$id")
+                } else repo.clearAlert(periodKey, id, warnAt)
+            }
+            if (percent >= 100) {
+                if (repo.markAlert(periodKey, id, 100) && notifyOver) message = Message("OVER", "$label: budget overschreden",
+                    "${euro(spent)} uitgegeven van ${euro(budget)} $period" + (if (yearly || daysLeft == 0) "." else ", met nog $daysLeft dagen te gaan."), "#/categorie/$id")
+            } else repo.clearAlert(periodKey, id, 100)
+            message?.let(messages::add)
+        }
+
+        val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE && it.budget != null && it.budget.signum() > 0 }
+        budgeted.forEach { c ->
+            val yearly = c.period == "Y"
+            check(c.id, "${c.icon} ${c.name}".trim(), (if (yearly) thisYear else thisMonth)[c.id] ?: BigDecimal.ZERO, c.budget!!,
+                if (yearly) today.year.toString() else month.toString(), yearly)
+        }
+        val monthly = budgeted.filter { it.period == "M" }
+        if (monthly.size > 1) {
+            val total = monthly.fold(BigDecimal.ZERO) { sum, c -> sum + c.budget!! }
+            val used = monthly.fold(BigDecimal.ZERO) { sum, c -> sum + (thisMonth[c.id] ?: BigDecimal.ZERO) }
+            if (used >= total) {
+                if (repo.markAlert(month.toString(), 0, 100) && notifyOver) messages += Message("OVER", "Het totale maandbudget is op",
+                    "Samen ${euro(used)} uitgegeven van ${euro(total)} in $monthName.", "#/")
+            } else repo.clearAlert(month.toString(), 0, 100)
+        }
+
+        if (notify && added > 0 && settings["notifyReview"] != "false") {
+            val open = transactions.count { it.booked >= today.minusDays(60) && it.source in setOf(Classifier.SUGGEST, Classifier.NONE) }
+            val last = settings["lastReviewPush"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            if (open >= 10 && (last == null || last <= today.minusDays(3))) {
+                repo.putSetting("lastReviewPush", today.toString())
+                val body = if (open <= 40) "Een paar minuten werk, daarna kloppen de budgetten weer."
+                    else "Met Snel indelen loop je ze achter elkaar door; daarna kloppen de budgetten."
+                messages += Message("REVIEW", "$open betalingen om na te kijken", body, "#/nakijken")
+            }
+        }
+        if (notify) messages.forEach { send(it.kind, it.title, it.body, it.link) }
+    }
+
+    /** Bewaart de melding en stuurt hem naar alle aangemelde telefoons. Geeft het aantal bereikte toestellen. */
+    fun send(kind: String, title: String, body: String, link: String, only: (PushSubscription) -> Boolean = { true }): Int {
+        if (kind != "TEST") repo.insertNotification(kind, title, body, link, Instant.now())
+        val sender = sender ?: return 0
+        val payload = mapper.writeValueAsString(mapOf("title" to title, "body" to body, "url" to link, "tag" to "$kind:$link"))
+        var delivered = 0
+        repo.subscriptions().filter(only).forEach { s ->
+            when (sender.send(s.endpoint, s.p256dh, s.auth, payload)) {
+                PushResult.SENT -> delivered++
+                PushResult.GONE -> { repo.deleteSubscription(s.endpoint); log.info("Push-abonnement vervallen en verwijderd") }
+                PushResult.FAILED -> { repo.subscriptionFailed(s.endpoint); log.warn("Pushbericht niet afgeleverd") }
+            }
+        }
+        return delivered
+    }
+
+    private val format = DecimalFormat("#,##0", DecimalFormatSymbols(Locale.forLanguageTag("nl-NL")))
+    private fun euro(amount: BigDecimal) = (if (amount.signum() < 0) "-" else "") + "€ " + format.format(amount.abs().setScale(0, RoundingMode.HALF_UP))
+}

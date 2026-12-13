@@ -1,0 +1,91 @@
+package nl.vdzon.budget.config
+
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Alle instellingen van de app. Waarden komen uit `secrets.env` (lokaal, nooit in git) of uit
+ * omgevingsvariabelen (cluster, via een SealedSecret).
+ */
+data class AppSecrets(
+    /** HMAC-sleutel voor de eigen sessie-tokens. */
+    val rememberSecret: String,
+    /** OAuth-web-client-ID; audience van de Google ID-tokens. */
+    val googleClientId: String,
+    /** Wie mogen inloggen. Iedereen op deze lijst deelt hetzelfde huishoudboekje. */
+    val allowedEmails: Set<String>,
+    /** Alleen lokaal/preview: sla de Google-login over en werk als [previewIdentity]. */
+    val previewSkipGoogleAuth: Boolean,
+    val previewIdentity: String,
+    /** Gedeeld geheim met robberts-assistent (daar `RA_BUDGET_TOKEN`). */
+    val serviceToken: String,
+    /** Basis-URL van de robberts-assistent-backend; leeg = voorbeeldgegevens. */
+    val assistantBaseUrl: String,
+    /** VAPID-sleutelpaar voor web push (base64url, ongecomprimeerd punt / 32 bytes). */
+    val vapidPublic: String,
+    val vapidPrivate: String,
+    /** Afzender in het VAPID-token, zoals de pushdiensten dat vragen: het adres van de app. */
+    val vapidSubject: String,
+) {
+    val bankConfigured get() = assistantBaseUrl.isNotBlank() && serviceToken.length >= 32
+}
+
+@Configuration
+class AppConfig {
+    /** Spring-properties (o.a. in tests) gaan voor op omgevingsvariabelen en `secrets.env`. */
+    @Bean
+    fun appSecrets(environment: org.springframework.core.env.Environment): AppSecrets = AppSecretsLoader.load(
+        System.getenv() + AppSecretsLoader.keys.mapNotNull { key -> environment.getProperty(key)?.let { key to it } })
+}
+
+object AppSecretsLoader {
+    val keys = listOf("BUDGET_REMEMBER_SECRET", "BUDGET_GOOGLE_CLIENT_ID", "BUDGET_ALLOWED_EMAILS",
+        "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH", "BUDGET_PREVIEW_IDENTITY", "BUDGET_SERVICE_TOKEN", "BUDGET_ASSISTANT_BASE_URL",
+        "BUDGET_VAPID_PUBLIC", "BUDGET_VAPID_PRIVATE", "BUDGET_VAPID_SUBJECT")
+
+    fun load(env: Map<String, String> = System.getenv()): AppSecrets {
+        val values = fileValues(env) + env
+        fun value(key: String, default: String = "") = values[key]?.trim()?.ifBlank { null } ?: default
+        val preview = value("BUDGET_PREVIEW_SKIP_GOOGLE_AUTH", "false").toBoolean()
+        val secrets = AppSecrets(
+            rememberSecret = value("BUDGET_REMEMBER_SECRET"),
+            googleClientId = value("BUDGET_GOOGLE_CLIENT_ID"),
+            allowedEmails = value("BUDGET_ALLOWED_EMAILS").split(",").map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }.toSet(),
+            previewSkipGoogleAuth = preview,
+            previewIdentity = value("BUDGET_PREVIEW_IDENTITY", "preview@budget.local").lowercase(),
+            serviceToken = value("BUDGET_SERVICE_TOKEN"),
+            assistantBaseUrl = value("BUDGET_ASSISTANT_BASE_URL").trimEnd('/'),
+            vapidPublic = value("BUDGET_VAPID_PUBLIC"),
+            vapidPrivate = value("BUDGET_VAPID_PRIVATE"),
+            vapidSubject = value("BUDGET_VAPID_SUBJECT", "https://budget.vdzonsoftware.nl"),
+        )
+        if (!preview) {
+            check(secrets.rememberSecret.length >= 32) { "BUDGET_REMEMBER_SECRET ontbreekt of is korter dan 32 tekens" }
+            check(secrets.googleClientId.isNotBlank()) { "BUDGET_GOOGLE_CLIENT_ID ontbreekt" }
+            check(secrets.allowedEmails.isNotEmpty()) { "BUDGET_ALLOWED_EMAILS ontbreekt" }
+        }
+        return secrets
+    }
+
+    /** `secrets.env` in de repo-root (of het pad in BUDGET_SECRETS_FILE); omgevingsvariabelen gaan voor. */
+    private fun fileValues(env: Map<String, String>): Map<String, String> {
+        val candidates = listOfNotNull(env["BUDGET_SECRETS_FILE"], "secrets.env", "../secrets.env").map(Path::of)
+        val file = candidates.firstOrNull { Files.isRegularFile(it) } ?: return emptyMap()
+        return Files.readAllLines(file).map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+            .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().removeSurrounding("\"") }
+    }
+}
+
+/** Alleen lokaal/preview: de ontwikkelserver van de webapp draait op een andere poort dan de backend. */
+@Configuration
+class PreviewCorsConfig(private val secrets: AppSecrets) : org.springframework.web.servlet.config.annotation.WebMvcConfigurer {
+    override fun addCorsMappings(registry: org.springframework.web.servlet.config.annotation.CorsRegistry) {
+        if (secrets.previewSkipGoogleAuth) {
+            registry.addMapping("/api/**").allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*").allowedMethods("*")
+        }
+    }
+}

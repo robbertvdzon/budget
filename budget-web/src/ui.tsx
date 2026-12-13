@@ -1,0 +1,282 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { categoryMap, clearToast, undo, useStore, type Category, type State } from './store'
+import { euro } from './format'
+
+// ---------------------------------------------------------------- navigatie (hash-router)
+
+export interface Route {
+  path: string[]
+  query: URLSearchParams
+}
+function parseRoute(): Route {
+  const [path, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?')
+  return { path: path.split('/').filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(query) }
+}
+let route = parseRoute()
+const routeListeners = new Set<() => void>()
+window.addEventListener('hashchange', () => {
+  route = parseRoute()
+  routeListeners.forEach((listener) => listener())
+})
+export function useRoute(): Route {
+  return useSyncExternalStore((listener) => {
+    routeListeners.add(listener)
+    return () => routeListeners.delete(listener)
+  }, () => route)
+}
+export function go(hash: string, replace = false) {
+  if (replace) window.location.replace(hash)
+  else window.location.hash = hash
+}
+export function back(fallback: string) {
+  if (window.history.length > 1) window.history.back()
+  else go(fallback)
+}
+
+// ---------------------------------------------------------------- het venster van één betaling
+
+let openTxn: number | null = null
+const txnListeners = new Set<() => void>()
+export function showTxn(n: number | null) {
+  openTxn = n
+  txnListeners.forEach((listener) => listener())
+}
+export function useOpenTxn(): number | null {
+  return useSyncExternalStore((listener) => {
+    txnListeners.add(listener)
+    return () => txnListeners.delete(listener)
+  }, () => openTxn)
+}
+
+// ---------------------------------------------------------------- iconen
+
+const paths: Record<string, string> = {
+  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  inbox: 'M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z',
+  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  check: 'M4 12.5 9.5 18 20 6.5',
+  x: 'M6 6l12 12M18 6 6 18',
+  left: 'M15 5l-7 7 7 7',
+  right: 'M9 5l7 7-7 7',
+  down: 'M5 9l7 7 7-7',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  bell: 'M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4',
+  plus: 'M12 5v14M5 12h14',
+  undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  play: 'M7 4.5v15l12-7.5z',
+  sync: 'M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4',
+  warn: 'M12 4 2.5 20h19zM12 10v5M12 17.5h.01',
+  shuffle: 'M3 7h4l10 10h4M17 7h4M3 17h4l3-3M14 10l3-3M19 5l2 2-2 2M19 15l2 2-2 2',
+  target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
+  rule: 'M4 6h10M4 12h16M4 18h7M18 4v4M15 16v4',
+  card: 'M3 6h18v12H3zM3 10h18',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+}
+export function Icon({ name, size = 20 }: { name: keyof typeof paths | string; size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={paths[name]} />
+    </svg>
+  )
+}
+
+// ---------------------------------------------------------------- kleine bouwstenen
+
+export function CategoryBadge({ category, size = 36 }: { category: Category | undefined; size?: number }) {
+  return (
+    <span className={`badge${category ? '' : ' badge-none'}`} style={{ width: size, height: size, fontSize: size * 0.5, background: category ? `${category.color}26` : undefined }} aria-hidden="true">
+      {category?.icon || '?'}
+    </span>
+  )
+}
+
+export function Empty({ icon, title, children }: { icon: string; title: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <div className="empty-icon" aria-hidden="true">{icon}</div>
+      <h2>{title}</h2>
+      {children && <p>{children}</p>}
+    </div>
+  )
+}
+
+export function PageHeader({ title, backTo, children }: { title: string; backTo?: string; children?: ReactNode }) {
+  return (
+    <header className="page-header">
+      {backTo && (
+        <button className="icon-button" onClick={() => back(backTo)} aria-label="Terug">
+          <Icon name="left" />
+        </button>
+      )}
+      <h1>{title}</h1>
+      <div className="page-actions">{children}</div>
+    </header>
+  )
+}
+
+/**
+ * Budgetmeter. De vulling draagt de ernst (gewoon, bijna op, overschreden); het streepje is
+ * vandaag, zodat je ziet of je voor- of achterloopt op de maand.
+ */
+export function Meter({ spent, budget, warnAt, marker }: { spent: number; budget: number; warnAt: number; marker?: number }) {
+  const ratio = budget > 0 ? spent / budget : 0
+  const level = ratio >= 1 ? 'over' : warnAt > 0 && ratio * 100 >= warnAt ? 'warn' : 'ok'
+  return (
+    <div className={`meter meter-${level}`} role="img" aria-label={`${euro(spent)} van ${euro(budget)} gebruikt`}>
+      <div className="meter-fill" style={{ width: `${Math.max(0, Math.min(1, ratio)) * 100}%` }} />
+      {marker !== undefined && <div className="meter-marker" style={{ left: `${Math.min(1, marker) * 100}%` }} title="Vandaag" />}
+    </div>
+  )
+}
+
+export function budgetLevel(spent: number, budget: number, warnAt: number): 'ok' | 'warn' | 'over' {
+  if (spent >= budget) return 'over'
+  return warnAt > 0 && spent * 100 >= budget * warnAt ? 'warn' : 'ok'
+}
+
+// ---------------------------------------------------------------- venster (onderaan op de telefoon, midden op een groot scherm)
+
+export function Sheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.body.classList.add('sheet-open')
+    ref.current?.focus()
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      if (!document.querySelector('.sheet-backdrop:not([data-closing])')) document.body.classList.remove('sheet-open')
+      previous?.focus?.()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return (
+    <div className="sheet-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className={`sheet${wide ? ' sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+        <div className="sheet-head">
+          <h2>{title}</h2>
+          <button className="icon-button" onClick={onClose} aria-label="Sluiten">
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="sheet-body">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+const kindTitle: Record<string, string> = { EXPENSE: 'Uitgaven', INCOME: 'Inkomsten', EXCLUDED: 'Telt niet mee in het budget' }
+
+/** Kies een categorie: typen filtert, Enter kiest de bovenste. */
+export function CategoryPicker({ title, subtitle, current, suggested, incoming, resetKey, footer, onPick, onClose }: {
+  title: string
+  subtitle?: ReactNode
+  current?: number | null
+  suggested?: number[]
+  /** Het gaat om geld dat binnenkomt: dan staan de inkomsten bovenaan. */
+  incoming?: boolean
+  /** Blijft het venster open voor een volgende keuze, dan begint het bij een nieuwe waarde weer schoon. */
+  resetKey?: string
+  /** Blijft onderaan staan (bijvoorbeeld "Sla over"). */
+  footer?: ReactNode
+  onPick: (category: Category) => void
+  onClose: () => void
+}) {
+  const s = useStore()
+  const [filter, setFilter] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const coarse = useMemo(() => window.matchMedia('(pointer: coarse)').matches, [])
+  useEffect(() => {
+    setFilter('')
+    input.current?.closest('.sheet-body')?.scrollTo(0, 0)
+    // Op een telefoon geen toetsenbord openklappen: de lijst past meestal al op het scherm.
+    if (!coarse) input.current?.focus()
+  }, [coarse, resetKey])
+  const needle = filter.trim().toLowerCase()
+  const visible = s.categories.filter((c) => !needle || c.name.toLowerCase().includes(needle))
+  const top = (suggested ?? []).map((id) => categoryMap(s).get(id)).filter((c): c is Category => !!c && visible.includes(c))
+  const first = top[0] ?? visible[0]
+  return (
+    <Sheet title={title} onClose={onClose}>
+      {subtitle && <p className="sheet-sub">{subtitle}</p>}
+      <div className="search">
+        <Icon name="search" size={18} />
+        <input ref={input} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Zoek een categorie"
+          aria-label="Zoek een categorie" enterKeyHint="done"
+          onKeyDown={(event) => {
+            // Zonder zoektekst kiest Enter alleen een echt voorstel, nooit zomaar de eerste categorie.
+            if (event.key === 'Enter' && first && (needle || top.length > 0)) onPick(first)
+          }} />
+      </div>
+      {top.length > 0 && (
+        <>
+          <h3 className="picker-title">Voorstel</h3>
+          <div className="picker-grid picker-suggest">
+            {top.map((c) => <PickerItem key={c.id} category={c} active={c.id === current} onPick={onPick} />)}
+          </div>
+        </>
+      )}
+      {(incoming ? ['INCOME', 'EXCLUDED', 'EXPENSE'] as const : ['EXPENSE', 'INCOME', 'EXCLUDED'] as const).map((kind) => {
+        const list = visible.filter((c) => c.kind === kind)
+        if (list.length === 0) return null
+        return (
+          <div key={kind}>
+            <h3 className="picker-title">{kindTitle[kind]}</h3>
+            <div className="picker-grid">
+              {list.map((c) => <PickerItem key={c.id} category={c} active={c.id === current} onPick={onPick} />)}
+            </div>
+          </div>
+        )
+      })}
+      {visible.length === 0 && <p className="muted center">Geen categorie met “{filter}”. Een nieuwe maak je bij Meer › Categorieën.</p>}
+      {footer && <div className="sheet-footer">{footer}</div>}
+    </Sheet>
+  )
+}
+
+function PickerItem({ category, active, onPick }: { category: Category; active: boolean; onPick: (category: Category) => void }) {
+  return (
+    <button className={`picker-item${active ? ' is-active' : ''}`} onClick={() => onPick(category)}>
+      <CategoryBadge category={category} size={32} />
+      <span>{category.name}</span>
+      {active && <Icon name="check" size={16} />}
+    </button>
+  )
+}
+
+// ---------------------------------------------------------------- melding onderin, met "ongedaan maken"
+
+export function ToastHost() {
+  const s = useStore()
+  const toast = s.toast
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => clearToast(toast.id), toast.undo ? 9000 : 4500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+  if (!toast) return null
+  return (
+    <div className={`toast${toast.error ? ' toast-error' : ''}`} role="status">
+      <span>{toast.text}</span>
+      {toast.undo && (
+        <button onClick={() => undo(toast.undo!)}>
+          <Icon name="undo" size={16} /> Ongedaan maken
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function categoryName(s: State, id: number | null): string {
+  return (id !== null && categoryMap(s).get(id)?.name) || 'Geen categorie'
+}

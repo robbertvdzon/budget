@@ -1,0 +1,340 @@
+package nl.vdzon.budget.ledger
+
+import jakarta.annotation.PostConstruct
+import nl.vdzon.budget.alerts.AlertService
+import nl.vdzon.budget.bank.BankGateway
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.util.UUID
+
+data class AssignItem(val merchantKey: String? = null, val txns: List<Long>? = null, val categoryId: Long? = null)
+data class RuleInput(val id: Long? = null, val categoryId: Long = 0, val merchantKey: String = "", val contains: String = "",
+    val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null)
+data class CategoryInput(val id: Long? = null, val name: String = "", val icon: String = "", val color: String = "",
+    val kind: String = Knowledge.EXPENSE, val budget: BigDecimal? = null, val period: String = "M")
+data class BudgetInput(val id: Long = 0, val budget: BigDecimal? = null, val period: String = "M")
+
+/** Antwoord op elke wijziging: de gewijzigde betalingen plus alle kleine lijsten opnieuw. */
+data class Mutation(val version: Long, val rows: List<List<Any?>>, val meta: Map<String, Any?>, val undo: String?)
+
+/**
+ * Het huishoudboekje: transacties ophalen bij robberts-assistent, indelen met regels, en alle
+ * wijzigingen van de gebruikers. Alles loopt achter één slot; het is één huishouden met een paar
+ * duizend betalingen, dus elke wijziging deelt simpelweg alles opnieuw in.
+ */
+@Service
+class LedgerService(
+    private val repo: LedgerRepository,
+    private val gateway: BankGateway,
+    private val alerts: AlertService,
+    transactionManager: PlatformTransactionManager,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val tx = TransactionTemplate(transactionManager)
+    private val lock = Any()
+    private val undoStack = LinkedHashMap<String, List<() -> Unit>>()
+
+    /** Verandert bij elke wijziging; de app vraagt hiermee na of de ander iets heeft aangepast. */
+    private val versionCounter = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+    val version: Long get() = versionCounter.get()
+    private fun bump() { versionCounter.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) } }
+
+    @PostConstruct
+    fun init() = synchronized(lock) {
+        tx.execute {
+            if (repo.categories().isEmpty()) Knowledge.defaults.forEachIndexed { index, d ->
+                repo.insertCategory(Category(0, d.name, d.icon, d.color, d.kind, (index + 1) * 10, null, d.period, d.sys))
+            }
+            // Na een verbetering van de naamherkenning krijgen alle bestaande betalingen hun nieuwe tegenpartij.
+            if (repo.setting("merchantVersion") != MERCHANT_VERSION) {
+                repo.transactions().forEach { t ->
+                    val m = Merchants.of(t.counterparty, t.description)
+                    if (m.key != t.merchantKey || m.name != t.merchantName || m.detail != t.detail)
+                        repo.updateTxnFacts(t.copy(merchantKey = m.key, merchantName = m.name, detail = m.detail))
+                }
+                repo.putSetting("merchantVersion", MERCHANT_VERSION)
+            }
+            reclassify()
+        }
+        Unit
+    }
+
+    // ---------------------------------------------------------------- ophalen
+
+    data class SyncSummary(val added: Int, val total: Int)
+
+    fun sync(): SyncSummary {
+        val summary = synchronized(lock) {
+            val snapshot = gateway.snapshot(repo.latestBooked()?.minusDays(100))
+            val now = Instant.now()
+            var added = 0
+            val changed = tx.execute {
+                snapshot.accounts.forEach { repo.upsertAccount(it.id, it.iban, it.name, it.balance, it.balanceAt) }
+                repo.putSetting("ownIbans", snapshot.ownIbans.joinToString(","))
+                val existing = repo.transactions().associateBy { it.id }
+                val known = repo.knownMerchants().toMutableSet()
+                snapshot.transactions.forEach { row ->
+                    val m = Merchants.of(row.counterparty, row.description)
+                    val fresh = Txn(row.id, 0, row.accountId, row.date, row.amount.setScale(2, RoundingMode.HALF_UP), row.counterparty.take(300),
+                        row.counterpartyIban.take(40), row.description.take(1000), m.key, m.name, m.detail,
+                        Knowledge.hintOf(row.assistantCategory, row.assistantSource), null, null, Classifier.NONE, null)
+                    val old = existing[row.id]
+                    if (old == null) { repo.insertTxn(fresh, now); added++ }
+                    else if (old.copy(n = 0, manualCategoryId = null, categoryId = null, source = Classifier.NONE, ruleId = null) != fresh) repo.updateTxnFacts(fresh)
+                    if (known.add(m.key) && Knowledge.mixedByDefault(m.key)) repo.setMixed(m.key, true)
+                }
+                repo.putSetting("lastSync", now.toString())
+                snapshot.lastSync?.let { repo.putSetting("bankLastSync", it.toString()) }
+                reclassify()
+            }!!
+            if (added > 0 || changed.isNotEmpty()) bump()
+            SyncSummary(added, repo.transactionCount())
+        }
+        log.info("Transacties opgehaald: {} nieuw, {} totaal", summary.added, summary.total)
+        runCatching { alerts.evaluate(notify = true, added = summary.added) }.onFailure { log.warn("Meldingen controleren mislukt: {}", it.message) }
+        return summary
+    }
+
+    /** Deelt alles opnieuw in en bewaart wat veranderde. Alleen binnen het slot en een transactie aanroepen. */
+    private fun reclassify(): List<Txn> {
+        // Een rekening die niet meetelt (bijvoorbeeld zakelijk) is voor het huishouden een gewone tegenpartij:
+        // wat daarvandaan komt is inkomen, geen verschuiving tussen eigen rekeningen.
+        val accounts = repo.accounts()
+        val outside = accounts.filterNot { it.included }.map { Classifier.squash(it.iban) }.toSet()
+        val ownIbans = (repo.setting("ownIbans").orEmpty().split(",") + accounts.map { it.iban }).filterNot { Classifier.squash(it) in outside }
+        val transactions = repo.transactions()
+        val classifier = Classifier(repo.categories(), repo.rules(), repo.mixed(), ownIbans, Classifier.payers(transactions))
+        val changed = transactions.mapNotNull { t ->
+            val o = classifier.classify(t)
+            if (o.categoryId != t.categoryId || o.source != t.source || o.ruleId != t.ruleId)
+                t.copy(categoryId = o.categoryId, source = o.source, ruleId = o.ruleId) else null
+        }
+        repo.updateOutcomes(changed)
+        return changed
+    }
+
+    // ---------------------------------------------------------------- lezen
+
+    fun ledger(user: String): Map<String, Any?> = synchronized(lock) {
+        meta() + mapOf(
+            "user" to user,
+            "version" to version,
+            "demo" to gateway.demo,
+            "transactions" to repo.transactions().map(::row),
+            "notifications" to repo.notifications(),
+            "readUpTo" to (repo.setting("read:$user")?.toLongOrNull() ?: 0L),
+        )
+    }
+
+    private fun meta(): Map<String, Any?> {
+        val settings = repo.settings()
+        return mapOf(
+            "accounts" to repo.accounts().map { mapOf("id" to shortId(it.id), "iban" to it.iban, "name" to it.name, "label" to it.label,
+                "included" to it.included, "balance" to it.balance, "balanceAt" to it.balanceAt?.toString()) },
+            "categories" to repo.categories(),
+            "rules" to repo.rules(),
+            "mixed" to repo.mixed().sorted(),
+            "settings" to mapOf(
+                "warnAt" to (settings["warnAt"]?.toIntOrNull() ?: 80),
+                "notifyOver" to (settings["notifyOver"] != "false"),
+                "notifyReview" to (settings["notifyReview"] != "false"),
+            ),
+            "lastSync" to settings["lastSync"],
+            "bankLastSync" to settings["bankLastSync"],
+        )
+    }
+
+    private fun shortId(accountId: String) = accountId.take(10)
+
+    /** Eén betaling als compacte rij; de volgorde van de velden staat ook in de webapp (`store.ts`). */
+    private fun row(t: Txn): List<Any?> = listOf(t.n, shortId(t.accountId), t.booked.toString(),
+        t.amount.movePointRight(2).toLong(), t.merchantKey, t.merchantName, t.detail, t.counterparty, t.description,
+        t.categoryId, sourceCode(t.source), t.ruleId)
+
+    private fun sourceCode(source: String) = when (source) {
+        Classifier.MANUAL -> "M"; Classifier.RULE -> "R"; Classifier.INTERNAL -> "I"; Classifier.SUGGEST -> "S"; else -> "N"
+    }
+
+    // ---------------------------------------------------------------- wijzigen
+
+    private fun mutate(undoable: Boolean = true, block: (undo: MutableList<() -> Unit>) -> Unit): Mutation {
+        val result = synchronized(lock) {
+            val steps = mutableListOf<() -> Unit>()
+            val changed = tx.execute { block(steps); reclassify() }!!
+            bump()
+            val token = if (undoable && steps.isNotEmpty()) UUID.randomUUID().toString().also { token ->
+                undoStack[token] = steps.toList()
+                while (undoStack.size > 30) undoStack.remove(undoStack.keys.first())
+            } else null
+            Mutation(version, changed.map(::row), meta(), token)
+        }
+        // Een eigen wijziging geeft geen pushbericht; de stand wordt alleen bijgewerkt.
+        runCatching { alerts.evaluate(notify = false) }
+        return result
+    }
+
+    fun undo(token: String): Mutation {
+        val result = synchronized(lock) {
+            val steps = undoStack.remove(token) ?: throw IllegalArgumentException("Dit kan niet meer ongedaan worden gemaakt.")
+            val changed = tx.execute { steps.asReversed().forEach { it() }; reclassify() }!!
+            bump()
+            Mutation(version, changed.map(::row), meta(), null)
+        }
+        runCatching { alerts.evaluate(notify = false) }
+        return result
+    }
+
+    /**
+     * Indelen. Met een [AssignItem.merchantKey] ontstaat (of wijzigt) de regel "tegenpartij is ...",
+     * die ook voor toekomstige betalingen geldt. Met [AssignItem.txns] krijgen alleen die betalingen
+     * een eigen keuze; `categoryId = null` haalt die keuze weer weg.
+     */
+    fun assign(user: String, items: List<AssignItem>, rules: List<RuleInput> = emptyList()): Mutation = mutate { undo ->
+        require((items.isNotEmpty() || rules.isNotEmpty()) && items.size <= 2000 && rules.size <= 20) { "Niets om in te delen" }
+        // Nieuwe regels in dezelfde stap, zodat één keer "ongedaan maken" alles terugdraait.
+        rules.forEach { input ->
+            val id = repo.insertRule(ruleOf(user, input.copy(id = null)))
+            undo += { repo.deleteRule(id) }
+        }
+        val categoryIds = repo.categories().map { it.id }.toSet()
+        val merchantRules = repo.rules().filter { it.merchantOnly }.associateBy { it.merchantKey }.toMutableMap()
+        val mixed = repo.mixed()
+        val byN by lazy { repo.transactions().associateBy { it.n } }
+        items.forEach { item ->
+            require(item.categoryId == null || item.categoryId in categoryIds) { "Deze categorie bestaat niet meer" }
+            val key = item.merchantKey?.trim().orEmpty()
+            if (key.isNotEmpty()) {
+                val category = requireNotNull(item.categoryId) { "Kies een categorie" }
+                val existing = merchantRules[key]
+                if (existing == null) {
+                    val rule = Rule(0, category, merchantKey = key.take(120), createdBy = user)
+                    val id = repo.insertRule(rule)
+                    merchantRules[key] = rule.copy(id = id)
+                    undo += { repo.deleteRule(id) }
+                } else if (existing.categoryId != category) {
+                    repo.updateRule(existing.copy(categoryId = category))
+                    merchantRules[key] = existing.copy(categoryId = category)
+                    undo += { repo.updateRule(existing) }
+                }
+                if (key in mixed) { repo.setMixed(key, false); undo += { repo.setMixed(key, true) } }
+            }
+            val ns = item.txns.orEmpty()
+            if (ns.isNotEmpty()) {
+                val before = ns.mapNotNull { byN[it] }.groupBy({ it.manualCategoryId }, { it.n })
+                repo.setManual(ns, item.categoryId)
+                undo += { before.forEach { (category, list) -> repo.setManual(list, category) } }
+            }
+        }
+    }
+
+    /** Wisselend: de naam van de tegenpartij zegt niets over het doel, dus elke betaling apart. */
+    fun setMixed(key: String, mixed: Boolean): Mutation = mutate { undo ->
+        val was = key in repo.mixed()
+        if (was != mixed) { repo.setMixed(key, mixed); undo += { repo.setMixed(key, was) } }
+        if (mixed) repo.rules().filter { it.merchantOnly && it.merchantKey == key }.forEach { rule ->
+            repo.deleteRule(rule.id); undo += { repo.insertRule(rule) }
+        }
+    }
+
+    private fun ruleOf(user: String, input: RuleInput): Rule {
+        require(repo.categories().any { it.id == input.categoryId }) { "Kies een categorie" }
+        val contains = input.contains.trim().replace(Regex("\\s+"), " ")
+        require(input.merchantKey.isNotBlank() || Classifier.squash(contains).length >= 3) { "Kies een tegenpartij of vul minstens drie tekens tekst in" }
+        require(input.direction in setOf("", "AF", "BIJ")) { "Onbekende richting" }
+        require(input.amountMin == null || input.amountMin.signum() >= 0) { "Het bedrag kan niet negatief zijn" }
+        require(input.amountMin == null || input.amountMax == null || input.amountMin <= input.amountMax) { "Het laagste bedrag is hoger dan het hoogste" }
+        return Rule(input.id ?: 0, input.categoryId, input.merchantKey.trim().take(120), contains.take(120), input.direction,
+            input.amountMin, input.amountMax, user)
+    }
+
+    fun saveRule(user: String, input: RuleInput): Mutation = mutate { undo ->
+        val rule = ruleOf(user, input)
+        if (input.id == null) {
+            val id = repo.insertRule(rule)
+            undo += { repo.deleteRule(id) }
+        } else {
+            val before = repo.rules().firstOrNull { it.id == input.id } ?: throw IllegalArgumentException("Deze regel bestaat niet meer")
+            repo.updateRule(rule)
+            undo += { repo.updateRule(before) }
+        }
+    }
+
+    fun deleteRule(id: Long): Mutation = mutate { undo ->
+        val before = repo.rules().firstOrNull { it.id == id } ?: return@mutate
+        repo.deleteRule(id)
+        undo += { repo.insertRule(before) }
+    }
+
+    fun saveCategory(input: CategoryInput): Mutation = mutate(undoable = false) {
+        val name = input.name.trim()
+        require(name.isNotEmpty() && name.length <= 60) { "Geef de categorie een naam" }
+        require(input.kind in setOf(Knowledge.EXPENSE, Knowledge.INCOME, Knowledge.EXCLUDED)) { "Onbekende soort" }
+        require(input.period in setOf("M", "Y")) { "Onbekende periode" }
+        require(input.budget == null || input.budget.signum() >= 0) { "Een budget kan niet negatief zijn" }
+        val all = repo.categories()
+        require(all.none { it.id != input.id && it.name.equals(name, ignoreCase = true) }) { "Er is al een categorie met deze naam" }
+        val budget = input.budget?.takeIf { it.signum() > 0 && input.kind == Knowledge.EXPENSE }
+        if (input.id == null) {
+            repo.insertCategory(Category(0, name, input.icon.take(16), input.color.take(9), input.kind,
+                (all.maxOfOrNull { it.sort } ?: 0) + 10, budget, input.period, ""))
+        } else {
+            val before = all.firstOrNull { it.id == input.id } ?: throw IllegalArgumentException("Deze categorie bestaat niet meer")
+            repo.updateCategory(before.copy(name = name, icon = input.icon.take(16), color = input.color.take(9), kind = input.kind,
+                budget = budget, period = input.period))
+        }
+    }
+
+    /** Verwijdert een categorie; regels en eigen keuzes gaan mee naar [moveTo], of vervallen. */
+    fun deleteCategory(id: Long, moveTo: Long?): Mutation = mutate(undoable = false) {
+        val all = repo.categories()
+        require(all.any { it.id == id }) { "Deze categorie bestaat niet meer" }
+        require(moveTo == null || (moveTo != id && all.any { it.id == moveTo })) { "Kies een andere categorie om naartoe te verplaatsen" }
+        if (moveTo != null) {
+            // Twee regels voor dezelfde tegenpartij mag niet; de regel van de doelcategorie blijft.
+            val taken = repo.rules().filter { it.categoryId == moveTo && it.merchantOnly }.map { it.merchantKey }.toSet()
+            repo.rules().filter { it.categoryId == id && it.merchantOnly && it.merchantKey in taken }.forEach { repo.deleteRule(it.id) }
+        }
+        repo.moveRules(id, moveTo)
+        repo.moveManual(id, moveTo)
+        repo.deleteCategory(id)
+    }
+
+    fun reorderCategories(ids: List<Long>): Mutation = mutate(undoable = false) {
+        val all = repo.categories().associateBy { it.id }
+        val ordered = ids.mapNotNull { all[it] } + all.values.filter { it.id !in ids }
+        ordered.forEachIndexed { index, c -> if (c.sort != (index + 1) * 10) repo.updateCategory(c.copy(sort = (index + 1) * 10)) }
+    }
+
+    fun saveBudgets(budgets: List<BudgetInput>): Mutation = mutate(undoable = false) {
+        val all = repo.categories().associateBy { it.id }
+        budgets.forEach { b ->
+            val c = all[b.id] ?: return@forEach
+            require(b.budget == null || b.budget.signum() >= 0) { "Een budget kan niet negatief zijn" }
+            require(b.period in setOf("M", "Y")) { "Onbekende periode" }
+            repo.updateCategory(c.copy(budget = b.budget?.takeIf { it.signum() > 0 }, period = b.period))
+        }
+    }
+
+    fun updateAccount(shortId: String, label: String, included: Boolean): Mutation = mutate(undoable = false) {
+        val account = repo.accounts().firstOrNull { shortId(it.id) == shortId } ?: throw IllegalArgumentException("Onbekende rekening")
+        repo.updateAccount(account.id, label.trim().take(100), included)
+    }
+
+    fun saveSettings(values: Map<String, Any?>): Mutation = mutate(undoable = false) {
+        values["warnAt"]?.toString()?.toIntOrNull()?.let { require(it in setOf(0, 50, 75, 80, 90)) { "Onbekende grens" }; repo.putSetting("warnAt", it.toString()) }
+        values["notifyOver"]?.let { repo.putSetting("notifyOver", (it == true || it == "true").toString()) }
+        values["notifyReview"]?.let { repo.putSetting("notifyReview", (it == true || it == "true").toString()) }
+    }
+
+    fun markRead(user: String, upTo: Long) = synchronized(lock) { repo.putSetting("read:$user", upTo.toString()) }
+
+    companion object {
+        /** Ophogen als [Merchants] anders gaat normaliseren; bestaande betalingen worden dan opnieuw benoemd. */
+        const val MERCHANT_VERSION = "2"
+    }
+}

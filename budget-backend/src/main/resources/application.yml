@@ -1,0 +1,23 @@
+server:
+  port: ${PORT:8080}
+  # Het hele grootboek gaat in één keer naar de app; gzip maakt dat een paar honderd kB.
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 2048
+
+spring:
+  application:
+    name: budget-backend
+  datasource:
+    # Zonder SPRING_DATASOURCE_URL draait de app op een lokaal H2-bestand (PostgreSQL-modus).
+    url: jdbc:h2:file:./data/budget;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password: ""
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+  flyway:
+    enabled: true
+
+server.error.include-message: always

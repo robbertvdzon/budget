@@ -1,0 +1,16 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: budget-frontend
+  labels:
+    app: budget-frontend
+spec:
+  host: budget.vdzonsoftware.nl
+  to:
+    kind: Service
+    name: budget-frontend
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Allow

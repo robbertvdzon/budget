@@ -1,0 +1,170 @@
+package nl.vdzon.budget
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import nl.vdzon.budget.alerts.AlertService
+import nl.vdzon.budget.ledger.LedgerRepository
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.MethodOrderer
+import org.junit.jupiter.api.Order
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestMethodOrder
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.client.TestRestTemplate
+import org.springframework.http.HttpEntity
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
+import java.time.LocalDate
+
+/**
+ * De hele backend met de voorbeeldgegevens: ophalen, nakijken, regels, ongedaan maken, budgetten
+ * en de melding bij een overschrijding.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = [
+    // Standaard een H2-database in het geheugen; met TEST_DB_URL draait dezelfde test tegen een echte (lege) PostgreSQL.
+    "spring.datasource.url=\${TEST_DB_URL:jdbc:h2:mem:budgettest;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1}",
+    "spring.datasource.username=\${TEST_DB_USER:sa}", "spring.datasource.password=\${TEST_DB_PASSWORD:}",
+    "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH=true", "BUDGET_ASSISTANT_BASE_URL=", "BUDGET_VAPID_PUBLIC=", "BUDGET_VAPID_PRIVATE=",
+])
+@TestMethodOrder(MethodOrderer.OrderAnnotation::class)
+class BudgetApiTest {
+    @Autowired lateinit var rest: TestRestTemplate
+    @Autowired lateinit var mapper: ObjectMapper
+    @Autowired lateinit var alerts: AlertService
+    @Autowired lateinit var repo: LedgerRepository
+
+    private fun get(path: String): JsonNode = mapper.readTree(rest.getForObject("/api/v1$path", String::class.java))
+    private fun post(path: String, body: Any): JsonNode {
+        val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
+        val response = rest.exchange("/api/v1$path", HttpMethod.POST, HttpEntity(mapper.writeValueAsString(body), headers), String::class.java)
+        assertTrue(response.statusCode.is2xxSuccessful) { "POST $path: ${response.statusCode} ${response.body}" }
+        return mapper.readTree(response.body)
+    }
+
+    // Kolommen van een rij, zoals in LedgerService.row.
+    private val MERCHANT = 4; private val CATEGORY = 9; private val SOURCE = 10
+    private fun JsonNode.category(sys: String) = path("categories").first { it.path("sys").asText() == sys }.path("id").asLong()
+    private fun JsonNode.of(merchant: String) = path("transactions").filter { it[MERCHANT].asText() == merchant }
+
+    @Test @Order(1)
+    fun `ophalen vult het huishoudboekje met voorstellen`() {
+        post("/sync", emptyMap<String, String>())
+        val ledger = get("/ledger")
+        assertTrue(ledger.path("demo").asBoolean())
+        assertTrue(ledger.path("transactions").size() > 500)
+        assertEquals(25, ledger.path("categories").size())
+        assertEquals(3, ledger.path("accounts").size())
+        val sources = ledger.path("transactions").groupingBy { it[SOURCE].asText() }.eachCount()
+        // Zonder regels is er nog niets nagekeken behalve de overboekingen tussen eigen rekeningen.
+        assertEquals(setOf("S", "N", "I"), sources.keys)
+        assertTrue(sources.getValue("S") > sources.getValue("N")) { "De meeste betalingen horen een voorstel te hebben: $sources" }
+        assertTrue(ledger.of("ALBERT HEIJN").all { it[CATEGORY].asLong() == ledger.category("BOODSCHAPPEN") })
+        // Een tweede keer ophalen voegt niets toe.
+        assertEquals(0, post("/sync", emptyMap<String, String>()).path("added").asInt())
+    }
+
+    @Test @Order(2)
+    fun `een tegenpartij indelen maakt een regel en is ongedaan te maken`() {
+        val before = get("/ledger")
+        val count = before.of("ALBERT HEIJN").size
+        val uiteten = before.category("UITETEN")
+        val result = post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "categoryId" to uiteten))))
+        assertEquals(count, result.path("rows").size())
+        assertTrue(result.path("rows").all { it[SOURCE].asText() == "R" && it[CATEGORY].asLong() == uiteten })
+        assertEquals(1, result.path("meta").path("rules").size())
+        assertNotEquals(before.path("version").asLong(), get("/version").path("version").asLong())
+
+        val undone = post("/undo", mapOf("token" to result.path("undo").asText()))
+        assertEquals(0, undone.path("meta").path("rules").size())
+        assertTrue(undone.path("rows").all { it[SOURCE].asText() == "S" })
+    }
+
+    @Test @Order(3)
+    fun `een regel met tekst wint van de regel op alleen de tegenpartij`() {
+        val ledger = get("/ledger")
+        val belasting = ledger.category("BELASTING")
+        val vervoer = ledger.category("VERVOER")
+        post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "BELASTINGDIENST", "categoryId" to belasting))))
+        val result = post("/rules", mapOf("categoryId" to vervoer, "merchantKey" to "BELASTINGDIENST", "contains" to "motorrijtuigen"))
+        val after = get("/ledger").of("BELASTINGDIENST")
+        assertTrue(after.isNotEmpty() && after.all { it[SOURCE].asText() == "R" })
+        assertTrue(after.any { it[CATEGORY].asLong() == vervoer } && after.any { it[CATEGORY].asLong() == belasting })
+        assertEquals(2, result.path("meta").path("rules").size())
+    }
+
+    @Test @Order(4)
+    fun `losse betalingen bij een wisselende tegenpartij`() {
+        val ledger = get("/ledger")
+        val key = ledger.path("mixed").map { it.asText() }.first { ledger.of(it).isNotEmpty() }
+        val tikkie = ledger.of(key)
+        val cadeau = ledger.category("CADEAU")
+        val n = tikkie.first()[0].asLong()
+        val result = post("/assign", mapOf("items" to listOf(mapOf("txns" to listOf(n), "categoryId" to cadeau))))
+        assertEquals(1, result.path("rows").size())
+        assertEquals("M", result.path("rows")[0][SOURCE].asText())
+        // De keuze weer weghalen zet de betaling terug in de lijst om na te kijken.
+        val cleared = post("/assign", mapOf("items" to listOf(mapOf("txns" to listOf(n), "categoryId" to null))))
+        assertNotEquals("M", cleared.path("rows")[0][SOURCE].asText())
+    }
+
+    @Test @Order(5)
+    fun `een overschreden budget geeft precies een melding`() {
+        val ledger = get("/ledger")
+        val boodschappen = ledger.category("BOODSCHAPPEN")
+        post("/budgets", mapOf("budgets" to listOf(mapOf("id" to boodschappen, "budget" to 1, "period" to "M"))))
+        // Een eigen wijziging legt alleen de stand vast; pas een nieuwe boeking geeft een bericht.
+        assertEquals(0, repo.notifications().count { it.kind == "OVER" })
+        repo.clearAlert(java.time.YearMonth.now().toString(), boodschappen, 100)
+        repo.clearAlert(java.time.YearMonth.now().toString(), boodschappen, 80)
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        val messages = repo.notifications().filter { it.kind == "OVER" }
+        assertEquals(1, messages.size) { messages.toString() }
+        assertTrue(messages[0].title.contains("Boodschappen")) { messages[0].title }
+        assertEquals(1, get("/ledger").path("notifications").count { it.path("kind").asText() == "OVER" })
+    }
+
+    @Test @Order(6)
+    fun `categorieen, rekeningen, instellingen en de aanmelding voor meldingen`() {
+        val start = get("/ledger")
+        // Een eigen categorie maken, er een regel aan hangen en haar daarna opheffen naar een andere.
+        val created = post("/categories", mapOf("name" to "Huisdier", "icon" to "🐶", "color" to "#a0703a", "kind" to "EXPENSE"))
+        val huisdier = created.path("meta").path("categories").first { it.path("name").asText() == "Huisdier" }.path("id").asLong()
+        val winkelen = start.category("WINKELEN")
+        post("/rules", mapOf("categoryId" to huisdier, "contains" to "dierenwinkel", "amountMin" to 5, "amountMax" to null))
+        val ids = created.path("meta").path("categories").map { it.path("id").asLong() }
+        assertEquals(huisdier, post("/categories/order", mapOf("ids" to listOf(huisdier) + ids.filter { it != huisdier })).path("meta").path("categories")[0].path("id").asLong())
+        val removed = rest.exchange("/api/v1/categories/$huisdier?moveTo=$winkelen", HttpMethod.DELETE, null, String::class.java)
+        assertTrue(removed.statusCode.is2xxSuccessful) { removed.body.orEmpty() }
+        val after = mapper.readTree(removed.body).path("meta")
+        assertTrue(after.path("categories").none { it.path("id").asLong() == huisdier })
+        val moved = after.path("rules").first { it.path("contains").asText() == "dierenwinkel" }
+        assertEquals(winkelen, moved.path("categoryId").asLong())
+        assertTrue(rest.exchange("/api/v1/rules/${moved.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java).statusCode.is2xxSuccessful)
+
+        // Een rekening die niet meetelt, en een eigen naam.
+        val account = start.path("accounts")[0].path("id").asText()
+        val accounts = post("/accounts/$account", mapOf("label" to "Gezamenlijk", "included" to false)).path("meta").path("accounts")
+        assertEquals("Gezamenlijk", accounts.first { it.path("id").asText() == account }.path("label").asText())
+        assertEquals(false, accounts.first { it.path("id").asText() == account }.path("included").asBoolean())
+        post("/accounts/$account", mapOf("label" to "", "included" to true))
+
+        val settings = post("/settings", mapOf("warnAt" to 90, "notifyReview" to false)).path("meta").path("settings")
+        assertEquals(90, settings.path("warnAt").asInt())
+        assertEquals(false, settings.path("notifyReview").asBoolean())
+
+        post("/notifications/read", mapOf("upTo" to 5))
+        assertEquals(5, get("/ledger").path("readUpTo").asLong())
+
+        val device = mapOf("endpoint" to "https://push.example.test/abc", "p256dh" to "B".repeat(87), "auth" to "a".repeat(22), "device" to "test")
+        assertTrue(post("/push/subscribe", device).path("ok").asBoolean())
+        assertTrue(post("/push/subscribe", device).path("ok").asBoolean())
+        assertEquals(1, repo.subscriptions().count { it.endpoint == "https://push.example.test/abc" })
+        assertTrue(post("/push/unsubscribe", device).path("ok").asBoolean())
+        assertEquals(0, repo.subscriptions().size)
+    }
+}

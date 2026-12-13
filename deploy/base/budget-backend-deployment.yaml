@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: budget-backend
+  labels:
+    app: budget-backend
+spec:
+  replicas: 1
+  # De backend houdt de ongedaan-maak-stapel en het versienummer in het geheugen: nooit twee tegelijk.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: budget-backend
+  template:
+    metadata:
+      labels:
+        app: budget-backend
+        # Nodig om de centrale PostgreSQL te mogen bereiken (NetworkPolicy in postgres-production).
+        postgres.vdzonsoftware.nl/client: 'true'
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/robbertvdzon/budget-backend:main
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: budget-secrets
+          env:
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: central-postgres
+                  key: url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: central-postgres
+                  key: username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: central-postgres
+                  key: password
+            # Bankgegevens komen uit de bestaande koppeling van robberts-assistent (cluster-intern, alleen lezen).
+            - name: BUDGET_ASSISTANT_BASE_URL
+              value: http://robberts-assistent-backend.robberts-assistent
+            # Afzender in het VAPID-token voor de pushdiensten.
+            - name: BUDGET_VAPID_SUBJECT
+              value: https://budget.vdzonsoftware.nl
+            # Maanden beginnen en eindigen op Nederlandse tijd.
+            - name: TZ
+              value: Europe/Amsterdam
+            # Container memory includes heap, metaspace, stacks and native buffers.
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xmx256m -XX:+UseSerialGC
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: postgres-ca
+              mountPath: /etc/postgres-ca
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 25m
+              memory: 384Mi
+            limits:
+              cpu: 500m
+              memory: 640Mi
+      volumes:
+        - name: postgres-ca
+          configMap:
+            name: postgres-production-ca

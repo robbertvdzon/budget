@@ -1,0 +1,93 @@
+# Budget
+
+Het huishoudboekje voor thuis: zien waar het geld heen gaat, per categorie een budget afspreken en
+een melding op de telefoon krijgen als een budget bijna op is of overschreden wordt.
+
+De app staat op `https://budget.vdzonsoftware.nl` en is een webapp die je op je telefoon op het
+beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboekje.
+
+## Hoe het werkt
+
+- **Bankgegevens** komen uit [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent).
+  Die praat als enige met de bank. Deze app haalt elk halfuur de boekingen op via
+  `GET /api/v1/internal/banking/ledger` (cluster-intern, alleen lezen, gedeeld geheim) en bewaart
+  een eigen kopie. Er gaat niets terug.
+- **Indelen** gebeurt per tegenpartij. Kies je voor een tegenpartij een categorie, dan maakt de app
+  een regel en vallen alle betalingen van die tegenpartij, ook toekomstige, in die categorie.
+  Tegenpartijen waar het doel per keer verschilt (Tikkie, PayPal) bekijk je per betaling.
+- **Regels** hebben geen volgorde: de meest specifieke regel wint (tegenpartij, tekst, af/bij,
+  bedrag). Een eigen keuze voor één betaling gaat altijd voor.
+- **Voorstellen**: wat nog niet is nagekeken krijgt een voorstel uit de ingebouwde herkenning
+  (`Knowledge.kt`) of uit de indeling van robberts-assistent. Budgetten rekenen daar alvast mee.
+- **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de
+  waarschuwingsgrens (standaard 80%), bij overschrijding, en als er veel na te kijken valt.
+  Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
+
+## Opbouw
+
+| Map | Wat |
+|---|---|
+| `budget-backend/` | Kotlin, Spring Boot, JdbcTemplate + Flyway. PostgreSQL in het cluster, lokaal een H2-bestand. |
+| `budget-web/` | TypeScript + React + Vite. Geen UI-bibliotheek; één stylesheet, licht en donker. |
+| `deploy/` | Kustomize-manifesten voor OpenShift en `seal-secrets.sh`. |
+
+De app haalt het hele grootboek in één keer op (`GET /api/v1/ledger`) en rekent overzichten,
+zoeken en de nakijklijst zelf uit. Elke wijziging geeft de gewijzigde betalingen terug plus een
+code om haar ongedaan te maken.
+
+## Lokaal draaien
+
+Zonder instellingen draait alles met voorbeeldgegevens en zonder Google-login:
+
+```bash
+cd budget-backend && BUDGET_PREVIEW_SKIP_GOOGLE_AUTH=true PORT=8792 mvn spring-boot:run
+```
+
+```bash
+cd budget-web && npm install && npm run dev
+```
+
+De app staat dan op `http://127.0.0.1:8091` en stuurt `/api` door naar de backend op poort 8792.
+
+Met echte gegevens: zet `BUDGET_SERVICE_TOKEN` in `secrets.env` (sjabloon: `secrets.example.env`)
+en wijs `BUDGET_ASSISTANT_BASE_URL` naar een robberts-assistent-backend. De lokale database
+(`budget-backend/data/`) bevat dan echte bankgegevens en staat daarom in `.gitignore`.
+
+## Testen
+
+```bash
+cd budget-backend && mvn test
+```
+
+```bash
+cd budget-web && npm test && npm run build
+```
+
+`BudgetApiTest` draait standaard op H2. Tegen een echte, lege PostgreSQL:
+`TEST_DB_URL=jdbc:postgresql://127.0.0.1:5432/budget_test TEST_DB_USER=… TEST_DB_PASSWORD=… mvn test -Dtest=BudgetApiTest`.
+
+## Uitrollen
+
+Een push naar `main` bouwt de images (GitHub Actions), zet de nieuwe tag in
+`deploy/base/kustomization.yaml` en ArgoCD rolt die uit in de namespace `budget`. Reken op vijf tot
+tien minuten.
+
+Geheimen staan lokaal in `secrets.env` en versleuteld in `deploy/base/sealed-*.yaml`. Na een
+wijziging: `./deploy/seal-secrets.sh` en de gewijzigde bestanden committen.
+
+| Sleutel | Waarvoor |
+|---|---|
+| `BUDGET_GOOGLE_CLIENT_ID` | OAuth-web-client "Robberts applicaties". De origin van de site moet daar bij *Authorized JavaScript origins* staan. |
+| `BUDGET_ALLOWED_EMAILS` | Google-accounts die mogen inloggen. |
+| `BUDGET_REMEMBER_SECRET` | Ondertekent de eigen sessie (90 dagen). |
+| `BUDGET_SERVICE_TOKEN` | Gedeeld geheim met robberts-assistent (daar `RA_BUDGET_TOKEN`). |
+| `BUDGET_VAPID_PUBLIC` / `BUDGET_VAPID_PRIVATE` | Sleutelpaar voor web push. Wisselen betekent: iedereen zet meldingen opnieuw aan. |
+| `BUDGET_DB_NAME` / `BUDGET_DB_PASSWORD` | Database op de centrale PostgreSQL (`budget_prod`). |
+
+## Op de telefoon zetten
+
+- **iPhone**: open de site in Safari, kies Deel › *Zet op beginscherm*, open de app vanaf het
+  beginscherm en zet daar onder *Meer › Meldingen* de meldingen aan. Op iOS werken meldingen alleen
+  vanuit de app op het beginscherm.
+- **Android**: open de site in Chrome, kies *App installeren* en zet onder *Meer › Meldingen* de
+  meldingen aan.

@@ -1,0 +1,8 @@
+secrets.env
+.DS_Store
+.idea
+*.iml
+budget-backend/target/
+budget-backend/data/
+budget-web/node_modules/
+budget-web/dist/
