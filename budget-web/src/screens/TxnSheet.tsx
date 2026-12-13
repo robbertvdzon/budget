@@ -19,7 +19,7 @@ export function TxnSheet({ n }: { n: number }) {
 
   if (picking) {
     return (
-      <CategoryPicker title="Kies een categorie" subtitle={<>{t.name} · {amount(t.cents)}</>} current={t.cat}
+      <CategoryPicker title="Kies een categorie" subtitle={<>{t.name} · {amount(t.cents)}</>} current={t.src === 'N' ? null : t.cat}
         suggested={t.cat !== null && t.src === 'S' ? [t.cat] : []}
         incoming={t.cents > 0}
         onPick={(c) => {
@@ -42,16 +42,11 @@ export function TxnSheet({ n }: { n: number }) {
       <button className="row row-button" onClick={() => setPicking(true)}>
         <CategoryBadge category={category} />
         <span className="row-main">
-          <span className="row-title">{category?.name ?? 'Nog geen categorie'}</span>
-          <span className="row-sub">{category ? explain(s, t) : 'Tik om er een te kiezen'}</span>
+          <span className="row-title">{category?.name ?? 'Nog te beoordelen'}</span>
+          <span className="row-sub">{t.src === 'N' ? 'De app herkent dit niet. Tik om een categorie te kiezen.' : explain(s, t)}</span>
         </span>
-        <span className="link">{category ? 'Wijzig' : 'Kies'}</span>
+        <span className="link">{t.src === 'N' ? 'Kies' : 'Wijzig'}</span>
       </button>
-      {t.src === 'S' && category && (
-        <button className="button button-primary button-block" onClick={() => setTarget(category)}>
-          <Icon name="check" size={18} /> Klopt, {category.name}
-        </button>
-      )}
       {t.src === 'M' && (
         <button className="button button-block" onClick={async () => {
           await assign([{ txns: [t.n], categoryId: null }], [], 'Eigen keuze gewist.')
@@ -74,7 +69,7 @@ export function TxnSheet({ n }: { n: number }) {
         <label className="row switch-row">
           <span className="row-main">
             <span className="row-title">Wisselend</span>
-            <span className="row-sub">De naam zegt niets over het doel (Tikkie, PayPal, een persoon). Je kijkt dan elke betaling apart na.</span>
+            <span className="row-sub">De naam zegt niets over het doel (Tikkie, PayPal, een persoon). Je deelt dan elke betaling apart in.</span>
           </span>
           <input type="checkbox" className="switch" checked={mixed} onChange={(event) => setMixed(t.key, event.target.checked)} />
         </label>

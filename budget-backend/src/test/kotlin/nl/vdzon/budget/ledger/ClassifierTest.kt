@@ -48,10 +48,21 @@ class ClassifierTest {
         val naam = Rule(1, id("UITETEN"), merchantKey = "TIKKIE")
         val tekst = Rule(2, id("CADEAU"), merchantKey = "TIKKIE", contains = "cadeau")
         val c = classifier(naam, tekst, mixed = setOf("TIKKIE"))
-        assertEquals(Outcome(null, Classifier.NONE, null), c.classify(txn("Tikkie", description = "Etentje")))
+        assertEquals(Outcome(id("ONBEKEND"), Classifier.NONE, null), c.classify(txn("Tikkie", description = "Etentje")))
         assertEquals(2L, c.classify(txn("Tikkie", description = "Cadeau Luc")).ruleId)
         // Het voorstel uit robberts-assistent blijft per betaling bruikbaar.
         assertEquals(Outcome(id("UITETEN"), Classifier.SUGGEST, null), c.classify(txn("Tikkie", description = "Etentje", hint = "UITETEN")))
+    }
+
+    @Test
+    fun `wat de app niet kent komt in de restpost, behalve geld dat binnenkomt`() {
+        val c = classifier(Rule(1, id("ONBEKEND"), merchantKey = "SLAGER"))
+        assertEquals(Outcome(id("ONBEKEND"), Classifier.NONE, null), c.classify(txn("Zomaar een winkel")))
+        // Een bijschrijving in een uitgavenpost zou het budget verlagen; die blijft zonder categorie.
+        assertEquals(Outcome(null, Classifier.NONE, null), c.classify(txn("Zomaar een winkel", amount = "40")))
+        // De restpost vult de app zelf: een regel of eigen keuze ervoor telt niet als ingedeeld.
+        assertEquals(Classifier.NONE, c.classify(txn("Slager")).source)
+        assertEquals(Classifier.NONE, c.classify(txn("Zomaar een winkel", manual = id("ONBEKEND"))).source)
     }
 
     @Test

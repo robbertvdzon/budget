@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveRules, ruleMatches, squash, tokens, type Txn } from './store'
+import { deriveRules, plan, review, ruleMatches, siblingCategory, squash, tokens, type Category, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -45,5 +45,51 @@ describe('tekst vergelijken', () => {
 
   it('slaat datums en vulwoorden over', () => {
     expect(tokens(txn('01-11-2026 t/m MEER INFO Zorgpremie 12345', -1))).toEqual(['Zorgpremie'])
+  })
+})
+
+describe('indelen: alleen wat de app niet herkent', () => {
+  const category = (id: number, name: string, kind: Category['kind'], sys = ''): Category => ({ id, name, icon: '', color: '', kind, sort: id, budget: null, period: 'M', sys })
+  const categories = [category(1, 'Boodschappen', 'EXPENSE'), category(2, 'Belastingen', 'EXPENSE'), category(3, 'Vervoer', 'EXPENSE'), category(9, 'Nog te beoordelen', 'EXPENSE', 'ONBEKEND')]
+  let rev = 100
+  const state = (txns: Txn[]): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
+    categories, rules: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+  })
+  const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null): Txn => ({ ...txn(detail, cents, key), name: key, src, cat })
+
+  it('zet herkende betalingen bij controleren en de rest bij indelen', () => {
+    const s = state([
+      pay('SUPER', 'Filiaal 12', -2500, 'S', 1), pay('SUPER', 'Filiaal 12', -1800, 'S', 1),
+      pay('ZOMAAR', 'Bestelling 1', -4000, 'N', 9), pay('ZOMAAR', 'Bestelling 2', -900, 'N', 9),
+      pay('IEMAND', 'Terugbetaling', 5000, 'N', null), pay('BAKKER', 'Brood', -350, 'R', 1),
+    ])
+    const data = review(s)
+    expect([data.total, data.open, data.auto]).toEqual([6, 3, 2])
+    expect(data.groups.map((g) => [g.key, g.txns.length, g.options.length])).toEqual([['ZOMAAR', 2, 0], ['IEMAND', 1, 0]])
+    expect(data.checks.map((g) => [g.key, g.options.map((o) => o.categoryId)])).toEqual([['SUPER', [1]]])
+  })
+
+  it('maakt een regel op de naam als dat niets anders verplaatst', () => {
+    const unknown = [pay('ZOMAAR', 'Bestelling 1', -4000, 'N', 9), pay('ZOMAAR', 'Bestelling 2', -900, 'N', 9)]
+    expect(plan(state(unknown), 'ZOMAAR', unknown, 1)).toEqual({ items: [{ merchantKey: 'ZOMAAR', categoryId: 1 }], rules: [], how: 'merchant' })
+    // Wat de app zelf al in dezelfde categorie zette, mag gewoon mee.
+    const known = pay('ZOMAAR', 'Bestelling 3', -700, 'S', 1)
+    expect(plan(state([...unknown, known]), 'ZOMAAR', unknown, 1).how).toBe('merchant')
+  })
+
+  it('laat met rust wat de app bij dezelfde tegenpartij anders heeft ingedeeld', () => {
+    const tax = [pay('BELASTINGDIENST', 'IB/PVV 2026 MAAND NOVEMBER', -65200, 'S', 2), pay('BELASTINGDIENST', 'ZVW 2026 MAAND NOVEMBER', -35000, 'S', 2)]
+    const car = [pay('BELASTINGDIENST', 'AB-123-C 01-11-2026 t/m 30-11-2026', -3400, 'N', 9), pay('BELASTINGDIENST', 'AB-123-C 01-12-2026 t/m 31-12-2026', -3400, 'N', 9)]
+    const s = state([...tax, ...car])
+    const result = plan(s, 'BELASTINGDIENST', car, 3)
+    expect(result.how).toBe('rules')
+    expect(result.rules.map((r) => r.contains)).toEqual(['AB-123-C'])
+    expect(siblingCategory(s, 'BELASTINGDIENST')).toBe(2)
+    // Zonder onderscheidend woord krijgen alleen deze betalingen een eigen keuze.
+    const same = [pay('SHOP', 'Bestelling', -1000, 'N', 9), pay('SHOP', 'Bestelling', -2000, 'S', 1)]
+    expect(plan(state(same), 'SHOP', [same[0]], 3)).toEqual({ items: [{ txns: [same[0].n], categoryId: 3 }], rules: [], how: 'manual' })
   })
 })

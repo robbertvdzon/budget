@@ -105,7 +105,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const open = review(s).open
   const tabs = [
     { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' },
-    { href: '#/nakijken', icon: 'inbox', label: 'Nakijken', active: section === 'nakijken', badge: open },
+    { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
     { href: '#/meer', icon: 'more', label: 'Meer', active: section === 'meer' },
   ]

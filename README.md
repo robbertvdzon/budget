@@ -12,16 +12,20 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   Die praat als enige met de bank. Deze app haalt elk halfuur de boekingen op via
   `GET /api/v1/internal/banking/ledger` (cluster-intern, alleen lezen, gedeeld geheim) en bewaart
   een eigen kopie. Er gaat niets terug.
-- **Indelen** gebeurt per tegenpartij. Kies je voor een tegenpartij een categorie, dan maakt de app
-  een regel en vallen alle betalingen van die tegenpartij, ook toekomstige, in die categorie.
-  Tegenpartijen waar het doel per keer verschilt (Tikkie, PayPal) bekijk je per betaling.
+- **Herkennen**: de ingebouwde herkenning (`Knowledge.kt`) en de indeling van robberts-assistent geven
+  de meeste betalingen vanzelf een categorie. Dat telt meteen als ingedeeld; in de app is het per
+  categorie te controleren en te verplaatsen, maar bevestigen hoeft niet.
+- **Indelen** hoeft alleen voor wat de app niet herkent. Zulke uitgaven staan in de categorie
+  *Nog te beoordelen* (met een eigen budget als je dat wilt). Kies je voor een tegenpartij een
+  categorie, dan maakt de app een regel en vallen alle betalingen van die tegenpartij, ook
+  toekomstige, in die categorie. Tegenpartijen waar het doel per keer verschilt (Tikkie, PayPal)
+  deel je per betaling in.
 - **Regels** hebben geen volgorde: de meest specifieke regel wint (tegenpartij, tekst, af/bij,
-  bedrag). Een eigen keuze voor één betaling gaat altijd voor.
-- **Voorstellen**: wat nog niet is nagekeken krijgt een voorstel uit de ingebouwde herkenning
-  (`Knowledge.kt`) of uit de indeling van robberts-assistent. Budgetten rekenen daar alvast mee.
+  bedrag). Een eigen keuze voor één betaling gaat altijd voor, en elke regel gaat voor de
+  ingebouwde herkenning.
 - **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de
-  waarschuwingsgrens (standaard 80%), bij overschrijding, en als er veel na te kijken valt.
-  Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
+  waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
+  niet kan indelen. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
 
 ## Opbouw
 

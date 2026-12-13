@@ -56,13 +56,17 @@ class BudgetApiTest {
         val ledger = get("/ledger")
         assertTrue(ledger.path("demo").asBoolean())
         assertTrue(ledger.path("transactions").size() > 500)
-        assertEquals(25, ledger.path("categories").size())
+        assertEquals(26, ledger.path("categories").size())
         assertEquals(3, ledger.path("accounts").size())
         val sources = ledger.path("transactions").groupingBy { it[SOURCE].asText() }.eachCount()
         // Zonder regels is er nog niets nagekeken behalve de overboekingen tussen eigen rekeningen.
         assertEquals(setOf("S", "N", "I"), sources.keys)
         assertTrue(sources.getValue("S") > sources.getValue("N")) { "De meeste betalingen horen een voorstel te hebben: $sources" }
         assertTrue(ledger.of("ALBERT HEIJN").all { it[CATEGORY].asLong() == ledger.category("BOODSCHAPPEN") })
+        // Wat de app niet kent: een uitgave staat in de restpost, een bijschrijving heeft geen categorie.
+        val unknown = ledger.path("transactions").filter { it[SOURCE].asText() == "N" }
+        assertTrue(unknown.any { it[3].asLong() < 0 } && unknown.filter { it[3].asLong() < 0 }.all { it[CATEGORY].asLong() == ledger.category("ONBEKEND") })
+        assertTrue(unknown.filter { it[3].asLong() > 0 }.all { it[CATEGORY].isNull })
         // Een tweede keer ophalen voegt niets toe.
         assertEquals(0, post("/sync", emptyMap<String, String>()).path("added").asInt())
     }
@@ -145,6 +149,16 @@ class BudgetApiTest {
         val moved = after.path("rules").first { it.path("contains").asText() == "dierenwinkel" }
         assertEquals(winkelen, moved.path("categoryId").asLong())
         assertTrue(rest.exchange("/api/v1/rules/${moved.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java).statusCode.is2xxSuccessful)
+
+        // De restpost vult de app zelf: er is niet voor te kiezen en hij kan niet weg, maar wel een budget krijgen.
+        val onbekend = start.category("ONBEKEND")
+        fun status(method: HttpMethod, path: String, body: Any? = null) = rest.exchange("/api/v1$path", method,
+            body?.let { HttpEntity(mapper.writeValueAsString(it), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }) }, String::class.java).statusCode.value()
+        assertEquals(400, status(HttpMethod.POST, "/assign", mapOf("items" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "categoryId" to onbekend)))))
+        assertEquals(400, status(HttpMethod.POST, "/rules", mapOf("categoryId" to onbekend, "contains" to "zomaar")))
+        assertEquals(400, status(HttpMethod.DELETE, "/categories/$onbekend"))
+        val budgeted = post("/budgets", mapOf("budgets" to listOf(mapOf("id" to onbekend, "budget" to 150, "period" to "M")))).path("meta").path("categories")
+        assertEquals(150, budgeted.first { it.path("id").asLong() == onbekend }.path("budget").asInt())
 
         // Een rekening die niet meetelt, en een eigen naam.
         val account = start.path("accounts")[0].path("id").asText()

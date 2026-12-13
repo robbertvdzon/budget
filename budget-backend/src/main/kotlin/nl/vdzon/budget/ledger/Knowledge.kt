@@ -6,13 +6,17 @@ import java.math.BigDecimal
 data class DefaultCategory(val sys: String, val name: String, val icon: String, val color: String, val kind: String, val period: String = "M")
 
 /**
- * Ingebouwde herkenning. Dit levert alleen een **voorstel** op: een betaling telt pas als
- * nagekeken wanneer de gebruiker het voorstel bevestigt (dat wordt dan een regel) of zelf kiest.
+ * Ingebouwde herkenning. Wat hiermee een categorie krijgt, geldt als ingedeeld; de gebruiker kan
+ * het controleren en verplaatsen, maar hoeft het niet te bevestigen. Wat niet herkend wordt, komt
+ * in de categorie [UNKNOWN] en is het enige dat om een keuze vraagt.
  */
 object Knowledge {
     const val EXPENSE = "EXPENSE"
     const val INCOME = "INCOME"
     const val EXCLUDED = "EXCLUDED"
+    /** De restpost voor uitgaven die nergens onder vallen; de app vult hem zelf en hij is te begroten. */
+    const val UNKNOWN = "ONBEKEND"
+    val unknownCategory = DefaultCategory(UNKNOWN, "Nog te beoordelen", "❓", "#9aa0a6", EXPENSE)
 
     val defaults = listOf(
         DefaultCategory("BOODSCHAPPEN", "Boodschappen", "🛒", "#3d9a50", EXPENSE),
@@ -36,6 +40,7 @@ object Knowledge {
         DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE),
         DefaultCategory("ZAKELIJK", "Zakelijk", "💼", "#475569", EXPENSE),
         DefaultCategory("OVERIG", "Overig", "📦", "#8b8f98", EXPENSE),
+        unknownCategory,
         DefaultCategory("SALARIS", "Salaris", "💶", "#2e9e6b", INCOME),
         DefaultCategory("INKOMEN", "Overige inkomsten", "💰", "#4caf7d", INCOME),
         DefaultCategory("INTERN", "Eigen rekeningen", "🔁", "#94a3b8", EXCLUDED),

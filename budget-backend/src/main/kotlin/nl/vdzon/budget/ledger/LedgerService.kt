@@ -50,6 +50,15 @@ class LedgerService(
             if (repo.categories().isEmpty()) Knowledge.defaults.forEachIndexed { index, d ->
                 repo.insertCategory(Category(0, d.name, d.icon, d.color, d.kind, (index + 1) * 10, null, d.period, d.sys))
             }
+            // Een huishoudboekje van voor deze categorie krijgt hem er alsnog bij, direct na de laatste uitgavencategorie.
+            repo.categories().let { existing ->
+                if (existing.none { it.sys == Knowledge.UNKNOWN }) {
+                    val d = Knowledge.unknownCategory
+                    val name = if (existing.any { it.name.equals(d.name, ignoreCase = true) }) "${d.name} (app)" else d.name
+                    val sort = (existing.filter { it.kind == Knowledge.EXPENSE }.maxOfOrNull { it.sort } ?: existing.maxOfOrNull { it.sort } ?: 0) + 5
+                    repo.insertCategory(Category(0, name, d.icon, d.color, d.kind, sort, null, d.period, d.sys))
+                }
+            }
             // Na een verbetering van de naamherkenning krijgen alle bestaande betalingen hun nieuwe tegenpartij.
             if (repo.setting("merchantVersion") != MERCHANT_VERSION) {
                 repo.transactions().forEach { t ->
@@ -201,12 +210,15 @@ class LedgerService(
             val id = repo.insertRule(ruleOf(user, input.copy(id = null)))
             undo += { repo.deleteRule(id) }
         }
-        val categoryIds = repo.categories().map { it.id }.toSet()
+        val categories = repo.categories()
+        val categoryIds = categories.map { it.id }.toSet()
+        val unknown = categories.firstOrNull { it.sys == Knowledge.UNKNOWN }?.id
         val merchantRules = repo.rules().filter { it.merchantOnly }.associateBy { it.merchantKey }.toMutableMap()
         val mixed = repo.mixed()
         val byN by lazy { repo.transactions().associateBy { it.n } }
         items.forEach { item ->
             require(item.categoryId == null || item.categoryId in categoryIds) { "Deze categorie bestaat niet meer" }
+            require(item.categoryId == null || item.categoryId != unknown) { "Deze categorie vult de app zelf; kies een andere" }
             val key = item.merchantKey?.trim().orEmpty()
             if (key.isNotEmpty()) {
                 val category = requireNotNull(item.categoryId) { "Kies een categorie" }
@@ -242,7 +254,9 @@ class LedgerService(
     }
 
     private fun ruleOf(user: String, input: RuleInput): Rule {
-        require(repo.categories().any { it.id == input.categoryId }) { "Kies een categorie" }
+        val category = repo.categories().firstOrNull { it.id == input.categoryId }
+        require(category != null) { "Kies een categorie" }
+        require(category.sys != Knowledge.UNKNOWN) { "Deze categorie vult de app zelf; kies een andere" }
         val contains = input.contains.trim().replace(Regex("\\s+"), " ")
         require(input.merchantKey.isNotBlank() || Classifier.squash(contains).length >= 3) { "Kies een tegenpartij of vul minstens drie tekens tekst in" }
         require(input.direction in setOf("", "AF", "BIJ")) { "Onbekende richting" }
@@ -284,16 +298,19 @@ class LedgerService(
                 (all.maxOfOrNull { it.sort } ?: 0) + 10, budget, input.period, ""))
         } else {
             val before = all.firstOrNull { it.id == input.id } ?: throw IllegalArgumentException("Deze categorie bestaat niet meer")
-            repo.updateCategory(before.copy(name = name, icon = input.icon.take(16), color = input.color.take(9), kind = input.kind,
-                budget = budget, period = input.period))
+            // De restpost blijft een uitgavencategorie; naam, pictogram, kleur en budget zijn wel vrij.
+            val kind = if (before.sys == Knowledge.UNKNOWN) Knowledge.EXPENSE else input.kind
+            repo.updateCategory(before.copy(name = name, icon = input.icon.take(16), color = input.color.take(9), kind = kind,
+                budget = input.budget?.takeIf { it.signum() > 0 && kind == Knowledge.EXPENSE }, period = input.period))
         }
     }
 
     /** Verwijdert een categorie; regels en eigen keuzes gaan mee naar [moveTo], of vervallen. */
     fun deleteCategory(id: Long, moveTo: Long?): Mutation = mutate(undoable = false) {
         val all = repo.categories()
-        require(all.any { it.id == id }) { "Deze categorie bestaat niet meer" }
-        require(moveTo == null || (moveTo != id && all.any { it.id == moveTo })) { "Kies een andere categorie om naartoe te verplaatsen" }
+        val target = all.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Deze categorie bestaat niet meer")
+        require(target.sys != Knowledge.UNKNOWN) { "Deze categorie kan niet weg: hier komt alles wat de app niet herkent" }
+        require(moveTo == null || (moveTo != id && all.any { it.id == moveTo && it.sys != Knowledge.UNKNOWN })) { "Kies een andere categorie om naartoe te verplaatsen" }
         if (moveTo != null) {
             // Twee regels voor dezelfde tegenpartij mag niet; de regel van de doelcategorie blijft.
             val taken = repo.rules().filter { it.categoryId == moveTo && it.merchantOnly }.map { it.merchantKey }.toSet()

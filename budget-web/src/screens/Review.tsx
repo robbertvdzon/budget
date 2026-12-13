@@ -1,94 +1,121 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  assign, byMerchant, categoryMap, deriveRules, describeRule, review, setMixed, undo, useStore,
-  type AssignItem, type Category, type Group, type Option, type State,
+  assign, categoryMap, describeRule, plan, review, setMixed, siblingCategory, undo, useStore,
+  type AssignItem, type Category, type Group, type Option, type RuleDraft, type State, type Txn,
 } from '../store'
 import { amount, count, day, euro, plural } from '../format'
 import { CategoryBadge, CategoryPicker, Empty, go, Icon, Sheet, showTxn } from '../ui'
 
 const label = (c: Category) => `${c.icon} ${c.name}`
 
+/**
+ * Deelt betalingen van één tegenpartij in. De app kiest zelf hoe: meestal de regel "tegenpartij
+ * is ...", en een preciezere regel als die regel ook betalingen zou verplaatsen die ergens anders
+ * horen (bijvoorbeeld de wegenbelasting bij de Belastingdienst).
+ */
+function fileTxns(s: State, group: Group, txns: Txn[], category: Category, hide: string[]) {
+  const p = plan(s, group.key, txns, category.id)
+  const what = txns.length === group.txns.length && p.how === 'merchant'
+    ? `${group.name} → ${label(category)}${txns.length > 1 ? ` (${count(txns.length)} betalingen)` : ''}`
+    : `${plural(txns.length, 'betaling', 'betalingen')} van ${group.name} → ${label(category)}`
+  if (p.how === 'merchant') return assign(p.items, [], `${what}. Geldt ook voor nieuwe betalingen.`, hide)
+  if (p.how === 'rules') {
+    const words = p.rules.map((r) => r.contains).filter(Boolean).map((word) => `‘${word}’`)
+    const how = words.length > 0 ? `Herkend aan ${words.join(' of ')}` : `Regel: ${describeRule(s, p.rules[0])}`
+    return assign([], p.rules, `${what}. ${how}.`, hide)
+  }
+  return assign(p.items, [], `${what}. Alleen deze; nieuwe betalingen komen weer langs.`, hide)
+}
+
 /** Deelt een hele kaart in: een losse betaling krijgt een eigen keuze, een tegenpartij een regel. */
-function fileGroup(group: Group, category: Category) {
+function fileGroup(s: State, group: Group, category: Category) {
   if (group.single) {
     return assign([{ txns: [group.txns[0].n], categoryId: category.id }], [], `${group.name} → ${label(category)}.`, [group.id])
   }
-  const many = group.txns.length > 1 ? ` (${count(group.txns.length)} betalingen)` : ''
-  return assign([{ merchantKey: group.key, categoryId: category.id }], [], `${group.name} → ${label(category)}${many}. Geldt ook voor nieuwe betalingen.`, [group.id])
+  return fileTxns(s, group, group.txns, category, [group.id])
 }
 
-/**
- * Deelt één soort betaling van een tegenpartij in (bijvoorbeeld de wegenbelasting bij de
- * Belastingdienst). De app zoekt zelf een regel die precies deze betalingen vangt.
- */
+/** Deelt één soort betaling van een tegenpartij in; de rest van de kaart blijft staan. */
 function fileOption(s: State, group: Group, option: Option, category: Category) {
-  // Het laatste voorstel van een kaart sluit de tegenpartij af: dan volstaat de gewone regel op naam
-  // (eerder gemaakte, preciezere regels gaan daar toch voor).
-  if (option.txns.length === group.txns.length) return fileGroup(group, category)
-  const rules = deriveRules(byMerchant(s).get(group.key) ?? group.txns, option.txns, category.id)
-  const what = `${plural(option.txns.length, 'betaling', 'betalingen')} van ${group.name} → ${label(category)}`
-  if (rules) {
-    const words = rules.map((r) => r.contains).filter(Boolean).map((word) => `‘${word}’`)
-    const how = words.length > 0 ? `Herkend aan ${words.join(' of ')}` : `Regel: ${describeRule(s, rules[0])}`
-    return assign([], rules, `${what}. ${how}.`)
-  }
-  return assign([{ txns: option.txns.map((t) => t.n), categoryId: category.id }], [], `${what}. Alleen deze; nieuwe betalingen komen weer langs.`)
+  return fileTxns(s, group, option.txns, category, option.txns.length === group.txns.length ? [group.id] : [])
+}
+
+/** Wat de keuzelijst bovenaan zet: wat de app zelf koos, anders waar de rest van deze tegenpartij staat. */
+function suggestedFor(s: State, group: Group, option?: Option): number[] {
+  const own = (option ? [option] : group.options).map((o) => o.categoryId).filter((id): id is number => id !== null)
+  if (own.length > 0) return own
+  const sibling = siblingCategory(s, group.key)
+  return sibling === null ? [] : [sibling]
 }
 
 export function Review() {
   const s = useStore()
   const data = review(s)
-  const [view, setView] = useState<'list' | 'bulk'>('list')
+  const [view, setView] = useState<'open' | 'check'>('open')
   const [query, setQuery] = useState('')
   const [flow, setFlow] = useState(false)
-  const groups = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return data.groups.filter((g) => !s.hidden.has(g.id) && (!needle || g.name.toLowerCase().includes(needle) || g.detail.toLowerCase().includes(needle)))
-  }, [data, s.hidden, query])
-  const percent = data.total === 0 ? 100 : Math.floor((data.done / data.total) * 100)
+  const needle = query.trim().toLowerCase()
+  const match = (g: Group) => !s.hidden.has(g.id) && (!needle || g.name.toLowerCase().includes(needle) || g.detail.toLowerCase().includes(needle))
+  const groups = useMemo(() => data.groups.filter(match), [data, s.hidden, needle])
+  const checks = useMemo(() => data.checks.filter(match), [data, s.hidden, needle])
+  const percent = data.total === 0 ? 100 : Math.floor(((data.total - data.open) / data.total) * 100)
 
   return (
     <div className="page">
       <header className="page-header">
-        <h1>Nakijken</h1>
+        <h1>Indelen</h1>
       </header>
 
       <section className="card progress-card">
         <div className="progress-top">
-          <strong>{percent}% nagekeken</strong>
+          <strong>{percent}% ingedeeld</strong>
           <span className="muted">{data.open === 0 ? 'Alles is ingedeeld' : `nog ${plural(data.open, 'betaling', 'betalingen')}`}</span>
         </div>
         <div className="progress"><div style={{ width: `${percent}%` }} /></div>
-        {data.open > 0 && s.rules.length < 5 && (
-          <p className="muted small">
-            Eén tik deelt alle betalingen van een tegenpartij in, ook de toekomstige. Zo hoef je alles maar één keer te doen.
-          </p>
-        )}
+        <p className="muted small">
+          {data.open > 0
+            ? 'Je deelt alleen in wat de app niet herkent. Eén tik geldt voor alle betalingen van een tegenpartij, ook de toekomstige.'
+            : 'Nieuwe betalingen die de app niet herkent, verschijnen hier vanzelf.'}
+        </p>
       </section>
 
-      {data.open === 0 ? (
-        <Empty icon="🎉" title="Alles is nagekeken">Nieuwe betalingen die de app niet zeker weet, verschijnen hier vanzelf.</Empty>
-      ) : (
-        <>
-          <button className="button button-primary button-block button-big" onClick={() => setFlow(true)}>
-            <Icon name="play" size={18} /> Snel indelen
-          </button>
-          <p className="muted small center">Je krijgt ze één voor één te zien; één tik per tegenpartij. Of blader hieronder zelf door de lijst.</p>
-          <div className="toolbar">
-            <div className="segmented" role="tablist">
-              <button role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'is-active' : ''} onClick={() => setView('list')}>Eén voor één</button>
-              <button role="tab" aria-selected={view === 'bulk'} className={view === 'bulk' ? 'is-active' : ''} onClick={() => setView('bulk')}>Per categorie</button>
-            </div>
-            <div className="search search-compact">
-              <Icon name="search" size={18} />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Zoek" aria-label="Zoek in na te kijken betalingen" />
-            </div>
-          </div>
-          {groups.length === 0 && <p className="muted center">Niets gevonden met “{query}”.</p>}
-          {view === 'list' ? <ReviewList s={s} groups={groups} /> : <ReviewBulk s={s} groups={groups} />}
-          {flow && <Flow s={s} groups={groups} onClose={() => setFlow(false)} />}
-        </>
+      {data.open > 0 && (
+        <button className="button button-primary button-block button-big" onClick={() => setFlow(true)}>
+          <Icon name="play" size={18} /> Snel indelen
+        </button>
       )}
+      <div className="toolbar">
+        <div className="segmented" role="tablist">
+          <button role="tab" aria-selected={view === 'open'} className={view === 'open' ? 'is-active' : ''} onClick={() => setView('open')}>Nog indelen</button>
+          <button role="tab" aria-selected={view === 'check'} className={view === 'check' ? 'is-active' : ''} onClick={() => setView('check')}>Controleren</button>
+        </div>
+        <div className="search search-compact">
+          <Icon name="search" size={18} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Zoek" aria-label="Zoek in deze lijst" />
+        </div>
+      </div>
+
+      {view === 'open' && (data.open === 0
+        ? <Empty icon="🎉" title="Alles is ingedeeld">De app herkent al je betalingen. Bij Controleren zie je wat hij zelf heeft ingedeeld.</Empty>
+        : (
+          <>
+            {groups.length === 0 && <p className="muted center">Niets gevonden met “{query}”.</p>}
+            <ReviewList s={s} groups={groups} checking={false} />
+          </>
+        ))}
+      {view === 'check' && (data.auto === 0
+        ? <Empty icon="👌" title="Niets te controleren">Alles wat is ingedeeld, heb je zelf gekozen of volgt uit je eigen regels.</Empty>
+        : (
+          <>
+            <p className="muted small">
+              {plural(data.auto, 'betaling heeft', 'betalingen heeft')} de app zelf ingedeeld; die tellen al mee in je budgetten.
+              Loop een categorie door en zet recht wat niet klopt. Bevestigen hoeft niet.
+            </p>
+            {checks.length === 0 && <p className="muted center">Niets gevonden met “{query}”.</p>}
+            <ReviewBulk s={s} groups={checks} />
+          </>
+        ))}
+      {flow && <Flow s={s} groups={groups} onClose={() => setFlow(false)} />}
     </div>
   )
 }
@@ -139,7 +166,7 @@ function Flow({ s, groups, onClose }: { s: State; groups: Group[]; onClose: () =
   const { group, option } = step
   const txns = option?.txns ?? group.txns
   const total = txns.reduce((sum, t) => sum + t.cents, 0)
-  const suggested = (option ? [option] : group.options).map((o) => o.categoryId).filter((id): id is number => id !== null)
+  const suggested = suggestedFor(s, group, option)
   const details = [...new Set(txns.map((t) => t.detail).filter(Boolean))].slice(0, 3)
   const part = option ? `${count(txns.length)} van de ${count(group.txns.length)} betalingen${option.dir === 'BIJ' ? ' (bijschrijvingen)' : option.dir === 'AF' ? ' (afschrijvingen)' : ''}` : ''
 
@@ -167,7 +194,7 @@ function Flow({ s, groups, onClose }: { s: State; groups: Group[]; onClose: () =
       onPick={(category) => {
         setDone((value) => value + 1)
         if (option) fileOption(s, group, option, category)
-        else fileGroup(group, categories.get(category.id) ?? category)
+        else fileGroup(s, group, categories.get(category.id) ?? category)
       }}
       onClose={onClose} />
   )
@@ -188,18 +215,18 @@ function Picker({ s, picking, onClose }: { s: State; picking: Picking; onClose: 
     <CategoryPicker title={group.name}
       subtitle={group.single ? <>{amount(group.total)} · {day(group.last)}{group.detail && ` · ${group.detail}`}</>
         : <>{plural(txns.length, 'betaling', 'betalingen')}{option?.dir === 'BIJ' ? ' bij' : option?.dir === 'AF' ? ' af' : ''} · {euro(Math.abs(total))}.{!option && ' Je keuze geldt ook voor nieuwe betalingen.'}</>}
-      suggested={(option ? [option] : group.options).map((o) => o.categoryId).filter((id): id is number => id !== null)}
+      suggested={suggestedFor(s, group, option)}
       incoming={txns.every((t) => t.cents > 0)}
       onPick={(category) => {
         if (option) fileOption(s, group, option, category)
-        else fileGroup(group, category)
+        else fileGroup(s, group, category)
         onClose()
       }}
       onClose={onClose} />
   )
 }
 
-function ReviewList({ s, groups }: { s: State; groups: Group[] }) {
+function ReviewList({ s, groups, checking }: { s: State; groups: Group[]; checking: boolean }) {
   const [limit, setLimit] = useState(40)
   const [picking, setPicking] = useState<Picking | null>(null)
   const [focus, setFocus] = useState(-1)
@@ -231,7 +258,7 @@ function ReviewList({ s, groups }: { s: State; groups: Group[] }) {
     else if (key === 'arrowup' || key === 'k') setFocus(Math.max(index - 1, 0))
     else if (key === 'enter') {
       const only = group.options.length === 1 && group.options[0].categoryId !== null ? categoryMap(s).get(group.options[0].categoryId) : undefined
-      if (only) fileGroup(group, only)
+      if (only) fileGroup(s, group, only)
       else setPicking({ group })
     } else if (key === 'c') setPicking({ group })
     else if (key === 'z' && s.toast?.undo) undo(s.toast.undo)
@@ -241,7 +268,9 @@ function ReviewList({ s, groups }: { s: State; groups: Group[] }) {
 
   return (
     <>
-      <p className="keys muted small">Toetsen: ↓ ↑ kiezen · Enter bevestigt het voorstel · C andere categorie · Z ongedaan maken</p>
+      <p className="keys muted small">
+        {checking ? 'Toetsen: ↓ ↑ kiezen · Enter: klopt · C andere categorie · Z ongedaan maken' : 'Toetsen: ↓ ↑ kiezen · Enter kiest een categorie · Z ongedaan maken'}
+      </p>
       <div className="stack" ref={listRef}>
         {shown.map((group, index) => (
           <ReviewCard key={group.id} s={s} group={group} index={index} onPick={(option) => setPicking({ group, option })} onKey={onKey} onFocus={() => setFocus(index)} />
@@ -279,7 +308,7 @@ function ReviewCard({ s, group, index, onPick, onKey, onFocus }: {
         <span className={`review-amount${group.total > 0 ? ' is-in' : ''}`}>{group.single ? amount(group.total) : euro(group.total > 0 ? group.total : -group.total)}{!group.single && group.total > 0 && ' bij'}</span>
       </button>
 
-      {split && <p className="muted small review-note">Verschillende soorten betalingen. Elk voorstel deelt alleen zijn eigen groep in.</p>}
+      {split && <p className="muted small review-note">Verschillende soorten betalingen; je deelt ze per soort in.</p>}
       <div className="review-actions">
         {options.map(({ option, category }) => {
           const tail = `${option.txns.length}×${option.dir === 'BIJ' ? ' bij' : option.dir === 'AF' ? ' af' : ''}`
@@ -287,7 +316,7 @@ function ReviewCard({ s, group, index, onPick, onKey, onFocus }: {
             return <button key={option.id} className="button" onClick={() => onPick(option)}>Kies… <span className="suggest-count">{tail}</span></button>
           }
           return (
-            <button key={option.id} className="suggest" onClick={() => (split ? fileOption(s, group, option, category) : fileGroup(group, category))}>
+            <button key={option.id} className="suggest" onClick={() => (split ? fileOption(s, group, option, category) : fileGroup(s, group, category))}>
               <span className="suggest-icon" aria-hidden="true">{category.icon}</span>
               <span className="suggest-name">{category.name}</span>
               {split ? <span className="suggest-count">{tail}</span> : <Icon name="check" size={18} />}
@@ -323,7 +352,7 @@ function ReviewCard({ s, group, index, onPick, onKey, onFocus }: {
   )
 }
 
-// ---------------------------------------------------------------- per categorie: alle voorstellen van één soort in één keer
+// ---------------------------------------------------------------- controleren: per categorie wat de app zelf heeft ingedeeld
 
 function ReviewBulk({ s, groups }: { s: State; groups: Group[] }) {
   const [picking, setPicking] = useState<Picking | null>(null)
@@ -347,15 +376,29 @@ function ReviewBulk({ s, groups }: { s: State; groups: Group[] }) {
     return { sections, rest }
   }, [groups, categories])
 
+  /** Legt vast dat deze tegenpartijen kloppen: ze krijgen een regel en verdwijnen uit deze lijst. */
   const confirmAll = (category: Category, list: Group[]) => {
-    const items: AssignItem[] = list.map((g) => (g.single ? { txns: [g.txns[0].n], categoryId: category.id } : { merchantKey: g.key, categoryId: category.id }))
-    assign(items, [], `${plural(list.length, 'tegenpartij', 'tegenpartijen')} → ${label(category)}.`, list.map((g) => g.id))
+    const items: AssignItem[] = []
+    const rules: RuleDraft[] = []
+    for (const group of list) {
+      const manual = { txns: group.txns.map((t) => t.n), categoryId: category.id }
+      if (group.single) items.push(manual)
+      else {
+        const p = plan(s, group.key, group.txns, category.id)
+        // De server neemt hooguit twintig nieuwe regels per keer aan; de rest krijgt een eigen keuze.
+        if (rules.length + p.rules.length > 20) items.push(manual)
+        else {
+          items.push(...p.items)
+          rules.push(...p.rules)
+        }
+      }
+    }
+    assign(items, rules, `${plural(list.length, 'tegenpartij', 'tegenpartijen')} bij ${label(category)} vastgelegd.`, list.map((g) => g.id))
     setOpen(null)
   }
 
   return (
     <>
-      <p className="muted small">Kijk de lijst van een categorie door, haal eruit wat niet klopt, en bevestig de rest in één keer.</p>
       <div className="stack">
         {sections.map(({ category, list }) => {
           const isOpen = open === category.id
@@ -384,9 +427,10 @@ function ReviewBulk({ s, groups }: { s: State; groups: Group[] }) {
                       </div>
                     ))}
                   </div>
-                  <button className="button button-primary button-block" onClick={() => confirmAll(category, list)}>
-                    <Icon name="check" size={18} /> Alle {count(list.length)} zijn {category.name}
+                  <button className="button button-block" onClick={() => confirmAll(category, list)}>
+                    <Icon name="check" size={18} /> Deze {count(list.length)} kloppen
                   </button>
+                  <p className="muted small center">Dan staan ze vast en verdwijnen ze uit deze lijst.</p>
                 </>
               )}
             </article>
@@ -395,9 +439,9 @@ function ReviewBulk({ s, groups }: { s: State; groups: Group[] }) {
       </div>
       {rest.length > 0 && (
         <>
-          <h2 className="section-title">Zonder (eenduidig) voorstel</h2>
-          <p className="muted small">{plural(rest.length, 'kaart', 'kaarten')}. Deze deel je één voor één in.</p>
-          <ReviewList s={s} groups={rest} />
+          <h2 className="section-title">Meer soorten bij één tegenpartij</h2>
+          <p className="muted small">Hier verdeelt de app de betalingen van één tegenpartij over meer categorieën.</p>
+          <ReviewList s={s} groups={rest} checking />
         </>
       )}
       {picking && <Picker s={s} picking={picking} onClose={() => setPicking(null)} />}

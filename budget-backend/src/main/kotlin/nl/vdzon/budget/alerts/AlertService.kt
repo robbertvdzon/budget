@@ -22,7 +22,7 @@ import java.util.Locale
 
 /**
  * Meldingen: een budget dat bijna op is of overschreden wordt, en af en toe een herinnering dat
- * er betalingen klaarstaan om na te kijken. Elke melding komt in de lijst in de app en gaat als
+ * er betalingen zijn die de app niet kan indelen. Elke melding komt in de lijst in de app en gaat als
  * pushbericht naar alle telefoons die meldingen hebben aangezet.
  */
 @Service
@@ -98,13 +98,13 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         }
 
         if (notify && added > 0 && settings["notifyReview"] != "false") {
-            val open = transactions.count { it.booked >= today.minusDays(60) && it.source in setOf(Classifier.SUGGEST, Classifier.NONE) }
+            // Alleen wat de app niet herkent; wat hij zelf indeelt, hoeft niemand na te lopen.
+            val open = transactions.count { it.booked >= today.minusDays(60) && it.source == Classifier.NONE }
             val last = settings["lastReviewPush"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            if (open >= 10 && (last == null || last <= today.minusDays(3))) {
+            if (open >= 5 && (last == null || last <= today.minusDays(3))) {
                 repo.putSetting("lastReviewPush", today.toString())
-                val body = if (open <= 40) "Een paar minuten werk, daarna kloppen de budgetten weer."
-                    else "Met Snel indelen loop je ze achter elkaar door; daarna kloppen de budgetten."
-                messages += Message("REVIEW", "$open betalingen om na te kijken", body, "#/nakijken")
+                messages += Message("REVIEW", "$open betalingen kent de app niet",
+                    "Ze staan nu bij Nog te beoordelen. Eén tik per tegenpartij en ze vallen voortaan in de goede categorie.", "#/nakijken")
             }
         }
         if (notify) messages.forEach { send(it.kind, it.title, it.body, it.link) }

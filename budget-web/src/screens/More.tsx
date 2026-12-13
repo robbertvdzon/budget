@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { session } from '../api'
 import {
   active, averages, byMerchant, categoryMap, deleteCategory, deleteRule, describeRule, reorderCategories, ruleMatches, saveBudgets,
-  saveCategory, saveRule, saveSettings, showToast, syncNow, updateAccount, useStore,
+  saveCategory, saveRule, saveSettings, showToast, syncNow, UNKNOWN, updateAccount, useStore,
   type Category, type Kind, type Rule, type RuleDraft, type State,
 } from '../store'
 import { ago, euro, euroExact, parseEuro, plural } from '../format'
@@ -28,7 +28,7 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
   const items = [
     { href: '#/meer/budgetten', icon: 'target', title: 'Budgetten', sub: budgets ? `${budgets} ingesteld` : 'Nog geen budgetten' },
     { href: '#/meer/categorieen', icon: 'tag', title: 'Categorieën', sub: `${s.categories.length} categorieën` },
-    { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het nakijken' },
+    { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
     { href: '#/meer/rekeningen', icon: 'card', title: 'Rekeningen', sub: `${s.accounts.filter((a) => a.included).length} van ${s.accounts.length} tellen mee` },
   ]
@@ -220,6 +220,8 @@ function CategoryEditor({ s, category, onClose }: { s: State; category: Category
   const [color, setColor] = useState(category?.color ?? swatches[4])
   const [kind, setKind] = useState<Kind>(category?.kind ?? 'EXPENSE')
   const [removing, setRemoving] = useState(false)
+  // De restpost vult de app zelf: naam, pictogram en kleur zijn vrij, de soort en het bestaan niet.
+  const fixed = category?.sys === UNKNOWN
   const used = category ? s.txns.filter((t) => t.cat === category.id).length : 0
   const save = async () => {
     const result = await saveCategory({ id: category?.id, name, icon, color, kind, budget: category?.budget ?? null, period: category?.period ?? 'M' })
@@ -245,12 +247,19 @@ function CategoryEditor({ s, category, onClose }: { s: State; category: Category
         <span>Naam</span>
         <input value={name} onChange={(event) => setName(event.target.value)} maxLength={60} autoFocus={!category} onKeyDown={(event) => event.key === 'Enter' && name.trim() && save()} />
       </label>
-      <div className="field">
-        <span>Soort</span>
-        <div className="segmented">
-          {kinds.map((k) => <button key={k.kind} className={kind === k.kind ? 'is-active' : ''} onClick={() => setKind(k.kind)}>{k.title}</button>)}
+      {fixed ? (
+        <p className="muted small">
+          Hier zet de app alle uitgaven neer die hij niet herkent. Je kunt er een budget voor instellen, maar er niet zelf voor kiezen;
+          de categorie loopt leeg naarmate je meer indeelt.
+        </p>
+      ) : (
+        <div className="field">
+          <span>Soort</span>
+          <div className="segmented">
+            {kinds.map((k) => <button key={k.kind} className={kind === k.kind ? 'is-active' : ''} onClick={() => setKind(k.kind)}>{k.title}</button>)}
+          </div>
         </div>
-      </div>
+      )}
       <div className="field">
         <span>Pictogram</span>
         <div className="swatches">
@@ -264,7 +273,7 @@ function CategoryEditor({ s, category, onClose }: { s: State; category: Category
         </div>
       </div>
       <div className="button-row">
-        {category && (
+        {category && !fixed && (
           <button className="button button-danger" onClick={async () => {
             if (used === 0 && !s.rules.some((r) => r.categoryId === category.id)) {
               if (await deleteCategory(category.id, null)) onClose()
@@ -304,7 +313,7 @@ function Rules({ s }: { s: State }) {
         een eigen keuze voor één betaling gaat altijd voor.
       </p>
       {s.rules.length === 0 ? (
-        <Empty icon="🪄" title="Nog geen regels">Ze ontstaan vanzelf als je bij Nakijken een tegenpartij indeelt.</Empty>
+        <Empty icon="🪄" title="Nog geen regels">Ze ontstaan vanzelf als je bij Indelen een tegenpartij indeelt.</Empty>
       ) : (
         <>
           <div className="search">
@@ -506,8 +515,8 @@ function Alerts({ s }: { s: State }) {
         </label>
         <label className="row switch-row">
           <span className="row-main">
-            <span className="row-title wrap">Herinnering om na te kijken</span>
-            <span className="row-sub">Als er tien of meer nieuwe betalingen klaarstaan, hooguit eens per drie dagen.</span>
+            <span className="row-title wrap">Bericht bij onbekende betalingen</span>
+            <span className="row-sub full">Als de app vijf of meer recente betalingen niet kan indelen, hooguit eens per drie dagen.</span>
           </span>
           <input type="checkbox" className="switch" checked={s.settings.notifyReview} onChange={(event) => saveSettings({ notifyReview: event.target.checked })} />
         </label>

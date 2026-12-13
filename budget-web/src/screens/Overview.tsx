@@ -84,9 +84,9 @@ export function Overview({ month }: { month: string }) {
         <button className="card notice-card" onClick={() => go('#/nakijken')}>
           <span className="notice-icon" aria-hidden="true">🔎</span>
           <span className="row-main">
-            <span className="row-title">Nog {plural(progress.open, 'betaling', 'betalingen')} nakijken</span>
+            <span className="row-title">{plural(progress.open, 'betaling kent', 'betalingen kent')} de app niet</span>
             <span className="row-sub">
-              {openThisMonth > 0 ? `${openThisMonth} daarvan in deze maand. Tot je ze hebt nagekeken rekent de app met zijn eigen voorstel.` : 'In deze maand is alles nagekeken.'}
+              {openThisMonth > 0 ? `${openThisMonth} daarvan in deze maand. Ze staan bij Nog te beoordelen tot je ze indeelt.` : 'In deze maand is alles ingedeeld.'}
             </span>
           </span>
           <Icon name="right" size={18} />
@@ -126,10 +126,10 @@ export function Overview({ month }: { month: string }) {
               </a>
             ))}
             {data.unknownOut.count > 0 && (
-              <a className="row row-button" href={`#/betalingen?c=geen&m=${month}`}>
+              <a className="row row-button" href={`#/betalingen?c=open&m=${month}`}>
                 <CategoryBadge category={undefined} />
                 <span className="row-main">
-                  <span className="row-title">Nog niet ingedeeld</span>
+                  <span className="row-title">Nog te beoordelen</span>
                   <span className="row-sub">{plural(data.unknownOut.count, 'betaling', 'betalingen')}</span>
                 </span>
                 <span className="txn-value">{euro(data.unknownOut.net)}</span>
@@ -150,10 +150,10 @@ export function Overview({ month }: { month: string }) {
             </a>
           ))}
           {data.unknownIn.count > 0 && (
-            <a className="row row-button" href={`#/betalingen?c=geen&m=${month}`}>
+            <a className="row row-button" href={`#/betalingen?c=open&m=${month}`}>
               <CategoryBadge category={undefined} />
               <span className="row-main">
-                <span className="row-title">Bijschrijvingen zonder categorie</span>
+                <span className="row-title">Bijschrijvingen, nog te beoordelen</span>
                 <span className="row-sub">{plural(data.unknownIn.count, 'betaling', 'betalingen')}</span>
               </span>
               <span className="txn-value is-in">{euro(-data.unknownIn.net)}</span>

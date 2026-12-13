@@ -9,12 +9,12 @@ data class Outcome(val categoryId: Long?, val source: String, val ruleId: Long?)
  * 1. `MANUAL`   - een eigen keuze voor precies deze betaling;
  * 2. `RULE`     - de meest specifieke regel die past;
  * 3. `INTERNAL` - een overboeking naar een eigen rekening;
- * 4. `SUGGEST`  - een voorstel van de ingebouwde herkenning of uit robberts-assistent;
- * 5. `NONE`     - onbekend.
+ * 4. `SUGGEST`  - herkend door de ingebouwde herkenning of door robberts-assistent;
+ * 5. `NONE`     - onbekend: een uitgave komt in de restpost "Nog te beoordelen", een bijschrijving blijft zonder categorie.
  *
- * Alleen 1 t/m 3 gelden als nagekeken. Regels hebben geen handmatige volgorde: een regel met meer
- * voorwaarden wint van een regel met minder, en bij gelijke stand wint de langste tekst en
- * daarna de nieuwste regel.
+ * Alleen 5 vraagt om een keuze van de gebruiker; 4 telt als ingedeeld en is in de app te controleren.
+ * Regels hebben geen handmatige volgorde: een regel met meer voorwaarden wint van een regel met
+ * minder, en bij gelijke stand wint de langste tekst en daarna de nieuwste regel.
  */
 class Classifier(
     categories: List<Category>,
@@ -27,6 +27,9 @@ class Classifier(
     private val categoryIds = categories.map { it.id }.toSet()
     private val expense = categories.filter { it.kind == "EXPENSE" }.map { it.id }.toSet()
     private val bySys = categories.filter { it.sys.isNotBlank() }.associate { it.sys to it.id }
+    private val unknown = bySys[Knowledge.UNKNOWN]
+    /** Onbekend. Geld dat binnenkomt hoort niet in een uitgavenpost: dat zou het budget juist verlagen. */
+    private fun none(t: Txn) = Outcome(unknown.takeIf { t.amount.signum() < 0 }, NONE, null)
     private val own = ownIbans.map(::squash).filter { it.isNotBlank() }.toSet()
 
     private class Prepared(val rule: Rule) {
@@ -34,13 +37,13 @@ class Classifier(
         val score = (if (rule.merchantKey.isNotBlank()) 1 else 0) + (if (needle.isNotEmpty()) 2 else 0) +
             (if (rule.direction.isNotBlank()) 1 else 0) + (if (rule.amountMin != null || rule.amountMax != null) 1 else 0)
     }
-    private val prepared = rules.filter { it.categoryId in categoryIds }.map(::Prepared)
+    private val prepared = rules.filter { it.categoryId in categoryIds && it.categoryId != unknown }.map(::Prepared)
         .sortedWith(compareByDescending<Prepared> { it.score }.thenByDescending { it.needle.length }.thenByDescending { it.rule.id })
     private val forMerchant = prepared.filter { it.rule.merchantKey.isNotBlank() }.groupBy { it.rule.merchantKey }
     private val general = prepared.filter { it.rule.merchantKey.isBlank() }
 
     fun classify(t: Txn): Outcome {
-        if (t.manualCategoryId != null && t.manualCategoryId in categoryIds) return Outcome(t.manualCategoryId, MANUAL, null)
+        if (t.manualCategoryId != null && t.manualCategoryId in categoryIds && t.manualCategoryId != unknown) return Outcome(t.manualCategoryId, MANUAL, null)
         val haystack by lazy(LazyThreadSafetyMode.NONE) { searchText(t.merchantName, t.counterparty, t.description) }
         // Beide lijsten staan al op voorrang; de beste van de twee koppen wint.
         val candidates = (forMerchant[t.merchantKey].orEmpty().asSequence() + general.asSequence())
@@ -50,10 +53,10 @@ class Classifier(
         if (t.counterpartyIban.isNotBlank() && squash(t.counterpartyIban) in own) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
         val isMixed = t.merchantKey in mixed
         val sys = (if (isMixed) "" else Knowledge.suggest(t.merchantKey, t.description, t.amount)).ifBlank { t.hint }
-        val suggestion = bySys[sys] ?: return Outcome(null, NONE, null)
+        val suggestion = bySys[sys]?.takeIf { it != unknown } ?: return none(t)
         // Geld terug van een winkel is een terugbetaling en hoort bij dezelfde uitgaven. Maar betaalt iemand
         // meer dan je er uitgeeft (een klant waar je ook boodschappen doet), dan is het geen terugbetaling.
-        if (t.amount.signum() > 0 && suggestion in expense && t.merchantKey in payers) return Outcome(null, NONE, null)
+        if (t.amount.signum() > 0 && suggestion in expense && t.merchantKey in payers) return none(t)
         return Outcome(suggestion, SUGGEST, null)
     }
 

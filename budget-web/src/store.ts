@@ -4,8 +4,13 @@ import { addMonths, today } from './format'
 
 // ---------------------------------------------------------------- gegevens
 
-/** M = eigen keuze, R = regel, I = eigen rekeningen, S = voorstel, N = onbekend. Alleen M, R en I gelden als nagekeken. */
+/**
+ * M = eigen keuze, R = regel, I = eigen rekeningen, S = door de app herkend, N = onbekend.
+ * Alleen N vraagt om een keuze; S telt als ingedeeld en is desgewenst te controleren.
+ */
 export type Source = 'M' | 'R' | 'I' | 'S' | 'N'
+/** De restpost "Nog te beoordelen": daar zet de app uitgaven neer die hij niet herkent. Niet om zelf voor te kiezen. */
+export const UNKNOWN = 'ONBEKEND'
 export type Kind = 'EXPENSE' | 'INCOME' | 'EXCLUDED'
 
 export interface Txn {
@@ -315,12 +320,16 @@ export const byMerchant = derived((s) => {
   return map
 })
 export const months = derived((s) => [...new Set(active(s).map((t) => t.ym))].sort().reverse())
-export const reviewed = (t: Txn) => t.src === 'M' || t.src === 'R' || t.src === 'I'
+/** De app herkent deze betaling niet; zo lang telt een uitgave mee in de restpost. */
+export const isOpen = (t: Txn) => t.src === 'N'
+/** Categorieën waar je zelf voor kunt kiezen (alles behalve de restpost). */
+export const pickable = (c: Category) => c.sys !== UNKNOWN
 
 export interface Bucket {
   /** Netto uitgegeven in centen (positief = geld uit); terugbetalingen tellen als min. */
   net: number
   count: number
+  /** Hoeveel hiervan de app niet herkent. */
   open: number
 }
 export interface Period {
@@ -344,7 +353,7 @@ function periodOf(s: State, match: (t: Txn) => boolean): Period {
     }
     bucket.net -= t.cents
     bucket.count++
-    if (!reviewed(t)) bucket.open++
+    if (isOpen(t)) bucket.open++
   }
   return { byCat, unknownOut, unknownIn }
 }
@@ -444,8 +453,8 @@ export function explain(s: State, t: Txn): string {
       return rule ? `Regel: ${describeRule(s, rule)}` : 'Via een regel'
     }
     case 'I': return 'Overboeking tussen eigen rekeningen'
-    case 'S': return 'Voorstel, nog niet nagekeken'
-    default: return 'Nog geen categorie'
+    case 'S': return 'Door de app herkend'
+    default: return 'De app herkent deze betaling niet'
   }
 }
 
@@ -501,17 +510,17 @@ export function deriveRules(all: Txn[], subset: Txn[], categoryId: number): Rule
   return left.size === 0 ? picked.map((word) => ({ ...base, contains: word })) : null
 }
 
-// ---------------------------------------------------------------- nakijken
+// ---------------------------------------------------------------- indelen en controleren
 
 export interface Option {
   id: string
-  /** Het voorstel; `null` als de app geen idee heeft (alleen bij een tegenpartij met geld in én uit). */
+  /** De categorie die de app zelf koos; `null` als hij het niet weet (alleen bij een tegenpartij met geld in én uit). */
   categoryId: number | null
   /** Gevuld als de kaart is gesplitst in bij- en afschrijvingen. */
   dir: '' | 'AF' | 'BIJ'
   txns: Txn[]
 }
-/** Eén kaart in de nakijklijst: een tegenpartij, of één losse betaling bij een wisselende tegenpartij. */
+/** Eén kaart in de lijst: een tegenpartij, of één losse betaling bij een wisselende tegenpartij. */
 export interface Group {
   id: string
   key: string
@@ -521,9 +530,9 @@ export interface Group {
   total: number
   last: string
   detail: string
-  /** Voorstellen, de meest voorkomende eerst. Leeg = geen idee. */
+  /** Wat de app er zelf van maakte, de meest voorkomende categorie eerst. Leeg = geen idee. */
   options: Option[]
-  /** Meer dan één soort betaling: elk voorstel deelt alleen zijn eigen betalingen in. */
+  /** Meer dan één soort betaling: elke keuze deelt alleen zijn eigen betalingen in. */
   split: boolean
 }
 
@@ -541,10 +550,11 @@ function groupOf(id: string, txns: Txn[], single: boolean, everything: Txn[], ca
   const dual = !single && moneyIn > 0 && moneyOut > 0 && moneyIn > moneyOut
   const buckets = new Map<string, Option>()
   for (const t of txns) {
-    let categoryId = t.cat
+    // Een onbekende betaling staat hooguit in de restpost; dat is geen idee over de categorie.
+    let categoryId = isOpen(t) ? null : t.cat
     const dir = dual ? (t.cents > 0 ? 'BIJ' : 'AF') : ''
     if (dual && categoryId !== null) {
-      // Een voorstel voor uitgaven zegt niets over wat er binnenkomt, en omgekeerd.
+      // Een categorie voor uitgaven zegt niets over wat er binnenkomt, en omgekeerd.
       const kind = categories.get(categoryId)?.kind
       if ((dir === 'BIJ' && kind === 'EXPENSE') || (dir === 'AF' && kind === 'INCOME')) categoryId = null
     }
@@ -562,23 +572,67 @@ function groupOf(id: string, txns: Txn[], single: boolean, everything: Txn[], ca
   }
 }
 
-export const review = derived((s) => {
-  const all = active(s)
-  const open = all.filter((t) => !reviewed(t))
+function groupsOf(s: State, list: Txn[], prefix: string): Group[] {
   const categories = categoryMap(s)
   const merchants = byMerchant(s)
   const perMerchant = new Map<string, Txn[]>()
   const groups: Group[] = []
-  for (const t of open) {
-    if (s.mixed.has(t.key)) groups.push(groupOf(`t${t.n}`, [t], true, [t], categories))
+  for (const t of list) {
+    if (s.mixed.has(t.key)) groups.push(groupOf(`${prefix}t${t.n}`, [t], true, [t], categories))
     else {
-      const list = perMerchant.get(t.key)
-      if (list) list.push(t)
+      const sameMerchant = perMerchant.get(t.key)
+      if (sameMerchant) sameMerchant.push(t)
       else perMerchant.set(t.key, [t])
     }
   }
-  for (const [key, list] of perMerchant) groups.push(groupOf(`m${key}`, list, false, merchants.get(key) ?? list, categories))
+  for (const [key, txns] of perMerchant) groups.push(groupOf(`${prefix}m${key}`, txns, false, merchants.get(key) ?? txns, categories))
   // Eerst wat het meeste oplevert: tegenpartijen met veel betalingen; bij gelijke stand het grootste bedrag.
   groups.sort((a, b) => b.txns.length - a.txns.length || Math.abs(b.total) - Math.abs(a.total))
-  return { groups, total: all.length, open: open.length, done: all.length - open.length }
+  return groups
+}
+
+/**
+ * [groups] is wat de app niet herkent: dat is het enige dat je moet indelen. [checks] is wat de app
+ * zelf heeft ingedeeld; dat telt al mee en is alleen om te controleren.
+ */
+export const review = derived((s) => {
+  const all = active(s)
+  const open = all.filter(isOpen)
+  const auto = all.filter((t) => t.src === 'S')
+  return { groups: groupsOf(s, open, ''), checks: groupsOf(s, auto, 'c'), total: all.length, open: open.length, auto: auto.length }
 })
+
+/** De categorie waar de meeste andere, al ingedeelde betalingen van deze tegenpartij staan; een goede gok voor de rest. */
+export function siblingCategory(s: State, key: string): number | null {
+  const counts = new Map<number, number>()
+  for (const t of byMerchant(s).get(key) ?? []) {
+    if (isOpen(t) || t.cat === null || t.src === 'I') continue
+    counts.set(t.cat, (counts.get(t.cat) ?? 0) + 1)
+  }
+  let best: number | null = null
+  for (const [id, n] of counts) if (best === null || n > counts.get(best)!) best = id
+  return best
+}
+
+export interface Plan {
+  items: AssignItem[]
+  rules: RuleDraft[]
+  /** merchant = regel op de naam, rules = preciezere regels, manual = alleen deze betalingen. */
+  how: 'merchant' | 'rules' | 'manual'
+}
+
+/**
+ * Hoe een deel van de betalingen van één tegenpartij in [categoryId] komt zonder de rest te raken.
+ * Meestal volstaat de regel "tegenpartij is ...". Zou die ook betalingen verplaatsen die de app
+ * anders heeft ingedeeld of nog niet kent, dan zoekt de app een regel die precies deze betalingen
+ * vangt; lukt dat niet, dan krijgen alleen deze betalingen een eigen keuze.
+ */
+export function plan(s: State, key: string, txns: Txn[], categoryId: number): Plan {
+  const all = byMerchant(s).get(key) ?? txns
+  const chosen = new Set(txns)
+  const touched = all.some((t) => !chosen.has(t) && (t.src === 'S' || t.src === 'N') && t.cat !== categoryId)
+  if (!touched) return { items: [{ merchantKey: key, categoryId }], rules: [], how: 'merchant' }
+  const rules = deriveRules(all, txns, categoryId)
+  if (rules) return { items: [], rules, how: 'rules' }
+  return { items: [{ txns: txns.map((t) => t.n), categoryId }], rules: [], how: 'manual' }
+}
