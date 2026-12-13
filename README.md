@@ -23,6 +23,9 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Regels** hebben geen volgorde: de meest specifieke regel wint (tegenpartij, tekst, af/bij,
   bedrag). Een eigen keuze voor één betaling gaat altijd voor, en elke regel gaat voor de
   ingebouwde herkenning.
+- **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
+  kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
+  categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.
 - **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de
   waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
   niet kan indelen. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.

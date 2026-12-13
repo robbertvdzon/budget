@@ -291,7 +291,7 @@ export async function markNotificationsRead(): Promise<void> {
 // ---------------------------------------------------------------- afgeleide gegevens
 
 /** Rekent iets uit over de gegevens en onthoudt het tot de gegevens veranderen. */
-function derived<T>(compute: (s: State) => T): (s: State) => T {
+export function derived<T>(compute: (s: State) => T): (s: State) => T {
   let rev = -1
   let value!: T
   return (s) => {

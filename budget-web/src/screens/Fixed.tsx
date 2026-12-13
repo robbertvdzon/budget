@@ -1,0 +1,98 @@
+import { useState } from 'react'
+import { useStore } from '../store'
+import { everyText, perMonth, recurring, type Recurring } from '../recurring'
+import { day, euro, euroExact, plural, today } from '../format'
+import { CategoryBadge, Empty } from '../ui'
+
+/** Alle terugkerende kosten, per categorie. De app leidt ze af uit de betalingen; instellen hoeft niet. */
+export function Fixed() {
+  const s = useStore()
+  const [view, setView] = useState<'all' | 'rare'>('all')
+  const all = recurring(s)
+  const shown = view === 'rare' ? all.filter((r) => r.every > 1) : all
+  const total = all.reduce((sum, r) => sum + perMonth(r), 0)
+  const rare = all.filter((r) => r.every > 1)
+  // Wat niet elke maand komt, verrast het meest: laat zien wat er de komende weken aankomt.
+  const now = today()
+  const soonLimit = new Date(Date.now() + 45 * 86_400_000).toISOString().slice(0, 10)
+  const soon = rare.filter((r) => r.next >= now && r.next <= soonLimit).sort((a, b) => a.next.localeCompare(b.next))
+  const sections = s.categories.map((category) => ({ category, list: shown.filter((r) => r.categoryId === category.id) })).filter((x) => x.list.length > 0)
+
+  return (
+    <div className="page">
+      <header className="page-header">
+        <h1>Vaste lasten</h1>
+      </header>
+
+      {all.length === 0 ? (
+        <Empty icon="🔁" title="Nog geen vaste lasten gevonden">
+          De app herkent betalingen die elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomen. Daar zijn een paar maanden aan betalingen voor nodig.
+        </Empty>
+      ) : (
+        <>
+          <section className="card hero">
+            <div className="hero-label">Terugkerende kosten per maand</div>
+            <div className="hero-number">{euro(total)}</div>
+            <div className="hero-foot">
+              <span>{euro(total * 12)} per jaar</span>
+              <span>{plural(all.length, 'post', 'posten')}</span>
+            </div>
+            <p className="muted small">
+              De app herkent zelf wat elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomt. Kosten per kwartaal of jaar zijn omgerekend naar een bedrag per maand.
+            </p>
+          </section>
+
+          {soon.length > 0 && (
+            <section>
+              <h2 className="section-title">Komt eraan</h2>
+              <div className="card list">{soon.map((r) => <RecurringRow key={r.id} r={r} category />)}</div>
+            </section>
+          )}
+
+          {rare.length > 0 && (
+            <div className="segmented segmented-wide" role="tablist">
+              <button role="tab" aria-selected={view === 'all'} className={view === 'all' ? 'is-active' : ''} onClick={() => setView('all')}>Alles</button>
+              <button role="tab" aria-selected={view === 'rare'} className={view === 'rare' ? 'is-active' : ''} onClick={() => setView('rare')}>Niet elke maand</button>
+            </div>
+          )}
+
+          {sections.map(({ category, list }) => (
+            <section key={category.id}>
+              <a className="fixed-head" href={`#/categorie/${category.id}`}>
+                <CategoryBadge category={category} size={28} />
+                <span className="fixed-head-name">{category.name}</span>
+                <span className="fixed-head-sum">{euro(list.reduce((sum, r) => sum + perMonth(r), 0))} per maand</span>
+              </a>
+              <div className="card list">{list.map((r) => <RecurringRow key={r.id} r={r} />)}</div>
+            </section>
+          ))}
+          <p className="muted small center">
+            Jaarlijkse kosten herkent de app pas na de tweede keer. Staat er iets niet bij, dan komt het vanzelf zodra het ritme duidelijk is.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Eén terugkerende post; een tik toont de betalingen waar hij uit is afgeleid. */
+export function RecurringRow({ r, category = false }: { r: Recurring; category?: boolean }) {
+  const s = useStore()
+  const badge = category ? s.categories.find((c) => c.id === r.categoryId) : undefined
+  const parts = [everyText(r.every)]
+  if (r.varying) parts.push('wisselend bedrag')
+  if (r.every > 1) parts.push(`weer rond ${day(r.next)}`)
+  return (
+    <a className="row row-button" href={`#/betalingen?t=${encodeURIComponent(r.key)}&c=${r.categoryId}`}>
+      {badge && <CategoryBadge category={badge} />}
+      <span className="row-main">
+        <span className="row-title wrap">{r.name}{r.label && <span className="fixed-label"> · {r.label}</span>}</span>
+        <span className="row-sub">{parts.join(' · ')}</span>
+      </span>
+      <span className="fixed-amount">
+        <span className="txn-value">{r.varying ? `± ${euro(r.cents)}` : euroExact(r.cents)}</span>
+        {r.every > 1 && <span className="row-sub">{euro(perMonth(r))} per maand</span>}
+      </span>
+    </a>
+  )
+}

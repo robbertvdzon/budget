@@ -1,0 +1,302 @@
+// Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
+// De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
+import { active, categoryMap, derived, type State, type Txn } from './store'
+
+/** Om de hoeveel maanden een betaling terugkomt. */
+export type Every = 1 | 3 | 6 | 12
+
+export interface Recurring {
+  id: string
+  key: string
+  name: string
+  /** Wat deze reeks onderscheidt als één tegenpartij er meer heeft (bijvoorbeeld een kenteken of polis). */
+  label: string
+  categoryId: number
+  every: Every
+  /** Bedrag per keer in centen (positief). Bij een wisselend bedrag het gemiddelde van de laatste keren. */
+  cents: number
+  varying: boolean
+  /** Hoe vaak deze betaling in de gegevens voorkomt. */
+  count: number
+  last: string
+  /** Wanneer de volgende ongeveer verwacht wordt. */
+  next: string
+  txns: Txn[]
+}
+
+export const perMonth = (r: Recurring) => r.cents / r.every
+export const everyText = (every: number) => (every === 1 ? 'elke maand' : every === 3 ? 'elk kwartaal' : every === 6 ? 'elk halfjaar' : 'elk jaar')
+
+interface Occurrence {
+  date: string
+  cents: number
+  txns: Txn[]
+}
+interface Stream {
+  every: Every
+  list: Occurrence[]
+}
+
+const DAY = 86_400_000
+const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY)
+const pad = (value: number) => String(value).padStart(2, '0')
+
+/** Dezelfde dag een aantal maanden later; de 31e wordt in een korte maand de laatste dag. */
+export function plusMonths(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const target = new Date(Date.UTC(year, month - 1 + months, 1))
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
+  return `${target.getUTCFullYear()}-${pad(target.getUTCMonth() + 1)}-${pad(Math.min(day, lastDay))}`
+}
+
+/** Hoeveel dagen er tussen twee betalingen mag zitten, en hoe vaak we het ritme gezien moeten hebben. */
+const RHYTHMS: { every: Every; min: number; max: number; needs: number }[] = [
+  { every: 1, min: 24, max: 36, needs: 3 },
+  { every: 3, min: 80, max: 100, needs: 3 },
+  { every: 6, min: 170, max: 195, needs: 3 },
+  { every: 12, min: 350, max: 380, needs: 2 },
+]
+/** Een incasso schuift door een weekend of feestdag wel eens een paar dagen. */
+const SLACK = 6
+
+/** Betalingen die hooguit drie dagen na elkaar vallen, tellen als één keer (twee polissen op dezelfde dag). */
+function occurrences(txns: Txn[]): Occurrence[] {
+  const sorted = [...txns].sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n)
+  const result: Occurrence[] = []
+  let previousDay = 0
+  for (const t of sorted) {
+    const day = dayNumber(t.date)
+    const current = result.at(-1)
+    if (current && day - previousDay <= 3) {
+      current.cents -= t.cents
+      current.txns.push(t)
+    } else result.push({ date: t.date, cents: -t.cents, txns: [t] })
+    previousDay = day
+  }
+  return result
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = sorted.length >> 1
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+/** Het ritme van een reeks, of `null` als de betalingen niet regelmatig genoeg vallen. */
+function rhythm(list: Occurrence[], strict = false): Every | null {
+  if (list.length < 2) return null
+  const gaps = list.slice(1).map((o, i) => dayNumber(o.date) - dayNumber(list[i].date))
+  const middle = median(gaps)
+  for (const r of RHYTHMS) {
+    if (middle < r.min || middle > r.max) continue
+    if (list.length < (strict ? Math.max(r.needs, 4) : r.needs)) continue
+    const fitting = gaps.filter((gap) => gap >= r.min - SLACK && gap <= r.max + SLACK).length
+    if (fitting / gaps.length >= (strict ? 0.8 : 0.7)) return r.every
+  }
+  return null
+}
+
+/**
+ * Haalt betalingen uit een reeks die buiten het ritme vallen: een losse betaling met toevallig
+ * hetzelfde bedrag. Van twee betalingen die te kort na elkaar komen, blijft de gewoonste staan.
+ */
+function onBeat(list: Occurrence[], every: Every): { kept: Occurrence[]; off: Occurrence[] } {
+  const shortest = RHYTHMS.find((r) => r.every === every)!.min - SLACK
+  const typical = median(list.map((o) => o.cents))
+  const kept = [...list]
+  const off: Occurrence[] = []
+  for (let i = 1; i < kept.length;) {
+    if (dayNumber(kept[i].date) - dayNumber(kept[i - 1].date) >= shortest) {
+      i++
+      continue
+    }
+    const drop = Math.abs(kept[i].cents - typical) > Math.abs(kept[i - 1].cents - typical) ? i : i - 1
+    off.push(...kept.splice(drop, 1))
+    if (drop < i) i = Math.max(1, i - 1)
+  }
+  return { kept, off }
+}
+
+/**
+ * De reeks in [list] als die een ritme heeft, zonder de betalingen die er niet bij horen.
+ * Met [strict] moet wat overblijft strakker in het ritme vallen; dat is voor wisselende bedragen.
+ */
+function streamIn(list: Occurrence[], strict = false): { stream: Stream; off: Occurrence[] } | null {
+  const every = rhythm(list)
+  if (!every) return null
+  const { kept, off } = onBeat(list, every)
+  if (off.length === 0 && !strict) return { stream: { every, list }, off }
+  return rhythm(kept, strict) === every ? { stream: { every, list: kept }, off } : null
+}
+
+/** Groepen van bijna gelijke bedragen: een abonnement dat een paar procent duurder wordt, blijft één groep. */
+function clusters(txns: Txn[]): Txn[][] {
+  const sorted = [...txns].sort((a, b) => b.cents - a.cents)
+  const result: Txn[][] = []
+  let previous = 0
+  for (const t of sorted) {
+    const value = -t.cents
+    if (result.length > 0 && value <= previous * 1.12 + 50) result.at(-1)!.push(t)
+    else result.push([t])
+    previous = value
+  }
+  return result
+}
+
+function streamsOf(txns: Txn[], until: number): Stream[] {
+  const streams: Stream[] = []
+  const whole = occurrences(txns)
+  const single = whole.length === txns.length ? streamIn(whole) : null
+  if (single) {
+    // Eén betaling per keer en een vast ritme: één reeks, ook als het bedrag wisselt of gewijzigd is.
+    streams.push(single.stream)
+  } else {
+    const rest: Txn[][] = []
+    for (const cluster of clusters(txns)) {
+      const found = streamIn(occurrences(cluster))
+      if (!found) rest.push(cluster)
+      else {
+        streams.push(found.stream)
+        if (found.off.length > 0) rest.push(found.off.flatMap((o) => o.txns))
+      }
+    }
+    // Een nieuw bedrag dat precies op het goede moment begint, is dezelfde reeks na een prijswijziging.
+    const loose: Txn[] = []
+    rest.sort((a, b) => a.map((t) => t.date).sort()[0].localeCompare(b.map((t) => t.date).sort()[0]))
+    for (const cluster of rest) {
+      const list = occurrences(cluster)
+      const first = dayNumber(list[0].date)
+      let best: Stream | null = null
+      let bestRatio = 1.5
+      for (const stream of streams) {
+        const r = RHYTHMS.find((x) => x.every === stream.every)!
+        const last = stream.list.at(-1)!
+        const gap = first - dayNumber(last.date)
+        if (gap < r.min - SLACK || gap > r.max + SLACK) continue
+        const ratio = Math.max(last.cents, list[0].cents) / Math.max(1, Math.min(last.cents, list[0].cents))
+        if (ratio <= bestRatio && rhythm([...stream.list, ...list]) === stream.every) {
+          best = stream
+          bestRatio = ratio
+        }
+      }
+      if (best) best.list = [...best.list, ...list]
+      else loose.push(...cluster)
+    }
+    // Wat overblijft kan een vaste last met een wisselend bedrag zijn (creditcard, afrekening per kwartaal).
+    if (loose.length >= 4) {
+      const found = streamIn(occurrences(loose), true)
+      if (found && found.stream.every <= 3) streams.push(found.stream)
+    }
+  }
+  // Een reeks die gestopt is (opgezegd abonnement) telt niet meer mee.
+  return streams.filter((stream) => until - dayNumber(stream.list.at(-1)!.date) <= stream.every * 31 + 12)
+}
+
+/** Het bedrag per keer: het laatste bedrag, of bij een telkens ander bedrag het gemiddelde van de laatste keren. */
+function amountOf(stream: Stream): { cents: number; varying: boolean } {
+  const recent = stream.list.slice(stream.every === 1 ? -6 : stream.every === 3 ? -4 : -2).map((o) => o.cents)
+  const last = recent.at(-1)!
+  let changes = 0
+  for (let i = 1; i < recent.length; i++) if (Math.abs(recent[i] - recent[i - 1]) > Math.max(recent[i], recent[i - 1]) * 0.03) changes++
+  const spread = (Math.max(...recent) - Math.min(...recent)) / Math.max(...recent)
+  // Eén sprong is een prijswijziging: dan geldt het nieuwe bedrag.
+  if (changes <= 1 || spread <= 0.12) return { cents: last, varying: false }
+  return { cents: Math.round(recent.reduce((sum, value) => sum + value, 0) / recent.length), varying: true }
+}
+
+const dateLike = /^\d{1,4}[-/.]\d{1,2}([-/.]\d{1,4})?$/
+const small = new Set(['van', 'de', 'het', 'een', 'en', 'voor', 'tm', 't/m', 'nr', 'op', 'in', 'per', 'uw'])
+/** Woorden uit de omschrijving die iets over de betaling zeggen: geen losse getallen, datums of lidwoorden. */
+function words(t: Txn): string[] {
+  return t.detail.split(/\s+/).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((word) => word.length >= 2 && /\p{L}/u.test(word) && !dateLike.test(word) && !small.has(word.toLowerCase()))
+}
+
+/** Woorden die in elke betaling van de reeks staan. */
+function commonWords(txns: Txn[]): string[] {
+  let common: string[] | null = null
+  for (const t of txns) {
+    const list = words(t)
+    const lower = new Set(list.map((word) => word.toLowerCase()))
+    common = common === null ? [...new Set(list)] : common.filter((word) => lower.has(word.toLowerCase()))
+    if (common.length === 0) break
+  }
+  return common ?? []
+}
+
+/** Per reeks de woorden waaraan je hem herkent; woorden die bij de meeste reeksen van de tegenpartij staan, zeggen niets. */
+function labels(streams: Stream[]): string[] {
+  if (streams.length < 2) return streams.map(() => '')
+  const common = streams.map((stream) => commonWords(stream.list.flatMap((o) => o.txns)))
+  const uses = new Map<string, number>()
+  for (const list of common) for (const word of list) uses.set(word.toLowerCase(), (uses.get(word.toLowerCase()) ?? 0) + 1)
+  return common.map((list, index) => {
+    const own = list.filter((word) => uses.get(word.toLowerCase())! * 2 <= streams.length)
+    const chosen = (own.length > 0 ? own : list).slice(0, 3).join(' ')
+    // Zonder gemeenschappelijk woord helpt de omschrijving van de laatste betaling nog het meest.
+    return chosen || streams[index].list.at(-1)!.txns[0].detail.slice(0, 40)
+  })
+}
+
+/** Pinbetalingen en geldopnames zijn bezoekjes (kapper, sportschool aan de balie), geen vaste last. */
+const byCard = (t: Txn) => /^\s*(BEA|GEA)\b/.test(t.desc)
+
+/**
+ * Zoekt de terugkerende kosten in [txns] (uitgaven met een categorie). [until] is de laatste dag
+ * waarover gegevens bestaan; een reeks waarvan de volgende betaling dan al lang had moeten komen, is gestopt.
+ */
+export function detect(txns: Txn[], until: string): Recurring[] {
+  const groups = new Map<string, Txn[]>()
+  for (const t of txns) {
+    if (t.cents >= 0 || t.cat === null || byCard(t)) continue
+    const id = `${t.key}|${t.cat}`
+    const list = groups.get(id)
+    if (list) list.push(t)
+    else groups.set(id, [t])
+  }
+  const result: Recurring[] = []
+  const limit = dayNumber(until)
+  for (const [id, list] of groups) {
+    const streams = streamsOf(list, limit)
+    const names = labels(streams)
+    streams.forEach((stream, index) => {
+      const all = stream.list.flatMap((o) => o.txns)
+      const lastOccurrence = stream.list.at(-1)!
+      // Twee betalingen met een jaar ertussen kan toeval zijn; bij kleine bedragen is dat het meestal.
+      if (stream.every === 12 && stream.list.length < 3 && lastOccurrence.cents < 1000) return
+      result.push({
+        id: `${id}|${index}`,
+        key: list[0].key,
+        name: lastOccurrence.txns[0].name,
+        label: names[index],
+        categoryId: list[0].cat!,
+        every: stream.every,
+        ...amountOf(stream),
+        count: stream.list.length,
+        last: lastOccurrence.date,
+        next: plusMonths(lastOccurrence.date, stream.every),
+        txns: all,
+      })
+    })
+  }
+  return result.sort((a, b) => perMonth(b) - perMonth(a) || a.name.localeCompare(b.name))
+}
+
+/** Alle terugkerende kosten van het huishouden, de duurste per maand eerst. */
+export const recurring = derived((s: State) => {
+  const categories = categoryMap(s)
+  const expenses = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === 'EXPENSE')
+  const until = expenses.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
+  return until ? detect(expenses, until) : []
+})
+
+/** Dezelfde lijst per categorie. */
+export const recurringByCategory = derived((s: State) => {
+  const map = new Map<number, Recurring[]>()
+  for (const r of recurring(s)) {
+    const list = map.get(r.categoryId)
+    if (list) list.push(r)
+    else map.set(r.categoryId, [r])
+  }
+  return map
+})

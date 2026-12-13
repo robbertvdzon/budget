@@ -5,6 +5,7 @@ import { keepPushFresh } from './push'
 import { getState, load, refreshIfChanged, review, useStore } from './store'
 import { Icon, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
 import { CategoryDetail } from './screens/CategoryDetail'
+import { Fixed } from './screens/Fixed'
 import { Login } from './screens/Login'
 import { More } from './screens/More'
 import { Overview } from './screens/Overview'
@@ -107,12 +108,14 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
     { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' },
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
+    { href: '#/vast', icon: 'repeat', label: 'Vaste lasten', active: section === 'vast' },
     { href: '#/meer', icon: 'more', label: 'Meer', active: section === 'meer' },
   ]
   let screen
   if (section === 'nakijken') screen = <Review />
   else if (section === 'betalingen') screen = <Transactions route={route} />
   else if (section === 'categorie') screen = <CategoryDetail id={Number(route.path[1])} month={month} />
+  else if (section === 'vast') screen = <Fixed />
   else if (section === 'meer') screen = <More page={route.path[1] ?? ''} preview={preview} />
   else screen = <Overview month={month} />
 
