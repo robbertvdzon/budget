@@ -454,7 +454,7 @@ function Alerts({ s }: { s: State }) {
           <span className="menu-icon"><Icon name="bell" /></span>
           <span className="row-main">
             <span className="row-title wrap">Meldingen op dit toestel {status === 'on' ? 'staan aan' : status === 'checking' ? '' : 'staan uit'}</span>
-            <span className="row-sub">{text[status]}</span>
+            <span className="row-sub full">{text[status]}</span>
           </span>
         </div>
         {(status === 'off' || status === 'on') && (
