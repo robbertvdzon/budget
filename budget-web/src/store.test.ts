@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { deriveRules, describeRule, holdings, isFixed, itemDue, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { averages, deriveRules, describeRule, fullMonths, holdings, isFixed, itemDue, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -128,6 +128,23 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
     expect(list[1].txns.map((t) => t.date)).toEqual(['2026-11-20', '2026-10-03', '2026-09-01'])
   })
 
+  it('telt met een periode alleen de betalingen in die maanden, de duurste bovenaan', () => {
+    const on = (date: string) => ({ date, ym: date.slice(0, 7) })
+    const s = state([
+      pay('HYPOTHEEK', 'Termijn', -120000, 'R', VERVOER, on('2026-02-01')), pay('HYPOTHEEK', 'Termijn', -120000, 'R', VERVOER, on('2026-03-01')),
+      pay('GEMEENTE', 'Aanslag', -115000, 'S', VERVOER, on('2026-02-25')),
+      pay('WINKEL', 'Retour', 4000, 'S', VERVOER, on('2026-02-10')),
+      pay('SLOTENMAKER', 'Slot', -14500, 'M', VERVOER, on('2025-12-30')),
+    ])
+    expect(holdings(s, VERVOER, { from: '2026-02', to: '2026-02' }).map((h) => [h.name, h.txns.length, h.total]))
+      .toEqual([['HYPOTHEEK', 1, -120000], ['GEMEENTE', 1, -115000], ['WINKEL', 1, 4000]])
+    expect(holdings(s, VERVOER, { from: '2026-01', to: '2026-12' }).map((h) => [h.name, h.total]))
+      .toEqual([['HYPOTHEEK', -240000], ['GEMEENTE', -115000], ['WINKEL', 4000]])
+    // Zonder periode alles; bij inkomsten staat bovenaan wie het meeste betaalde.
+    expect(holdings(s, VERVOER).map((h) => h.name)).toEqual(['HYPOTHEEK', 'GEMEENTE', 'SLOTENMAKER', 'WINKEL'])
+    expect(holdings(s, VERVOER, undefined, true).map((h) => h.name)).toEqual(['WINKEL', 'SLOTENMAKER', 'GEMEENTE', 'HYPOTHEEK'])
+  })
+
   it('verhuist de regel op de naam mee, en maakt er een als de app het zelf herkende', () => {
     const viaRule = [pay('TANKSTATION', 'Tanken', -6000, 'R', VERVOER, { rule: 1 }), pay('TANKSTATION', 'Tanken', -7000, 'R', VERVOER, { rule: 1 })]
     expect(planMove(state(viaRule, [rule(1, VERVOER, 'TANKSTATION')]), 'TANKSTATION', VERVOER, ZAKELIJK))
@@ -239,5 +256,53 @@ describe('posten in het budget', () => {
     const s = state([trips], [item(1, 3, 2000, 0, '2026-07'), item(2, 3, 500, 0, '2027-02')])
     expect([yearBudget(s, trips, '2026'), yearBudget(s, trips, '2027'), monthBudget(s, trips, '2026-07')]).toEqual([320000, 170000, 0])
     expect([planned(s, trips, '2026-06'), planned(s, trips, '2026-07')]).toEqual([10000, 210000])
+  })
+})
+
+describe('twaalf maanden van een categorie', () => {
+  // De gegevens beginnen op 21 november 2025; "vandaag" is 16 december 2026.
+  beforeAll(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 16))
+  })
+  afterAll(() => {
+    vi.useRealTimers()
+  })
+  const WONEN = 1
+  const at = (date: string, cents: number, cat = WONEN): Txn => ({ ...txn('Termijn', cents, 'VERHUURDER'), date, ym: date.slice(0, 7), cat })
+  const state = (txns: Txn[]): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
+    accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
+    categories: [], rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+  })
+  const s = state([
+    at('2025-11-21', -5000), at('2025-12-05', -9900), at('2026-01-10', -30000), at('2026-06-10', -3000), at('2026-06-20', 500),
+    at('2026-11-10', -11000), at('2026-12-02', -700), at('2026-03-03', -1200, 2),
+  ])
+
+  it('zet de maanden op een rij en telt alles in het venster op', () => {
+    const view = span(s, WONEN, '2026-12')
+    expect(view.months.map((m) => m.ym)).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'])
+    expect(view.months.filter((m) => m.net !== 0)).toEqual([{ ym: '2026-01', net: 30000 }, { ym: '2026-06', net: 2500 }, { ym: '2026-11', net: 11000 }, { ym: '2026-12', net: 700 }])
+    expect(view.total).toBe(44200)
+  })
+
+  it('rekent het gemiddelde over volle maanden: niet de lopende en niet de eerste, halve maand', () => {
+    const view = span(s, WONEN, '2026-12')
+    expect(view.counted).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'])
+    expect(view.average).toBe(43500 / 11)
+    // Het budgetvoorstel gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina.
+    expect(averages(s)).toMatchObject({ months: 11, from: '2026-01', to: '2026-11' })
+    expect(averages(s).byCat.get(WONEN)).toBe(view.average)
+    // Een venster dat verder teruggaat: daar blijft alleen december 2025 over als volle maand.
+    expect(fullMonths(s, '2025-12')).toEqual(['2025-12'])
+    expect(span(s, WONEN, '2025-12')).toMatchObject({ total: 14900, average: 9900 })
+  })
+
+  it('heeft zonder volle maand geen gemiddelde', () => {
+    const fresh = state([at('2026-12-02', -700)])
+    expect(span(fresh, WONEN, '2026-12')).toMatchObject({ total: 700, average: 0, counted: [] })
+    expect(averages(fresh).months).toBe(0)
   })
 })

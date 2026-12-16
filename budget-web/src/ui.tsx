@@ -173,6 +173,23 @@ export function budgetLevel(spent: number, budget: number, warnAt: number): 'ok'
   return warnAt > 0 && spent * 100 >= budget * warnAt ? 'warn' : 'ok'
 }
 
+/**
+ * De stand van een budget in woorden. Met [fixed] gaat het om vaste lasten, in de lopende maand
+ * ('now') of een eerdere ('past'): daar is "bijna op" geen nieuws, alleen eroverheen gaan.
+ */
+export function budgetState(spent: number, budget: number, warnAt: number, fixed?: 'now' | 'past'): { level: 'ok' | 'warn' | 'over'; icon?: 'warn' | 'check'; text: string } {
+  const left = budget - spent
+  if (fixed) {
+    // Een paar euro verschil is afronding, geen overschrijding.
+    if (spent > budget * 1.01 + 100) return { level: 'over', icon: 'warn', text: `${euro(-left)} meer dan begroot` }
+    if (left <= Math.max(100, budget * 0.01)) return { level: 'ok', icon: 'check', text: 'afgeschreven' }
+    return { level: 'ok', text: fixed === 'now' ? `nog ${euro(left)} te gaan` : `${euro(left)} minder dan begroot` }
+  }
+  const level = budgetLevel(spent, budget, warnAt)
+  if (level === 'over') return { level, icon: 'warn', text: `${euro(-left)} te veel` }
+  return { level, icon: level === 'warn' ? 'warn' : undefined, text: `nog ${euro(left)}` }
+}
+
 // ---------------------------------------------------------------- venster (onderaan op de telefoon, midden op een groot scherm)
 
 export function Sheet({ title, onClose, children, wide, className }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {

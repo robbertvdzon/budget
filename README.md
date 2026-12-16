@@ -28,15 +28,19 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   Rekeningen. Overboekingen tussen eigen rekeningen en regels voor een bepaalde tegenpartij gaan voor.
 - **Toelichting**: elke categorie heeft een korte tekst die zegt waar hij voor is. Die staat bij
   de budgetten, op het scherm van de categorie en bij het kiezen van een categorie, en is aan te passen.
-- **Wat zit erin**: onder *Meer › Categorieën* toont elke categorie haar tegenpartijen, met het
-  aantal betalingen, het bedrag en hoe ze er kwamen (eigen regel, herkend door de app, zelf
-  gekozen). *Anders…* verhuist wat er van die tegenpartij in de categorie staat naar een andere:
-  een eigen regel verhuist mee, een losse keuze blijft een losse keuze, en wat de app zelf
-  herkende krijgt een regel die de rest van die tegenpartij met rust laat. Eén keer ongedaan
-  maken zet alles terug.
+- **De pagina van een categorie** laat zien waar het geld heen ging. Overzicht, Categorieën,
+  Budgetten en Vaste lasten komen allemaal op dezelfde pagina uit. Je kiest *Laatste 12 maanden* of
+  *Eén maand*; de staven per maand zijn zelf de keuze van de maand, en de stippellijn is het
+  gemiddelde over de volle maanden (niet de lopende maand en niet de eerste, halve maand met
+  gegevens). Eronder staan de tegenpartijen van de gekozen periode, de duurste bovenaan. Een
+  tegenpartij klapt open voor de betalingen, hoe ze hier kwamen (eigen regel, herkend door de
+  app, zelf gekozen) en *Andere categorie…*. Dat verhuist alles wat er van die tegenpartij in de
+  categorie staat naar een andere: een eigen regel verhuist mee, een losse keuze blijft een
+  losse keuze, en wat de app zelf herkende krijgt een regel die de rest van die tegenpartij met
+  rust laat. Eén keer ongedaan maken zet alles terug. Bij één maand staat ook het budget van
+  die maand, met een link naar Budgetten.
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
-  kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
-  categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt. Soms is
+  kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Soms is
   een ritme toeval (een bestelling die elke maand terugkomt): het kruisje achter een vaste last
   haalt hem weg, en onderaan het scherm staat wat is weggehaald, met *Terugzetten*. De keuze geldt
   per tegenpartij, categorie en reeks.
@@ -49,8 +53,11 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   tellen mee in de maand waarin ze vallen. Het scherm Budgetten toont per categorie één regel,
   met een bereik en een gemiddelde als de maanden verschillen, gerekend over de komende twaalf
   maanden. Herkende vaste lasten zijn met één tik over te nemen; het wisselende bedrag gaat dan
-  evenveel omlaag, zodat niets dubbel telt. Het jaaroverzicht zet per maand naast elkaar wat er
-  begroot en wat er uitgegeven is.
+  evenveel omlaag, zodat niets dubbel telt. Opengeklapt staat onderaan aan wie het geld de
+  laatste twaalf maanden ging, de vijf duurste tegenpartijen eerst. Het voorstel voor het
+  wisselende bedrag gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina van de
+  categorie. Het jaaroverzicht zet per maand naast elkaar wat er begroot en wat er uitgegeven
+  is; wat niet elke maand komt, wijzig je bij Budgetten.
 - **Vast of wisselend**: een categorie telt als vaste lasten als wat er vast in het budget staat
   minstens zo groot is als het wisselende bedrag, of als je dat zelf zo instelt. Het overzicht
   houdt de twee uit elkaar: het grote getal is wat er in de wisselende budgetten nog te besteden
@@ -59,6 +66,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
   niet kan indelen. Bij vaste lasten is "bijna op" geen nieuws; daar komt alleen een bericht als
   het meer wordt dan begroot. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
+  Een melding over een budget opent de categorie op de maand waar ze over gaat.
 
 ## Opbouw
 

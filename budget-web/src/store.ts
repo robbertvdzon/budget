@@ -424,28 +424,56 @@ export function period(s: State, key: string, upTo?: string): Period {
   return value
 }
 
-/** Gemiddelde maanduitgave per categorie over de laatste volle maanden (hooguit zes); basis voor een budgetvoorstel. */
-export const averages = derived((s) => {
-  const all = months(s)
-  const current = today().slice(0, 7)
-  const first = active(s).at(-1)?.date
-  // De eerste maand telt alleen mee als de gegevens vanaf het begin van die maand lopen.
-  const full = all.filter((ym) => ym < current && !(first && ym === first.slice(0, 7) && Number(first.slice(8, 10)) > 3)).slice(0, 6)
-  const result = new Map<number, number>()
-  if (full.length === 0) return { months: 0, byCat: result }
-  for (const ym of full) for (const [id, bucket] of period(s, ym).byCat) result.set(id, (result.get(id) ?? 0) + bucket.net)
-  for (const [id, total] of result) result.set(id, total / full.length)
-  return { months: full.length, byCat: result }
+/** De twaalf maanden tot en met [until], de oudste eerst. */
+export const lastMonths = (until: string): string[] => Array.from({ length: 12 }, (_, i) => addMonths(until, i - 11))
+
+/** De eerste maand met gegevens, als die pas na het begin van de maand start: dat is geen volle maand. */
+const halfMonth = derived((s) => {
+  const first = active(s).reduce((oldest, t) => (t.date < oldest ? t.date : oldest), '9999')
+  return first !== '9999' && Number(first.slice(8, 10)) > 3 ? first.slice(0, 7) : ''
 })
 
-/** Netto uitgaven van één categorie per maand, de laatste [size] maanden tot en met [until]. */
-export function history(s: State, categoryId: number, until: string, size = 12): { ym: string; net: number }[] {
-  const result: { ym: string; net: number }[] = []
-  for (let i = size - 1; i >= 0; i--) {
-    const ym = addMonths(until, -i)
-    result.push({ ym, net: period(s, ym).byCat.get(categoryId)?.net ?? 0 })
-  }
-  return result
+/**
+ * De volle maanden binnen de twaalf maanden tot en met [until]: daar gaat een gemiddelde over. De
+ * lopende maand telt niet mee, en de eerste maand met gegevens alleen als die vanaf het begin loopt.
+ */
+export function fullMonths(s: State, until: string): string[] {
+  const current = today().slice(0, 7)
+  const oldest = months(s).at(-1)
+  const half = halfMonth(s)
+  return oldest ? lastMonths(until).filter((ym) => ym >= oldest && ym < current && ym !== half) : []
+}
+
+/**
+ * Gemiddelde maanduitgave per categorie over de volle maanden van de laatste twaalf. Basis voor een
+ * budgetvoorstel, en hetzelfde gemiddelde als de stippellijn op de pagina van een categorie.
+ */
+export const averages = derived((s) => {
+  const full = fullMonths(s, today().slice(0, 7))
+  const result = new Map<number, number>()
+  if (full.length === 0) return { months: 0, from: '', to: '', byCat: result }
+  for (const ym of full) for (const [id, bucket] of period(s, ym).byCat) result.set(id, (result.get(id) ?? 0) + bucket.net)
+  for (const [id, total] of result) result.set(id, total / full.length)
+  return { months: full.length, from: full[0], to: full.at(-1)!, byCat: result }
+})
+
+/** Eén categorie over twaalf maanden. Bedragen in centen, positief = geld uit. */
+export interface Span {
+  /** De twaalf maanden, de oudste eerst. */
+  months: { ym: string; net: number }[]
+  total: number
+  /** Gemiddeld per volle maand; 0 zolang er geen volle maand is. */
+  average: number
+  /** De volle maanden waar het gemiddelde over gaat. */
+  counted: string[]
+}
+
+/** Wat er in één categorie per maand is uitgegeven in de twaalf maanden tot en met [until], met het totaal en het gemiddelde. */
+export function span(s: State, categoryId: number, until: string): Span {
+  const list = lastMonths(until).map((ym) => ({ ym, net: period(s, ym).byCat.get(categoryId)?.net ?? 0 }))
+  const counted = fullMonths(s, until)
+  const full = list.filter((m) => counted.includes(m.ym)).reduce((sum, m) => sum + m.net, 0)
+  return { months: list, total: list.reduce((sum, m) => sum + m.net, 0), average: counted.length > 0 ? full / counted.length : 0, counted }
 }
 
 // ---------------------------------------------------------------- budget per maand
@@ -773,11 +801,15 @@ export interface Holding {
   sources: Source[]
 }
 
-/** Wat er in een categorie zit, per tegenpartij; het grootste bedrag eerst. */
-export function holdings(s: State, categoryId: number): Holding[] {
+/**
+ * Wat er in een categorie zit, per tegenpartij; de duurste bovenaan, of bij [income] wie het meeste
+ * betaalde. Met [range] alleen de betalingen in die maanden (de eerste en de laatste tellen mee).
+ */
+export function holdings(s: State, categoryId: number, range?: { from: string; to: string }, income = false): Holding[] {
   const perMerchant = new Map<string, Txn[]>()
+  const cost = (h: Holding) => (income ? h.total : -h.total)
   for (const t of active(s)) {
-    if (t.cat !== categoryId) continue
+    if (t.cat !== categoryId || (range && (t.ym < range.from || t.ym > range.to))) continue
     const list = perMerchant.get(t.key)
     if (list) list.push(t)
     else perMerchant.set(t.key, [t])
@@ -790,7 +822,7 @@ export function holdings(s: State, categoryId: number): Holding[] {
       key, name: txns[0].name, txns, total: txns.reduce((sum, t) => sum + t.cents, 0), last: txns[0].date,
       sources: [...counts].sort((a, b) => b[1] - a[1]).map(([source]) => source),
     }
-  }).sort((a, b) => Math.abs(b.total) - Math.abs(a.total) || a.name.localeCompare(b.name, 'nl'))
+  }).sort((a, b) => cost(b) - cost(a) || a.name.localeCompare(b.name, 'nl'))
 }
 
 export interface Move {

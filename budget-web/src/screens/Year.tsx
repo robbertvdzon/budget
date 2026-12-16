@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { itemsDue, months, period, planned, useStore, type Item, type State } from '../store'
 import { euro, monthName, monthShort, today } from '../format'
 import { Empty, go, Icon, PageHeader } from '../ui'
-import { ItemEditor, ItemRow } from './Items'
 
 interface MonthPlan {
   ym: string
@@ -34,7 +33,6 @@ function monthsOf(s: State, year: string): MonthPlan[] {
  */
 export function Year({ year }: { year: string }) {
   const s = useStore()
-  const [editing, setEditing] = useState<Item | 'new' | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const current = today().slice(0, 7)
   const thisYear = current.slice(0, 4)
@@ -147,24 +145,13 @@ export function Year({ year }: { year: string }) {
       )}
 
       <section>
-        <h2 className="section-title">Wat niet elke maand komt</h2>
-        {s.items.some((item) => item.every !== 1) ? (
-          <div className="card list">
-            {s.items.filter((item) => item.every !== 1).map((item) => <ItemRow key={item.id} s={s} item={item} showCategory onEdit={setEditing} />)}
-          </div>
-        ) : (
-          <p className="muted">Nog geen. Denk aan een vakantie, de jaarpremie van een verzekering of de gemeentelijke belastingen.</p>
-        )}
+        <p className="muted small">
+          Wat niet elke maand komt, zoals een vakantie, een jaarpremie of de gemeentelijke belastingen, zet je bij Budgetten in de categorie waar het bij hoort.
+        </p>
         <div className="button-row button-row-left">
-          <button className="button button-primary" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Toevoegen</button>
-          <button className="button" onClick={() => go('#/meer/budgetten')}>Budgetten</button>
+          <button className="button" onClick={() => go('#/meer/budgetten')}>Naar Budgetten</button>
         </div>
       </section>
-
-      {editing && (
-        <ItemEditor s={s} item={editing === 'new' ? undefined : editing} month={year === thisYear ? current : `${year}-01`}
-          categoryId={s.categories.find((c) => c.sys === 'VAKANTIE')?.id} onClose={() => setEditing(null)} />
-      )}
     </div>
   )
 }

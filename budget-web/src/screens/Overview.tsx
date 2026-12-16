@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { isFixed, itemsDue, markNotificationsRead, monthBudget, months, period, review, useStore, yearBudget, type Category, type State } from '../store'
 import { addMonths, ago, daysInMonth, euro, monthName, plural, today } from '../format'
-import { budgetLevel, CategoryBadge, go, Icon, Meter, Sheet } from '../ui'
+import { budgetState, CategoryBadge, go, Icon, Meter, Sheet } from '../ui'
 
 export function Overview({ month }: { month: string }) {
   const s = useStore()
@@ -240,47 +240,29 @@ function BudgetRow({ s, category, spent, budget, marker, href, extra, fixed }: {
   /** Een categorie met vaste lasten: daar is "bijna op" geen nieuws, alleen eroverheen gaan. */
   fixed?: 'now' | 'past'
 }) {
-  const left = budget - spent
-  if (fixed) {
-    // Een paar euro verschil is afronding, geen overschrijding.
-    const over = spent > budget * 1.01 + 100
-    const done = !over && left <= Math.max(100, budget * 0.01)
-    return (
-      <a className="row row-button budget-row" href={href}>
-        <CategoryBadge category={category} />
-        <span className="row-main">
-          <span className="budget-top">
-            <span className="row-title">{category.name}</span>
-            <span className={`budget-state state-${over ? 'over' : 'ok'}`}>
-              {over && <><Icon name="warn" size={14} /> {euro(-left)} meer dan begroot</>}
-              {done && <><Icon name="check" size={14} /> afgeschreven</>}
-              {!over && !done && (fixed === 'now' ? <>nog {euro(left)} te gaan</> : <>{euro(left)} minder dan begroot</>)}
-            </span>
-          </span>
-          <Meter spent={spent} budget={budget} warnAt={0} />
-          <span className="row-sub">{euro(spent)} van {euro(budget)} afgeschreven{extra && ` · deze maand met ${extra}`}</span>
-        </span>
-      </a>
-    )
-  }
-  const level = budgetLevel(spent, budget, s.settings.warnAt)
+  const state = budgetState(spent, budget, s.settings.warnAt, fixed)
   return (
     <a className="row row-button budget-row" href={href}>
       <CategoryBadge category={category} />
       <span className="row-main">
         <span className="budget-top">
           <span className="row-title">{category.name}</span>
-          <span className={`budget-state state-${level}`}>
-            {level === 'over' && <><Icon name="warn" size={14} /> {euro(-left)} te veel</>}
-            {level === 'warn' && <><Icon name="warn" size={14} /> nog {euro(left)}</>}
-            {level === 'ok' && <>nog {euro(left)}</>}
+          <span className={`budget-state state-${state.level}`}>
+            {state.icon && <Icon name={state.icon} size={14} />}
+            {state.text}
           </span>
         </span>
-        <Meter spent={spent} budget={budget} warnAt={s.settings.warnAt} marker={marker} />
-        <span className="row-sub">{euro(spent)} van {euro(budget)}{extra && ` · deze maand met ${extra}`}</span>
+        <Meter spent={spent} budget={budget} warnAt={fixed ? 0 : s.settings.warnAt} marker={fixed ? undefined : marker} />
+        <span className="row-sub">{euro(spent)} van {euro(budget)}{fixed ? ' afgeschreven' : ''}{extra && ` · deze maand met ${extra}`}</span>
       </span>
     </a>
   )
+}
+
+/** Een melding over een budget opent de categorie op de maand van de melding; oudere meldingen hebben die maand nog niet in hun adres. */
+function noticeLink(n: State['notifications'][number]): string {
+  if (!n.link) return '#/'
+  return n.link.startsWith('#/categorie/') && !n.link.includes('?') ? `${n.link}?m=${n.createdAt.slice(0, 7)}` : n.link
 }
 
 function Notices({ s, onClose }: { s: State; onClose: () => void }) {
@@ -291,7 +273,7 @@ function Notices({ s, onClose }: { s: State; onClose: () => void }) {
       )}
       <div className="list">
         {s.notifications.map((n) => (
-          <a key={n.id} className="row row-button" href={n.link || '#/'} onClick={onClose}>
+          <a key={n.id} className="row row-button" href={noticeLink(n)} onClick={onClose}>
             <span className="notice-icon" aria-hidden="true">{n.kind === 'OVER' ? '🚨' : n.kind === 'WARN' ? '⚠️' : '🔎'}</span>
             <span className="row-main">
               <span className="row-title">{n.title}</span>

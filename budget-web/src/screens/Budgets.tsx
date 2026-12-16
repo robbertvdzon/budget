@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  averages, categoryMap, dueCents, isFixed, itemDue, itemsByCategory, itemsDue, postsPerMonth, saveBudgets, saveCategory, UNKNOWN,
+  averages, categoryMap, dueCents, holdings, isFixed, itemDue, itemsByCategory, itemsDue, postsPerMonth, saveBudgets, saveCategory, UNKNOWN,
   type Category, type Item, type State,
 } from '../store'
 import { recurring } from '../recurring'
 import { inBudget, ItemEditor, itemWhen, TakeOver } from './Items'
-import { euro, monthName, monthShort, parseEuro, plural, today } from '../format'
-import { CategoryBadge, Icon, PageHeader, Sheet } from '../ui'
-import { roundUp } from './CategoryDetail'
-import { CategoryHistory } from './CategoryHistory'
+import { addMonths, count, euro, monthName, monthShort, monthSpan, parseEuro, plural, roundUp, today } from '../format'
+import { CategoryBadge, Icon, landingPlace, PageHeader, Sheet, useRoute } from '../ui'
 
 type Entry = { text: string; per: 'M' | 'Y' }
+
+// Wie vanaf hier naar een categorie of haar betalingen gaat en terugkomt, vindt het scherm zoals het
+// was: dezelfde categorieën open, en de bedragen die nog niet waren opgeslagen.
+const unsaved = new Map<number, Entry>()
+const opened = new Set<number>()
 
 /** De komende twaalf maanden, te beginnen bij de lopende: daar gaat een budget over. */
 function comingMonths(): string[] {
@@ -41,18 +44,25 @@ function planOf(s: State, c: Category, entry: Entry, ahead: string[]) {
  * Budgetten: per categorie één regel met wat er per maand begroot is. Opengeklapt staat waar dat
  * uit bestaat: wat elke maand vast terugkomt, wat in een bepaalde maand valt, en wat wisselt.
  * Alleen het wisselende bedrag vul je in; de rest telt de app erbij in de maand waarin het valt.
+ * Eronder staat aan wie het geld de laatste twaalf maanden ging. Met `?c=` in het adres (de link
+ * "Budget aanpassen" bij een categorie) staat die categorie open en in beeld.
  */
 export function Budgets({ s }: { s: State }) {
   const expense = s.categories.filter((c) => c.kind === 'EXPENSE')
   const average = averages(s)
   const ahead = comingMonths()
   const entryOf = (c: Category): Entry => ({ text: c.budget ? String(c.budget).replace('.', ',') : '', per: c.period })
-  const [form, setForm] = useState<Record<number, Entry>>(() => Object.fromEntries(expense.map((c) => [c.id, entryOf(c)])))
-  const [open, setOpen] = useState<Set<number>>(() => new Set())
+  const asked = Number(useRoute().query.get('c')) || 0
+  const askedRow = useRef<HTMLDivElement>(null)
+  const [form, setForm] = useState<Record<number, Entry>>(() => Object.fromEntries(expense.map((c) => [c.id, unsaved.get(c.id) ?? entryOf(c)])))
+  const [open, setOpen] = useState<Set<number>>(() => new Set(asked ? [...opened, asked] : opened))
   const [editing, setEditing] = useState<{ item?: Item; categoryId: number; every?: number } | null>(null)
   const [takeOver, setTakeOver] = useState<number | 'all' | null>(null)
-  const [history, setHistory] = useState<Category | null>(null)
   const [nature, setNature] = useState<Category | null>(null)
+  // Na het tekenen, en alleen bij aankomst bovenaan: wie teruggaat, komt terug waar hij was.
+  useEffect(() => {
+    if (asked && (landingPlace() ?? 0) === 0) askedRow.current?.scrollIntoView({ block: 'start' })
+  }, [asked])
   // Na een wijziging ververst alleen wat op de server veranderd is; een bedrag dat je net hebt getypt blijft staan.
   const stored = useRef(new Map(expense.map((c) => [c.id, `${c.budget}|${c.period}`])))
   useEffect(() => setForm((old) => {
@@ -73,6 +83,12 @@ export function Budgets({ s }: { s: State }) {
     return value !== (c.budget || null) || (value !== null && entry(c).per !== c.period)
   }
   const changed = expense.filter(isChanged)
+  useEffect(() => {
+    unsaved.clear()
+    for (const c of changed) unsaved.set(c.id, entry(c))
+    opened.clear()
+    open.forEach((id) => opened.add(id))
+  })
   const set = (id: number, patch: Partial<Entry>) => setForm((f) => ({ ...f, [id]: { ...f[id], ...patch } }))
   const toggle = (id: number) => setOpen((old) => {
     const next = new Set(old)
@@ -104,7 +120,7 @@ export function Budgets({ s }: { s: State }) {
       <PageHeader title="Budgetten" backTo="#/meer" />
       <p className="muted">
         Per categorie zie je wat er per maand begroot is, gerekend over de komende twaalf maanden. Klap een categorie open om te zien
-        wat daar vast in zit en wat wisselt.
+        wat daar vast in zit, wat wisselt en aan wie het geld ging.
       </p>
       {(empty.length > 0 || missing.length > 0) && (
         <div className="button-row button-row-left">
@@ -121,7 +137,7 @@ export function Budgets({ s }: { s: State }) {
           const uneven = !plan.yearly && plan.min !== plan.max
           const scale = Math.max(plan.max, 1)
           return (
-            <div key={c.id} className={`budget-cat${isOpen ? ' is-open' : ''}`}>
+            <div key={c.id} className={`budget-cat${isOpen ? ' is-open' : ''}`} ref={c.id === asked ? askedRow : undefined}>
               <button className="budget-toggle" aria-expanded={isOpen} onClick={() => toggle(c.id)}>
                 <CategoryBadge category={c} size={32} />
                 {/* Op de telefoon staat het bedrag onder de naam, op een breed scherm ernaast. */}
@@ -150,9 +166,9 @@ export function Budgets({ s }: { s: State }) {
               {isOpen && (
                 <BudgetOpen s={s} category={c} entry={entry(c)} ahead={ahead} plan={plan} items={items.get(c.id) ?? []}
                   missing={missing.filter((r) => r.categoryId === c.id).length}
-                  usualSpent={average.byCat.get(c.id) ?? 0} hint={suggestion(c, entry(c).per)}
+                  usualSpent={average.byCat.get(c.id) ?? 0} usualOver={average} hint={suggestion(c, entry(c).per)}
                   onChange={(patch) => set(c.id, patch)} onEdit={(item, every) => setEditing({ item, categoryId: c.id, every })}
-                  onTakeOver={() => setTakeOver(c.id)} onHistory={() => setHistory(c)} onNature={() => setNature(c)} />
+                  onTakeOver={() => setTakeOver(c.id)} onNature={() => setNature(c)} />
               )}
             </div>
           )
@@ -165,7 +181,6 @@ export function Budgets({ s }: { s: State }) {
         </span>
         <button className="button button-primary" disabled={changed.length === 0 || s.busy > 0} onClick={save}>Opslaan</button>
       </div>
-      {history && <CategoryHistory s={s} category={history} onClose={() => setHistory(null)} />}
       {nature && <NatureSheet s={s} category={categoryMap(s).get(nature.id) ?? nature} onClose={() => setNature(null)} />}
       {editing && <ItemEditor s={s} item={editing.item} categoryId={editing.categoryId} every={editing.every} onClose={() => setEditing(null)} />}
       {takeOver !== null && <TakeOver s={s} categoryId={takeOver === 'all' ? undefined : takeOver} onClose={() => setTakeOver(null)} />}
@@ -174,16 +189,17 @@ export function Budgets({ s }: { s: State }) {
 }
 
 /** Eén opengeklapte categorie: de maanden naast elkaar en de drie soorten bedragen waar het budget uit bestaat. */
-function BudgetOpen({ s, category, entry, ahead, plan, items, missing, usualSpent, hint, onChange, onEdit, onTakeOver, onHistory, onNature }: {
+function BudgetOpen({ s, category, entry, ahead, plan, items, missing, usualSpent, usualOver, hint, onChange, onEdit, onTakeOver, onNature }: {
   s: State; category: Category; entry: Entry; ahead: string[]; plan: ReturnType<typeof planOf>; items: Item[]
   /** Herkende vaste lasten in deze categorie die nog niet in het budget staan. */
   missing: number
-  /** Wat hier gemiddeld per maand is uitgegeven, in centen. */
+  /** Wat hier gemiddeld per maand is uitgegeven, in centen, en over welke volle maanden dat gemiddelde gaat. */
   usualSpent: number
+  usualOver: { months: number; from: string; to: string }
   hint: number
   onChange: (patch: Partial<Entry>) => void
   onEdit: (item: Item | undefined, every: number) => void
-  onTakeOver: () => void; onHistory: () => void; onNature: () => void
+  onTakeOver: () => void; onNature: () => void
 }) {
   const unknown = category.sys === UNKNOWN
   const monthly = items.filter((item) => item.every === 1)
@@ -195,7 +211,11 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, missing, usualSpen
   const fixed = isFixed(s, category)
   const times = entry.per === 'Y' ? 12 : 1
   const inBudgetAlready = postsPerMonth(s, category.id) * times
-  const per = entry.per === 'Y' ? 'jaar' : 'maand'
+  const span = usualOver.months === 1 ? monthName(usualOver.from, false) : monthSpan(usualOver.from, usualOver.to)
+  // Aan wie het geld ging: dezelfde twaalf maanden als op de pagina van de categorie, de duurste bovenaan.
+  const until = today().slice(0, 7)
+  const paid = useMemo(() => holdings(s, category.id, { from: addMonths(until, -11), to: until }), [s.rev, category.id, until])
+  const paidTotal = paid.reduce((sum, h) => sum - h.total, 0)
   const line = (item: Item) => (
     <button key={item.id} className="budget-line" onClick={() => onEdit(item, item.every)}>
       <span>{item.name}{item.every !== 1 && <span className="muted"> · {itemWhen(item)}</span>}</span>
@@ -244,17 +264,31 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, missing, usualSpen
           </div>
         </div>
         <p className="muted small">
-          {usualSpent > 0
-            ? `Je gaf hier gemiddeld ${euro(usualSpent * times)} per ${per} uit${inBudgetAlready > 0 ? `, waarvan ${euro(inBudgetAlready)} vast in het budget staat` : ''}.`
-            : 'Nog geen uitgaven in deze categorie.'}
+          {usualSpent <= 0 ? 'Nog geen uitgaven in deze categorie.'
+            : entry.per === 'Y' ? `Omgerekend gaf je hier ${euro(usualSpent * times)} per jaar uit (het gemiddelde van ${span})`
+              : `Je gaf hier gemiddeld ${euro(usualSpent)} per maand uit (${span})`}
+          {usualSpent > 0 && `${inBudgetAlready > 0 ? `, waarvan ${euro(inBudgetAlready)} vast in het budget staat` : ''}.`}
           {hint > 0 && String(hint) !== entry.text.trim() && (
             <> <button className="link" onClick={() => onChange({ text: String(hint) })}>Neem {euro(hint * 100)}</button></>
           )}
         </p>
       </section>
-      <div className="budget-foot">
-        <button className="link" onClick={onHistory}>Betalingen bekijken</button>
-        {!unknown && (
+      {paid.length > 0 && (
+        <section className="budget-group">
+          <h3><span>Uitgegeven, laatste 12 maanden</span><span>{euro(paidTotal)}</span></h3>
+          {paid.slice(0, 5).map((h) => (
+            <a key={h.key} className="budget-line" href={`#/betalingen?t=${encodeURIComponent(h.key)}&c=${category.id}`}>
+              <span>{h.name}<span className="muted"> · {count(h.txns.length)}×</span></span>
+              <span>{h.total > 0 ? `+ ${euro(h.total)}` : euro(-h.total)}</span>
+            </a>
+          ))}
+          <a className="link budget-add" href={`#/categorie/${category.id}`}>
+            {paid.length > 5 ? `Alle ${count(paid.length)} tegenpartijen en de staven per maand` : 'De staven per maand en alle betalingen'}
+          </a>
+        </section>
+      )}
+      {!unknown && (
+        <div className="budget-foot">
           <span className="muted">
             Op het overzicht bij{' '}
             <button className={`nature${fixed ? ' is-fixed' : ''}`} onClick={onNature}
@@ -262,8 +296,8 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, missing, usualSpen
               {fixed ? 'Vaste lasten' : 'Wisselend'}
             </button>
           </span>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

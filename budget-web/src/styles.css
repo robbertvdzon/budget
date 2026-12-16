@@ -54,7 +54,7 @@
     --good-text: #4fd365;
     --warn-text: #fbc44d;
     --over-text: #f08a8b;
-    --bar-rest: #1b64be;
+    --bar-rest: #1d4f8f;
     --shadow: 0 0 0 1px rgba(255, 255, 255, 0.04);
     --sheet-shadow: 0 -8px 40px rgba(0, 0, 0, 0.6);
   }
@@ -277,7 +277,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .mini-row:hover { background: var(--line); }
 .mini-date { color: var(--text-2); flex: none; width: 82px; }
 .mini-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-links { display: flex; gap: 18px; flex-wrap: wrap; padding: 8px 14px; font-size: 14px; }
+.review-links { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; padding: 8px 14px; font-size: 14px; }
 .bulk-card { padding: 0; overflow: hidden; }
 .bulk-card > .button { margin: 12px 14px 14px; width: calc(100% - 28px); }
 .bulk-list { border-top: 1px solid var(--line); }
@@ -286,14 +286,30 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .bulk-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bulk-name span:first-child { font-weight: 600; }
 .bulk-amount { font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; color: var(--text-2); }
-/* Wat er in een categorie zit: dezelfde regels als bij controleren, zonder streep onder de laatste. */
+/* De tegenpartijen van een categorie: dezelfde regels als bij controleren, zonder streep onder de laatste. */
 .contents-item:last-child > .bulk-row:last-child { border-bottom: 0; }
-/* Op een smal scherm past de tweede regel (aantal, datum, herkomst) niet op één regel. */
-.contents .bulk-name span.small { white-space: normal; }
+/* De hele regel is de knop die openklapt; een lange naam loopt door op een tweede regel. */
+button.bulk-row { width: 100%; min-height: 58px; border-width: 0 0 1px; background: none; text-align: left; }
+button.bulk-row:hover { background: var(--surface-2); }
+.contents .bulk-name span { white-space: normal; overflow-wrap: anywhere; }
+.contents .bulk-amount { color: var(--text); font-weight: 650; font-size: 15px; }
+.bulk-chevron { flex: none; display: flex; color: var(--text-3); transition: transform 0.15s; }
+.contents-item.is-open .bulk-chevron { transform: rotate(180deg); }
+.contents .mini-text { white-space: normal; overflow-wrap: anywhere; }
+.why { padding: 4px 14px 0; font-size: 13.5px; color: var(--text-2); }
 .contents-item > .review-more { border-top: 0; border-bottom: 1px solid var(--line); }
 .contents-item:last-child > .review-more { border-top: 1px solid var(--line); border-bottom: 0; }
 
-/* ---------------------------------------------------------------- staafjes per maand */
+/* ---------------------------------------------------------------- periode kiezen en staafjes per maand */
+.period { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+.period .segmented { flex: 1 1 100%; }
+.period .segmented button { flex: 1; padding: 0 6px; }
+.period .month-switch { flex: 1 1 100%; }
+@media (min-width: 560px) {
+  .period .segmented { flex: 0 0 auto; }
+  .period .segmented button { flex: none; padding: 0 14px; }
+  .period .month-switch { flex: 1 1 240px; }
+}
 .chart { display: flex; flex-direction: column; gap: 8px; }
 .chart-readout { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .chart-readout strong { font-size: 20px; }
@@ -304,15 +320,23 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .chart-col:hover { background: var(--surface-2); }
 .chart-bar { display: block; width: 100%; max-width: 24px; min-height: 0; border-radius: 4px 4px 0 0; background: var(--bar-rest); }
 .chart-col.is-selected .chart-bar { background: var(--meter-ok); }
-.chart-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--text-3); pointer-events: none; }
+.chart-col.is-selected { background: var(--surface-2); border-radius: 6px 6px 0 0; }
+/* Zonder gekozen maand tellen alle staven mee: dan zijn ze allemaal vol. */
+.chart.is-all .chart-bar { background: var(--meter-ok); }
+/* Boven de staven is ruimte voor het bedrag van de hoogste staaf, of van de staaf die je aanwijst. */
+.chart-plot.has-caps { padding-top: 20px; }
+.chart-cap {
+  position: absolute; z-index: 2; left: 50%; transform: translateX(-50%); padding: 0 3px; border-radius: 4px; background: var(--surface);
+  font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+@media (max-width: 559px) { .chart-bar { max-width: 18px; } }
+.chart-line { position: absolute; z-index: 1; left: 0; right: 0; border-top: 2px dashed var(--text-3); pointer-events: none; }
 .chart-axis { display: flex; gap: 2px; font-size: 11.5px; color: var(--text-3); }
 .chart-axis span { flex: 1; text-align: center; }
 .chart-axis .is-selected { color: var(--text); font-weight: 700; }
-.chart-axis .is-future { opacity: 0.45; }
+.chart-axis .is-off { opacity: 0.45; }
 .chart-col:disabled { cursor: default; }
 .chart-col:disabled:hover { background: none; }
-.chart-line.is-budget { border-top-style: solid; }
-.chart-solid { display: inline-block; width: 16px; border-top: 2px solid var(--text-3); }
 .chart-legends { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13.5px; }
 .chart-legends .chart-legend { margin-left: 0; }
 
@@ -321,7 +345,6 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .stat { display: flex; flex-direction: column; min-width: 0; }
 .stat-value { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat-label { font-size: 13px; color: var(--text-2); }
-.month-budget { display: flex; flex-direction: column; gap: 8px; }
 .fixed-head { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 0 2px; }
 .fixed-head-name { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fixed-head-sum { font-size: 14px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -339,7 +362,6 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .lower-row { align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; margin-top: 6px; }
 .button-row-left { justify-content: flex-start; }
 .chart-col { position: relative; }
-.chart-tick { position: absolute; left: 0; right: 0; border-top: 2px solid var(--text-3); pointer-events: none; }
 .plan-bar { position: absolute; left: 10%; right: 10%; bottom: 0; border-radius: 4px 4px 0 0; background: var(--bar-rest); }
 .spent-bar { position: absolute; left: 34%; right: 34%; bottom: 0; border-radius: 3px 3px 0 0; background: var(--meter-ok); }
 .plan-col.is-selected { background: var(--surface-2); }
@@ -363,11 +385,10 @@ button.nature:hover { filter: brightness(0.96); }
 .field textarea:focus { border-color: var(--accent); outline: none; }
 .field-help { font-size: 13px; font-weight: 500; color: var(--text-2); line-height: 1.35; }
 .picker-item small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--text-2); }
-.history-month { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
-.history-head { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
-.history-total { font-variant-numeric: tabular-nums; }
 .account-income { align-self: flex-start; margin-top: 4px; font-size: 13.5px; text-align: left; }
 .hero-split { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* Past de stand van het budget niet naast de titel, dan komt hij eronder. */
+.hero-split .budget-top { flex-wrap: wrap; }
 .hero-line { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 14px; color: var(--text-2); }
 .hero-line strong { color: var(--text); font-variant-numeric: tabular-nums; }
 /* Wat alleen op de telefoon of alleen op een breed scherm hoort. */
@@ -457,7 +478,7 @@ button.choice:hover { background: var(--surface-2); border-color: var(--accent);
 .preview-list { border: 1px solid var(--line); border-radius: 12px; }
 
 /* ---------------------------------------------------------------- budgetten instellen */
-.budget-cat { display: flex; flex-direction: column; }
+.budget-cat { display: flex; flex-direction: column; scroll-margin-top: 12px; }
 .budget-toggle { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; border: 0; background: none; text-align: left; }
 .budget-toggle:hover { background: var(--surface-2); }
 .budget-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

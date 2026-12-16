@@ -127,7 +127,8 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   let screen
   if (section === 'nakijken') screen = <Review />
   else if (section === 'betalingen') screen = <Transactions route={route} />
-  else if (section === 'categorie') screen = <CategoryDetail id={Number(route.path[1])} month={month} />
+  // Zonder maand in het adres toont de categorie de laatste twaalf maanden.
+  else if (section === 'categorie') screen = <CategoryDetail key={route.path[1]} id={Number(route.path[1])} month={route.query.get('m') ?? ''} />
   else if (section === 'vast') screen = <Fixed />
   else if (section === 'jaar') screen = <Year year={route.query.get('j') ?? today().slice(0, 4)} />
   else if (section === 'meer') screen = <More page={route.path[1] ?? ''} sub={route.path[2] ?? ''} preview={preview} />

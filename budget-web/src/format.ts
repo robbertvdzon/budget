@@ -30,6 +30,14 @@ export function monthShort(ym: string): string {
   return MONTHS_SHORT[Number(ym.slice(5, 7)) - 1]
 }
 
+/** Een reeks maanden in het kort: "jan t/m nov", of met [withYear] "jan t/m dec 2026" en "feb 2026 t/m jan 2027". */
+export function monthSpan(from: string, to: string, withYear = false): string {
+  if (from === to) return monthName(from, withYear)
+  if (!withYear) return `${monthShort(from)} t/m ${monthShort(to)}`
+  const sameYear = from.slice(0, 4) === to.slice(0, 4)
+  return `${monthShort(from)}${sameYear ? '' : ` ${from.slice(0, 4)}`} t/m ${monthShort(to)} ${to.slice(0, 4)}`
+}
+
 /** "za 12 dec", met het jaar erbij als dat niet het lopende jaar is. */
 export function day(date: string): string {
   const [year, month, d] = date.split('-').map(Number)
@@ -67,6 +75,12 @@ export function plural(count: number, one: string, many: string): string {
   return `${whole.format(count)} ${count === 1 ? one : many}`
 }
 export const count = (value: number) => whole.format(value)
+
+/** Een rond bedrag in euro's net boven [amount], voor een budgetvoorstel: op tientallen, boven de 500 op vijftigtallen. */
+export function roundUp(amount: number): number {
+  const step = amount >= 500 ? 50 : amount >= 100 ? 10 : 5
+  return Math.ceil(amount / step) * step
+}
 
 /** Invoer van een bedrag in euro's ("1.250", "12,50") naar een getal, of null als het leeg of ongeldig is. */
 export function parseEuro(text: string): number | null {

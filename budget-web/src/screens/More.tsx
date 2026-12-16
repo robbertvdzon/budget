@@ -9,7 +9,6 @@ import { ago, count, euroExact, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
 import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
 import { Budgets } from './Budgets'
-import { CategoryContents } from './CategoryContents'
 import { CategoryEditor, kinds } from './CategoryEditor'
 import { TxnRow } from './TxnRow'
 
@@ -17,12 +16,18 @@ export function More({ page, sub, preview }: { page: string; sub: string; previe
   const s = useStore()
   switch (page) {
     case 'budgetten': return <Budgets s={s} />
-    case 'categorieen': return sub ? <CategoryContents s={s} id={Number(sub)} /> : <Categories s={s} />
+    // Het oude adres van "wat zit erin": dat is nu de pagina van de categorie.
+    case 'categorieen': return sub ? <Redirect to={`#/categorie/${sub}`} /> : <Categories s={s} />
     case 'regels': return <Rules s={s} />
     case 'meldingen': return <Alerts s={s} />
     case 'rekeningen': return <Accounts s={s} />
     default: return <Menu s={s} preview={preview} />
   }
+}
+
+function Redirect({ to }: { to: string }) {
+  useEffect(() => go(to, true), [to])
+  return null
 }
 
 function Menu({ s, preview }: { s: State; preview: boolean }) {
@@ -107,7 +112,7 @@ function Categories({ s }: { s: State }) {
       <PageHeader title="Categorieën" backTo="#/meer">
         <button className="button button-primary" onClick={() => setAdding(true)}><Icon name="plus" size={16} /> Nieuw</button>
       </PageHeader>
-      <p className="muted">Tik op een categorie om te zien wat erin zit, iets te verplaatsen of de naam en toelichting te wijzigen.</p>
+      <p className="muted">Tik op een categorie om te zien waar het geld heen ging, iets te verplaatsen of de naam en toelichting te wijzigen.</p>
       {kinds.map(({ kind, title, help }) => {
         const list = s.categories.filter((c) => c.kind === kind)
         return (
@@ -117,7 +122,7 @@ function Categories({ s }: { s: State }) {
             <div className="card list">
               {list.map((c, index) => (
                 <div key={c.id} className="row">
-                  <button className="row-button row-grow" onClick={() => go(`#/meer/categorieen/${c.id}`)}>
+                  <button className="row-button row-grow" onClick={() => go(`#/categorie/${c.id}`)}>
                     <CategoryBadge category={c} />
                     <span className="row-main">
                       <span className="row-title wrap">{c.name}</span>

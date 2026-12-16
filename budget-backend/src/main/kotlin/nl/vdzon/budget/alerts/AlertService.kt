@@ -65,6 +65,9 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         val thisYear = spent { it.year == today.year }
         val messages = mutableListOf<Message>()
 
+        // De melding opent de categorie op de maand waar ze over gaat; zonder maand toont die pagina twaalf maanden.
+        fun link(id: Long) = "#/categorie/$id?m=$month"
+
         fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, yearly: Boolean, warn: Boolean) {
             val percent = spent.multiply(BigDecimal(100)).divide(budget, 0, RoundingMode.DOWN).toInt()
             val period = if (yearly) "dit jaar" else "in $monthName"
@@ -72,12 +75,12 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
             if (warnAt in 1..99) {
                 if (percent >= warnAt && warn) {
                     if (repo.markAlert(periodKey, id, warnAt) && percent < 100) message = Message("WARN", "$label: $percent% van het budget gebruikt",
-                        "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + (if (yearly) "." else " voor de laatste $daysLeft dagen."), "#/categorie/$id")
+                        "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + (if (yearly) "." else " voor de laatste $daysLeft dagen."), link(id))
                 } else repo.clearAlert(periodKey, id, warnAt)
             }
             if (percent >= 100) {
                 if (repo.markAlert(periodKey, id, 100) && notifyOver) message = Message("OVER", "$label: budget overschreden",
-                    "${euro(spent)} uitgegeven van ${euro(budget)} $period" + (if (yearly || daysLeft == 0) "." else ", met nog $daysLeft dagen te gaan."), "#/categorie/$id")
+                    "${euro(spent)} uitgegeven van ${euro(budget)} $period" + (if (yearly || daysLeft == 0) "." else ", met nog $daysLeft dagen te gaan."), link(id))
             } else repo.clearAlert(periodKey, id, 100)
             message?.let(messages::add)
         }

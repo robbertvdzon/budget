@@ -23,22 +23,6 @@ export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
   return `${everyText(item.every)} (${months.map((m) => monthShort(monthOf(m))).join(', ')})`
 }
 
-/** Eén vast bedrag in een lijst; een tik opent het om te wijzigen. */
-export function ItemRow({ s, item, showCategory = false, onEdit }: { s: State; item: Item; showCategory?: boolean; onEdit: (item: Item) => void }) {
-  const category = showCategory ? s.categories.find((c) => c.id === item.categoryId) : undefined
-  return (
-    <button className="row row-button" onClick={() => onEdit(item)}>
-      {category && <CategoryBadge category={category} />}
-      <span className="row-main">
-        <span className="row-title wrap">{item.name}</span>
-        <span className="row-sub">{itemWhen(item)}</span>
-      </span>
-      <span className="txn-value">{euroExact(Math.round(item.amount * 100))}</span>
-      <Icon name="right" size={16} />
-    </button>
-  )
-}
-
 /** Een vast bedrag toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. [every] is het ritme waarmee een nieuw bedrag begint. */
 export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0, onClose }: {
   s: State; item?: Item; categoryId?: number; month?: string; every?: number; onClose: () => void
