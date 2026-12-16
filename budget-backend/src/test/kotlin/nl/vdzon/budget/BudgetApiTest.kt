@@ -287,4 +287,43 @@ class BudgetApiTest {
         assertEquals(400, status("/rules", mapOf("categoryId" to income, "direction" to "BIJ", "account" to "bestaat-niet")))
         assertEquals(400, status("/rules", mapOf("categoryId" to income, "direction" to "BIJ")))
     }
+
+    @Test @Order(9)
+    fun `een tegenpartij met eigen regels en losse keuzes verhuist in een keer`() {
+        val ledger = get("/ledger")
+        val vervoer = ledger.category("VERVOER")
+        val zakelijk = ledger.category("ZAKELIJK")
+        val belasting = ledger.category("BELASTING")
+        // Sinds de derde test: de wegenbelasting staat via een eigen regel bij Vervoer, de rest bij Belastingen.
+        val rule = ledger.path("rules").first { it.path("merchantKey").asText() == "BELASTINGDIENST" && it.path("contains").asText().isNotEmpty() }
+        assertEquals(vervoer, rule.path("categoryId").asLong())
+        val road = ledger.of("BELASTINGDIENST").filter { it[CATEGORY].asLong() == vervoer }
+        val other = ledger.of("BELASTINGDIENST").filter { it[CATEGORY].asLong() == belasting }
+        assertTrue(road.isNotEmpty() && other.isNotEmpty())
+        // Eén betaling van de rest kreeg ooit een eigen keuze; ook die gaat mee.
+        val loose = other.first()[0].asLong()
+        post("/assign", mapOf("items" to listOf(mapOf("txns" to listOf(loose), "categoryId" to vervoer))))
+
+        val moved = post("/assign", mapOf(
+            "moves" to listOf(mapOf("id" to rule.path("id").asLong(), "categoryId" to zakelijk)),
+            "items" to listOf(mapOf("txns" to listOf(loose), "categoryId" to zakelijk)),
+        ))
+        val after = get("/ledger").of("BELASTINGDIENST")
+        assertEquals(road.size + 1, after.count { it[CATEGORY].asLong() == zakelijk })
+        assertEquals(0, after.count { it[CATEGORY].asLong() == vervoer })
+        // De andere regel van dezelfde tegenpartij blijft waar hij was, en er komt geen regel bij.
+        assertEquals(other.size - 1, after.count { it[CATEGORY].asLong() == belasting })
+        assertEquals(ledger.path("rules").size(), moved.path("meta").path("rules").size())
+
+        // Eén keer ongedaan maken zet de regel en de losse keuze allebei terug.
+        post("/undo", mapOf("token" to moved.path("undo").asText()))
+        val back = get("/ledger")
+        assertEquals(road.size + 1, back.of("BELASTINGDIENST").count { it[CATEGORY].asLong() == vervoer })
+        assertEquals(vervoer, back.path("rules").first { it.path("id").asLong() == rule.path("id").asLong() }.path("categoryId").asLong())
+
+        fun status(body: Any) = rest.exchange("/api/v1/assign", HttpMethod.POST,
+            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
+        assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to 999_999, "categoryId" to zakelijk)))))
+        assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to rule.path("id").asLong(), "categoryId" to ledger.category("ONBEKEND"))))))
+    }
 }

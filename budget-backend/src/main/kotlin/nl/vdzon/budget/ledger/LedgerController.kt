@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 
-data class AssignRequest(val items: List<AssignItem> = emptyList(), val rules: List<RuleInput> = emptyList())
+data class AssignRequest(val items: List<AssignItem> = emptyList(), val rules: List<RuleInput> = emptyList(), val moves: List<RuleMove> = emptyList())
 data class MixedRequest(val merchantKey: String = "", val mixed: Boolean = true)
 data class UndoRequest(val token: String = "")
 data class OrderRequest(val ids: List<Long> = emptyList())
@@ -51,7 +51,7 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
 
     @PostMapping("/assign")
     fun assign(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: AssignRequest) =
-        private(ledger.assign(user(h), request.items, request.rules))
+        private(ledger.assign(user(h), request.items, request.rules, request.moves))
 
     @PostMapping("/mixed")
     fun mixed(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: MixedRequest): ResponseEntity<Mutation> {

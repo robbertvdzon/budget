@@ -14,6 +14,8 @@ import java.time.YearMonth
 import java.util.UUID
 
 data class AssignItem(val merchantKey: String? = null, val txns: List<Long>? = null, val categoryId: Long? = null)
+/** Een bestaande regel die naar een andere categorie gaat; de voorwaarden blijven zoals ze zijn. */
+data class RuleMove(val id: Long = 0, val categoryId: Long = 0)
 data class RuleInput(val id: Long? = null, val categoryId: Long = 0, val merchantKey: String = "", val contains: String = "",
     val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null, val account: String = "")
 /** [description] en [nature] zijn optioneel: wie ze weglaat, laat ze zoals ze zijn. */
@@ -209,18 +211,31 @@ class LedgerService(
     /**
      * Indelen. Met een [AssignItem.merchantKey] ontstaat (of wijzigt) de regel "tegenpartij is ...",
      * die ook voor toekomstige betalingen geldt. Met [AssignItem.txns] krijgen alleen die betalingen
-     * een eigen keuze; `categoryId = null` haalt die keuze weer weg.
+     * een eigen keuze; `categoryId = null` haalt die keuze weer weg. Met [moves] verhuizen bestaande
+     * regels naar een andere categorie: zo gaat een tegenpartij die al regels heeft in één keer over.
      */
-    fun assign(user: String, items: List<AssignItem>, rules: List<RuleInput> = emptyList()): Mutation = mutate { undo ->
-        require((items.isNotEmpty() || rules.isNotEmpty()) && items.size <= 2000 && rules.size <= 20) { "Niets om in te delen" }
-        // Nieuwe regels in dezelfde stap, zodat één keer "ongedaan maken" alles terugdraait.
+    fun assign(user: String, items: List<AssignItem>, rules: List<RuleInput> = emptyList(), moves: List<RuleMove> = emptyList()): Mutation = mutate { undo ->
+        require((items.isNotEmpty() || rules.isNotEmpty() || moves.isNotEmpty()) && items.size <= 2000 && rules.size <= 20 && moves.size <= 50) { "Niets om in te delen" }
+        val categories = repo.categories()
+        val categoryIds = categories.map { it.id }.toSet()
+        val unknown = categories.firstOrNull { it.sys == Knowledge.UNKNOWN }?.id
+        // Alles in dezelfde stap, zodat één keer "ongedaan maken" het hele indelen terugdraait.
+        if (moves.isNotEmpty()) {
+            val existing = repo.rules().associateBy { it.id }
+            moves.forEach { move ->
+                val rule = existing[move.id] ?: throw IllegalArgumentException("Deze regel bestaat niet meer")
+                require(move.categoryId in categoryIds) { "Deze categorie bestaat niet meer" }
+                require(move.categoryId != unknown) { "Deze categorie vult de app zelf; kies een andere" }
+                if (rule.categoryId != move.categoryId) {
+                    repo.updateRule(rule.copy(categoryId = move.categoryId))
+                    undo += { repo.updateRule(rule) }
+                }
+            }
+        }
         rules.forEach { input ->
             val id = repo.insertRule(ruleOf(user, input.copy(id = null)))
             undo += { repo.deleteRule(id) }
         }
-        val categories = repo.categories()
-        val categoryIds = categories.map { it.id }.toSet()
-        val unknown = categories.firstOrNull { it.sys == Knowledge.UNKNOWN }?.id
         val merchantRules = repo.rules().filter { it.merchantOnly }.associateBy { it.merchantKey }.toMutableMap()
         val mixed = repo.mixed()
         val byN by lazy { repo.transactions().associateBy { it.n } }
