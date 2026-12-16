@@ -158,6 +158,7 @@ class LedgerService(
             "rules" to repo.rules(),
             "items" to repo.items(),
             "mixed" to repo.mixed().sorted(),
+            "notFixed" to repo.notFixed(),
             "settings" to mapOf(
                 "warnAt" to (settings["warnAt"]?.toIntOrNull() ?: 80),
                 "notifyOver" to (settings["notifyOver"] != "false"),
@@ -267,6 +268,27 @@ class LedgerService(
         }
     }
 
+    /**
+     * Geen vaste last: de app herkende een ritme, maar het is toeval. Met [skip] = false komt de reeks
+     * terug; dan vervalt ook een eerdere keuze voor alles van die tegenpartij in die categorie.
+     */
+    fun setNotFixed(input: NotFixed, skip: Boolean): Mutation = mutate { undo ->
+        val key = input.merchantKey.trim()
+        require(key.isNotEmpty() && key.length <= 120 && input.label.length <= 120) { "Deze vaste last is niet bekend" }
+        val covering = repo.notFixed().filter { it.merchantKey == key && it.categoryId == input.categoryId && (it.label.isEmpty() || it.label == input.label) }
+        if (skip) {
+            require(repo.categories().any { it.id == input.categoryId }) { "Deze categorie bestaat niet meer" }
+            if (covering.isEmpty()) {
+                val row = NotFixed(key, input.categoryId, input.label)
+                repo.insertNotFixed(row)
+                undo += { repo.deleteNotFixed(row) }
+            }
+        } else covering.forEach { row ->
+            repo.deleteNotFixed(row)
+            undo += { repo.insertNotFixed(row) }
+        }
+    }
+
     /** Wisselend: de naam van de tegenpartij zegt niets over het doel, dus elke betaling apart. */
     fun setMixed(key: String, mixed: Boolean): Mutation = mutate { undo ->
         val was = key in repo.mixed()
@@ -351,7 +373,9 @@ class LedgerService(
         repo.moveRules(id, moveTo)
         repo.moveManual(id, moveTo)
         // Posten horen bij een uitgavencategorie; anders vervallen ze.
-        repo.moveItems(id, moveTo?.takeIf { to -> all.any { it.id == to && it.kind == Knowledge.EXPENSE } })
+        val expense = moveTo?.takeIf { to -> all.any { it.id == to && it.kind == Knowledge.EXPENSE } }
+        repo.moveItems(id, expense)
+        repo.moveNotFixed(id, expense)
         repo.deleteCategory(id)
     }
 

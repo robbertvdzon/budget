@@ -19,6 +19,7 @@ import java.time.Instant
 
 data class AssignRequest(val items: List<AssignItem> = emptyList(), val rules: List<RuleInput> = emptyList(), val moves: List<RuleMove> = emptyList())
 data class MixedRequest(val merchantKey: String = "", val mixed: Boolean = true)
+data class NotFixedRequest(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "", val skip: Boolean = true)
 data class UndoRequest(val token: String = "")
 data class OrderRequest(val ids: List<Long> = emptyList())
 data class BudgetsRequest(val budgets: List<BudgetInput> = emptyList())
@@ -56,6 +57,11 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     @PostMapping("/mixed")
     fun mixed(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: MixedRequest): ResponseEntity<Mutation> {
         user(h); return private(ledger.setMixed(request.merchantKey, request.mixed))
+    }
+
+    @PostMapping("/not-fixed")
+    fun notFixed(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: NotFixedRequest): ResponseEntity<Mutation> {
+        user(h); return private(ledger.setNotFixed(NotFixed(request.merchantKey, request.categoryId, request.label), request.skip))
     }
 
     @PostMapping("/undo")

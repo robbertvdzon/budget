@@ -326,4 +326,53 @@ class BudgetApiTest {
         assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to 999_999, "categoryId" to zakelijk)))))
         assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to rule.path("id").asLong(), "categoryId" to ledger.category("ONBEKEND"))))))
     }
+
+    @Test @Order(10)
+    fun `wat geen vaste last is, onthoudt de server`() {
+        val ledger = get("/ledger")
+        val winkelen = ledger.category("WINKELEN")
+        val vervoer = ledger.category("VERVOER")
+        assertEquals(0, ledger.path("notFixed").size())
+        fun body(key: String, category: Long, label: String = "", skip: Boolean = true) =
+            mapOf("merchantKey" to key, "categoryId" to category, "label" to label, "skip" to skip)
+        fun JsonNode.rows() = path("meta").path("notFixed").map { Triple(it.path("merchantKey").asText(), it.path("categoryId").asLong(), it.path("label").asText()) }
+
+        // Een webwinkel waar toevallig elke maand iets besteld wordt.
+        val first = post("/not-fixed", body("WEBWINKEL", winkelen))
+        assertEquals(listOf(Triple("WEBWINKEL", winkelen, "")), first.rows())
+        assertTrue(first.path("undo").isTextual)
+        // Nog een keer, of een reeks die er al onder valt, verandert niets.
+        assertTrue(post("/not-fixed", body("WEBWINKEL", winkelen)).path("undo").isNull)
+        assertEquals(1, post("/not-fixed", body("WEBWINKEL", winkelen, "Bestelling")).rows().size)
+        // Bij een tegenpartij met meer reeksen gaat het om één reeks.
+        assertEquals(2, post("/not-fixed", body("AUTOCLUB", vervoer, "AB-123-C")).rows().size)
+        assertEquals(2, post("/not-fixed", body("AUTOCLUB", vervoer, "XY-999-Z", skip = false)).rows().size)
+        assertEquals(2, get("/ledger").path("notFixed").size())
+
+        // Terugzetten haalt ook de keuze voor de hele tegenpartij weg; ongedaan maken zet haar terug.
+        val restored = post("/not-fixed", body("WEBWINKEL", winkelen, "Bestelling", skip = false))
+        assertEquals(listOf(Triple("AUTOCLUB", vervoer, "AB-123-C")), restored.rows())
+        assertEquals(2, post("/undo", mapOf("token" to restored.path("undo").asText())).rows().size)
+
+        // Verdwijnt de categorie, dan gaat de keuze mee naar de nieuwe, of vervalt.
+        fun category(name: String) = post("/categories", mapOf("name" to name, "icon" to "🧪", "color" to "#888888", "kind" to "EXPENSE"))
+            .path("meta").path("categories").first { it.path("name").asText() == name }.path("id").asLong()
+        val moving = category("Proef een")
+        post("/not-fixed", body("WEBWINKEL", moving))
+        post("/not-fixed", body("BUURMAN", moving))
+        val merged = mapper.readTree(rest.exchange("/api/v1/categories/$moving?moveTo=$winkelen", HttpMethod.DELETE, null, String::class.java).body)
+        assertEquals(setOf(Triple("AUTOCLUB", vervoer, "AB-123-C"), Triple("BUURMAN", winkelen, ""), Triple("WEBWINKEL", winkelen, "")), merged.rows().toSet())
+        val leaving = category("Proef twee")
+        post("/not-fixed", body("BUURMAN", leaving))
+        val gone = mapper.readTree(rest.exchange("/api/v1/categories/$leaving", HttpMethod.DELETE, null, String::class.java).body)
+        assertEquals(3, gone.rows().size)
+
+        fun status(body: Any) = rest.exchange("/api/v1/not-fixed", HttpMethod.POST,
+            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
+        assertEquals(400, status(body("", winkelen)))
+        assertEquals(400, status(body("WEBWINKEL", 999_999)))
+        // Opruimen, zodat volgende tests met een schone lijst beginnen.
+        merged.rows().forEach { (key, category, label) -> post("/not-fixed", body(key, category, label, skip = false)) }
+        assertEquals(0, get("/ledger").path("notFixed").size())
+    }
 }

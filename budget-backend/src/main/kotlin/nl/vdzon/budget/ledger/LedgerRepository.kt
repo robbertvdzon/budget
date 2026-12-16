@@ -64,6 +64,12 @@ data class BudgetItem(val id: Long, val categoryId: Long, val name: String, val 
     }
 }
 
+/**
+ * Een reeks die de app als vaste last herkende, maar die het niet is. Een leeg [label] geldt voor
+ * alles van die tegenpartij in die categorie.
+ */
+data class NotFixed(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "")
+
 data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val userEmail: String, val device: String)
 data class Notification(val id: Long, val createdAt: Instant, val kind: String, val title: String, val body: String, val link: String)
 
@@ -167,6 +173,22 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     fun moveItems(from: Long, to: Long?) =
         if (to == null) jdbc.update("delete from budget_item where category_id = ?", from)
         else jdbc.update("update budget_item set category_id = ? where category_id = ?", to, from)
+
+    // ---- geen vaste last
+    fun notFixed(): List<NotFixed> = jdbc.query("select * from not_fixed order by merchant_key, category_id, label") { rs, _ ->
+        NotFixed(rs.getString("merchant_key"), rs.getLong("category_id"), rs.getString("label"))
+    }
+    fun insertNotFixed(n: NotFixed) = jdbc.update("insert into not_fixed (merchant_key, category_id, label) values (?, ?, ?)", n.merchantKey, n.categoryId, n.label)
+    fun deleteNotFixed(n: NotFixed) = jdbc.update("delete from not_fixed where merchant_key = ? and category_id = ? and label = ?", n.merchantKey, n.categoryId, n.label)
+    /** Bij het opheffen van een categorie: mee naar [to], of weg. Wat daar al staat, blijft staan. */
+    fun moveNotFixed(from: Long, to: Long?) {
+        val all = notFixed()
+        val taken = all.filter { it.categoryId == to }.map { it.merchantKey to it.label }.toSet()
+        all.filter { it.categoryId == from }.forEach { row ->
+            deleteNotFixed(row)
+            if (to != null && (row.merchantKey to row.label) !in taken) insertNotFixed(row.copy(categoryId = to))
+        }
+    }
 
     // ---- wisselende tegenpartijen
     fun mixed(): Set<String> = jdbc.queryForList("select merchant_key from merchant where mixed", String::class.java).toSet()
