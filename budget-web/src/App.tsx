@@ -126,7 +126,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   else if (section === 'categorie') screen = <CategoryDetail id={Number(route.path[1])} month={month} />
   else if (section === 'vast') screen = <Fixed />
   else if (section === 'jaar') screen = <Year year={route.query.get('j') ?? today().slice(0, 4)} />
-  else if (section === 'meer') screen = <More page={route.path[1] ?? ''} preview={preview} />
+  else if (section === 'meer') screen = <More page={route.path[1] ?? ''} sub={route.path[2] ?? ''} preview={preview} />
   else screen = <Overview month={month} />
 
   return (

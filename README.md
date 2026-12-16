@@ -28,6 +28,12 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   Rekeningen. Overboekingen tussen eigen rekeningen en regels voor een bepaalde tegenpartij gaan voor.
 - **Toelichting**: elke categorie heeft een korte tekst die zegt waar hij voor is. Die staat bij
   de budgetten, op het scherm van de categorie en bij het kiezen van een categorie, en is aan te passen.
+- **Wat zit erin**: onder *Meer › Categorieën* toont elke categorie haar tegenpartijen, met het
+  aantal betalingen, het bedrag en hoe ze er kwamen (eigen regel, herkend door de app, zelf
+  gekozen). *Anders…* verhuist wat er van die tegenpartij in de categorie staat naar een andere:
+  een eigen regel verhuist mee, een losse keuze blijft een losse keuze, en wat de app zelf
+  herkende krijgt een regel die de rest van die tegenpartij met rust laat. Eén keer ongedaan
+  maken zet alles terug.
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
   kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
   categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.

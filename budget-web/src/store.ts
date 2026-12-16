@@ -259,10 +259,19 @@ export interface AssignItem {
   categoryId: number | null
 }
 
-/** Indelen. [hide] zijn de kaarten die hiermee klaar zijn; die verdwijnen meteen uit de lijst. */
-export async function assign(items: AssignItem[], rules: RuleDraft[], message: string, hide: string[] = []): Promise<boolean> {
+/** Een bestaande regel die naar een andere categorie gaat. */
+export interface RuleMove {
+  id: number
+  categoryId: number
+}
+
+/**
+ * Indelen. [hide] zijn de kaarten die hiermee klaar zijn; die verdwijnen meteen uit de lijst.
+ * [moves] zijn bestaande regels die in dezelfde stap naar een andere categorie verhuizen.
+ */
+export async function assign(items: AssignItem[], rules: RuleDraft[], message: string, hide: string[] = [], moves: RuleMove[] = []): Promise<boolean> {
   if (hide.length) set({ hidden: new Set([...state.hidden, ...hide]) })
-  const result = await change('/assign', { items, rules }, message)
+  const result = await change('/assign', moves.length ? { items, rules, moves } : { items, rules }, message)
   if (hide.length) {
     const hidden = new Set(state.hidden)
     hide.forEach((id) => hidden.delete(id))
@@ -569,16 +578,19 @@ export function tokens(t: Txn): string[] {
  * Bedenkt regels die precies [subset] vangen en niets anders van dezelfde tegenpartij: eerst op
  * richting (alleen bij- of afschrijvingen), anders op hooguit drie woorden die alleen in deze
  * betalingen voorkomen. Lukt dat niet, dan `null`: de betalingen krijgen dan elk een eigen keuze.
+ * [held] zijn betalingen die een regel op alleen de richting toch niet kan verplaatsen, omdat een
+ * eigen keuze of een regel met tekst ze vasthoudt; die staan zo'n regel niet in de weg.
  */
-export function deriveRules(all: Txn[], subset: Txn[], categoryId: number): RuleDraft[] | null {
+export function deriveRules(all: Txn[], subset: Txn[], categoryId: number, held: (t: Txn) => boolean = () => false): RuleDraft[] | null {
   if (subset.length === 0) return null
   const chosen = new Set(subset)
   const others = all.filter((t) => !chosen.has(t))
   const key = subset[0].key
   const base = { categoryId, merchantKey: key, contains: '', direction: '' as const, amountMin: null, amountMax: null }
   if (others.length === 0) return [base]
-  if (subset.every((t) => t.cents > 0) && others.every((t) => t.cents <= 0)) return [{ ...base, direction: 'BIJ' }]
-  if (subset.every((t) => t.cents < 0) && others.every((t) => t.cents >= 0)) return [{ ...base, direction: 'AF' }]
+  const movable = others.filter((t) => !held(t))
+  if (subset.every((t) => t.cents > 0) && movable.every((t) => t.cents <= 0)) return [{ ...base, direction: 'BIJ' }]
+  if (subset.every((t) => t.cents < 0) && movable.every((t) => t.cents >= 0)) return [{ ...base, direction: 'AF' }]
 
   const candidates = new Map<string, { word: string; hits: Set<Txn> }>()
   for (const t of subset) {
@@ -733,4 +745,90 @@ export function plan(s: State, key: string, txns: Txn[], categoryId: number): Pl
   const rules = deriveRules(all, txns, categoryId)
   if (rules) return { items: [], rules, how: 'rules' }
   return { items: [{ txns: txns.map((t) => t.n), categoryId }], rules: [], how: 'manual' }
+}
+
+// ---------------------------------------------------------------- wat er in een categorie zit
+
+/** Alle betalingen van één tegenpartij in één categorie. */
+export interface Holding {
+  key: string
+  name: string
+  /** De nieuwste eerst. */
+  txns: Txn[]
+  total: number
+  last: string
+  /** Hoe ze hier kwamen, de meest voorkomende manier eerst. */
+  sources: Source[]
+}
+
+/** Wat er in een categorie zit, per tegenpartij; het grootste bedrag eerst. */
+export function holdings(s: State, categoryId: number): Holding[] {
+  const perMerchant = new Map<string, Txn[]>()
+  for (const t of active(s)) {
+    if (t.cat !== categoryId) continue
+    const list = perMerchant.get(t.key)
+    if (list) list.push(t)
+    else perMerchant.set(t.key, [t])
+  }
+  return [...perMerchant].map(([key, txns]) => {
+    txns.sort((a, b) => b.date.localeCompare(a.date))
+    const counts = new Map<Source, number>()
+    for (const t of txns) counts.set(t.src, (counts.get(t.src) ?? 0) + 1)
+    return {
+      key, name: txns[0].name, txns, total: txns.reduce((sum, t) => sum + t.cents, 0), last: txns[0].date,
+      sources: [...counts].sort((a, b) => b[1] - a[1]).map(([source]) => source),
+    }
+  }).sort((a, b) => Math.abs(b.total) - Math.abs(a.total) || a.name.localeCompare(b.name, 'nl'))
+}
+
+export interface Move {
+  items: AssignItem[]
+  rules: RuleDraft[]
+  moves: RuleMove[]
+  /** Volgen nieuwe betalingen vanzelf? Niet als alleen losse keuzes zijn verzet. */
+  lasting: boolean
+}
+
+/**
+ * Hoe alles van één tegenpartij uit [from] naar [to] gaat zonder iets anders te raken. Wat er via
+ * een eigen regel van die tegenpartij stond, verhuist met de regel mee; een losse keuze blijft een
+ * losse keuze. De rest krijgt de regel "tegenpartij is ...", tenzij die ook betalingen zou
+ * verplaatsen die ergens anders staan: dan volgt een preciezere regel, of een keuze per betaling.
+ */
+export function planMove(s: State, key: string, from: number, to: number): Move {
+  const all = byMerchant(s).get(key) ?? []
+  const here = all.filter((t) => t.cat === from)
+  const known = ruleMap(s)
+  const ruleOf = (t: Txn) => (t.src === 'R' && t.rule !== null ? known.get(t.rule) : undefined)
+  const manual: number[] = []
+  const moved = new Set<number>()
+  const copies = new Map<number, RuleDraft>()
+  const loose: Txn[] = []
+  for (const t of here) {
+    const rule = ruleOf(t)
+    if (t.src === 'M') manual.push(t.n)
+    else if (rule?.merchantKey === key) moved.add(rule.id)
+    // Een regel op alleen tekst geldt ook voor andere tegenpartijen: die blijft staan en krijgt hier een uitzondering.
+    else if (rule?.contains) {
+      copies.set(rule.id, { categoryId: to, merchantKey: key, contains: rule.contains, direction: rule.direction, amountMin: rule.amountMin, amountMax: rule.amountMax, account: rule.account })
+    } else loose.push(t)
+  }
+  const items: AssignItem[] = []
+  const rules = [...copies.values()]
+  let lasting = moved.size > 0 || rules.length > 0
+  if (loose.length > 0) {
+    const chosen = new Set(here)
+    // De regel op de naam vangt alles wat nog geen eigen regel heeft, ook wat nu ergens anders staat.
+    const free = (t: Txn) => t.src === 'S' || t.src === 'N' || t.src === 'I' || (t.src === 'R' && !ruleOf(t)?.merchantKey && !ruleOf(t)?.contains)
+    const mixed = s.mixed.has(key)
+    const elsewhere = all.some((t) => !chosen.has(t) && t.cat !== to && free(t))
+    // Wat zelf gekozen is of onder een regel met tekst valt, wint altijd van een regel op alleen de richting.
+    const precise = !mixed && elsewhere ? deriveRules(all, loose, to, (t) => t.src === 'M' || !!ruleOf(t)?.contains) : null
+    if (!mixed && !elsewhere) items.push({ merchantKey: key, categoryId: to })
+    else if (precise) rules.push(...precise)
+    else manual.push(...loose.map((t) => t.n))
+    lasting = !mixed && (!elsewhere || precise !== null)
+  }
+  if (manual.length > 0) items.push({ txns: manual, categoryId: to })
+  return { items, rules, moves: [...moved].map((id) => ({ id, categoryId: to })), lasting }
 }

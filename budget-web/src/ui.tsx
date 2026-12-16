@@ -105,7 +105,13 @@ export function Empty({ icon, title, children }: { icon: string; title: string; 
   )
 }
 
-export function PageHeader({ title, backTo, children }: { title: string; backTo?: string; children?: ReactNode }) {
+export function PageHeader({ title, backTo, wrap, children }: {
+  title: string
+  backTo?: string
+  /** Een lange titel loopt door op een tweede regel in plaats van af te breken. */
+  wrap?: boolean
+  children?: ReactNode
+}) {
   return (
     <header className="page-header">
       {backTo && (
@@ -113,7 +119,7 @@ export function PageHeader({ title, backTo, children }: { title: string; backTo?
           <Icon name="left" />
         </button>
       )}
-      <h1>{title}</h1>
+      <h1 className={wrap ? 'is-wrapping' : undefined}>{title}</h1>
       <div className="page-actions">{children}</div>
     </header>
   )

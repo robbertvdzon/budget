@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveRules, describeRule, isFixed, itemDue, monthBudget, plan, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type State, type Txn } from './store'
+import { deriveRules, describeRule, holdings, isFixed, itemDue, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -91,6 +91,89 @@ describe('indelen: alleen wat de app niet herkent', () => {
     // Zonder onderscheidend woord krijgen alleen deze betalingen een eigen keuze.
     const same = [pay('SHOP', 'Bestelling', -1000, 'N', 9), pay('SHOP', 'Bestelling', -2000, 'S', 1)]
     expect(plan(state(same), 'SHOP', [same[0]], 3)).toEqual({ items: [{ txns: [same[0].n], categoryId: 3 }], rules: [], how: 'manual' })
+  })
+})
+
+describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
+  const VERVOER = 3
+  const BELASTING = 2
+  const ZAKELIJK = 4
+  let rev = 500
+  const rule = (id: number, categoryId: number, merchantKey: string, extra: Partial<Rule> = {}): Rule => ({
+    id, categoryId, merchantKey, contains: '', direction: '', amountMin: null, amountMax: null, createdBy: '', merchantOnly: !!merchantKey && Object.keys(extra).length === 0, account: '', ...extra,
+  })
+  const state = (txns: Txn[], rules: Rule[] = [], mixed: string[] = []): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    accounts: [
+      { id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null },
+      { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
+    ],
+    categories: [], rules, items: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+  })
+  const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
+
+  it('zet de tegenpartijen van een categorie op een rij, het grootste bedrag eerst', () => {
+    const s = state([
+      pay('TANKSTATION', 'Tanken', -6000, 'S', VERVOER, { date: '2026-10-03' }), pay('TANKSTATION', 'Tanken', -7000, 'R', VERVOER, { date: '2026-11-20', rule: 1 }),
+      pay('TANKSTATION', 'Tanken', -5000, 'R', VERVOER, { date: '2026-09-01', rule: 1 }),
+      pay('GARAGE', 'Beurt', -45000, 'M', VERVOER), pay('GARAGE', 'Beurt', -9000, 'S', BELASTING),
+      pay('TREIN', 'Kaartje', -99000, 'S', VERVOER, { acc: 'uit' }),
+    ])
+    const list = holdings(s, VERVOER)
+    expect(list.map((h) => [h.name, h.txns.length, h.total, h.last, h.sources])).toEqual([
+      ['GARAGE', 1, -45000, '2026-11-01', ['M']],
+      ['TANKSTATION', 3, -18000, '2026-11-20', ['R', 'S']],
+    ])
+    expect(list[1].txns.map((t) => t.date)).toEqual(['2026-11-20', '2026-10-03', '2026-09-01'])
+  })
+
+  it('verhuist de regel op de naam mee, en maakt er een als de app het zelf herkende', () => {
+    const viaRule = [pay('TANKSTATION', 'Tanken', -6000, 'R', VERVOER, { rule: 1 }), pay('TANKSTATION', 'Tanken', -7000, 'R', VERVOER, { rule: 1 })]
+    expect(planMove(state(viaRule, [rule(1, VERVOER, 'TANKSTATION')]), 'TANKSTATION', VERVOER, ZAKELIJK))
+      .toEqual({ items: [], rules: [], moves: [{ id: 1, categoryId: ZAKELIJK }], lasting: true })
+    const recognised = [pay('TANKSTATION', 'Tanken', -6000, 'S', VERVOER), pay('TANKSTATION', 'Tanken', -7000, 'S', VERVOER)]
+    expect(planMove(state(recognised), 'TANKSTATION', VERVOER, ZAKELIJK))
+      .toEqual({ items: [{ merchantKey: 'TANKSTATION', categoryId: ZAKELIJK }], rules: [], moves: [], lasting: true })
+  })
+
+  it('laat de rest van dezelfde tegenpartij staan', () => {
+    // De wegenbelasting staat via een eigen regel bij Vervoer, één betaling via een losse keuze; de rest staat elders.
+    const car = [pay('BELASTINGDIENST', 'AB-123-C 01-11-2026 t/m 30-11-2026', -3400, 'R', VERVOER, { rule: 7 }), pay('BELASTINGDIENST', 'AB-123-C 01-12-2026 t/m 31-12-2026', -3400, 'R', VERVOER, { rule: 7 })]
+    const single = pay('BELASTINGDIENST', 'Naheffing parkeren', -6900, 'M', VERVOER)
+    const tax = [pay('BELASTINGDIENST', 'IB/PVV 2026 MAAND NOVEMBER', -65200, 'S', BELASTING), pay('BELASTINGDIENST', 'TERUGGAAF IB/PVV 2025', 80000, 'S', 5)]
+    const s = state([...car, single, ...tax], [rule(7, VERVOER, 'BELASTINGDIENST', { contains: 'AB-123-C' })])
+    expect(planMove(s, 'BELASTINGDIENST', VERVOER, ZAKELIJK))
+      .toEqual({ items: [{ txns: [single.n], categoryId: ZAKELIJK }], rules: [], moves: [{ id: 7, categoryId: ZAKELIJK }], lasting: true })
+    // Wat de app zelf bij Belastingen zette, krijgt een preciezere regel: de teruggaaf mag niet mee.
+    // De wegenbelasting en de losse keuze zitten al vast en staan een regel op de richting niet in de weg.
+    const precise = planMove(s, 'BELASTINGDIENST', BELASTING, ZAKELIJK)
+    expect([precise.items, precise.moves, precise.lasting]).toEqual([[], [], true])
+    expect(precise.rules.map((r) => [r.merchantKey, r.contains, r.direction, r.categoryId])).toEqual([['BELASTINGDIENST', '', 'AF', ZAKELIJK]])
+    // Zegt de richting niets, dan een woord dat alleen in deze betalingen voorkomt.
+    const fine = pay('BELASTINGDIENST', 'Boete te late aangifte', -5000, 'S', 8)
+    const byWord = planMove(state([...car, single, ...tax, fine], [rule(7, VERVOER, 'BELASTINGDIENST', { contains: 'AB-123-C' })]), 'BELASTINGDIENST', BELASTING, ZAKELIJK)
+    expect(byWord.rules.map((r) => [r.contains, r.direction])).toEqual([['NOVEMBER', '']])
+    // Is er geen onderscheidend woord, dan verhuizen alleen deze betalingen.
+    const same = [pay('SHOP', 'Bestelling', -1000, 'S', VERVOER), pay('SHOP', 'Bestelling', -2000, 'S', BELASTING)]
+    expect(planMove(state(same), 'SHOP', VERVOER, ZAKELIJK)).toEqual({ items: [{ txns: [same[0].n], categoryId: ZAKELIJK }], rules: [], moves: [], lasting: false })
+  })
+
+  it('maakt een uitzondering op een regel die ook voor anderen geldt', () => {
+    const parking = [pay('GARAGE CENTRUM', 'Parkeren 2 uur', -700, 'R', VERVOER, { rule: 3 })]
+    const general = rule(3, VERVOER, '', { contains: 'parkeren', direction: 'AF' })
+    const p = planMove(state(parking, [general]), 'GARAGE CENTRUM', VERVOER, ZAKELIJK)
+    expect(p.moves).toEqual([])
+    expect(p.rules).toEqual([{ categoryId: ZAKELIJK, merchantKey: 'GARAGE CENTRUM', contains: 'parkeren', direction: 'AF', amountMin: null, amountMax: null, account: '' }])
+    // Een regel voor een hele rekening wijkt voor de regel op de naam.
+    const invoice = [pay('EEN KLANT', 'Factuur 12', 121000, 'R', 5, { rule: 4 })]
+    expect(planMove(state(invoice, [rule(4, 5, '', { direction: 'BIJ', account: 'a' })]), 'EEN KLANT', 5, 6).items).toEqual([{ merchantKey: 'EEN KLANT', categoryId: 6 }])
+  })
+
+  it('verzet bij een wisselende tegenpartij alleen deze betalingen', () => {
+    const tikkie = [pay('TIKKIE', 'Etentje', -2500, 'M', VERVOER), pay('TIKKIE', 'Benzine', -4000, 'S', VERVOER), pay('TIKKIE', 'Cadeau', -1500, 'M', 8)]
+    expect(planMove(state(tikkie, [], ['TIKKIE']), 'TIKKIE', VERVOER, ZAKELIJK))
+      .toEqual({ items: [{ txns: [tikkie[0].n, tikkie[1].n], categoryId: ZAKELIJK }], rules: [], moves: [], lasting: false })
   })
 })
 
