@@ -110,7 +110,15 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
     { href: '#/vast', icon: 'repeat', label: 'Vaste lasten', active: section === 'vast' },
-    { href: '#/meer', icon: 'more', label: 'Meer', active: section === 'meer' },
+  ]
+  // Onderin een telefoon passen vijf knoppen; de rest staat daar achter "Meer". Op een breed scherm is er plaats voor alles.
+  const page = section === 'meer' ? route.path[1] ?? '' : ''
+  const more = [
+    { href: '#/meer/budgetten', icon: 'target', label: 'Budgetten', page: 'budgetten' },
+    { href: '#/meer/categorieen', icon: 'tag', label: 'Categorieën', page: 'categorieen' },
+    { href: '#/meer/regels', icon: 'rule', label: 'Regels', page: 'regels' },
+    { href: '#/meer/meldingen', icon: 'bell', label: 'Meldingen', page: 'meldingen' },
+    { href: '#/meer/rekeningen', icon: 'card', label: 'Rekeningen', page: 'rekeningen' },
   ]
   let screen
   if (section === 'nakijken') screen = <Review />
@@ -134,6 +142,19 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
             <span>{tab.label}</span>
           </a>
         ))}
+        <div className="nav-more">
+          {more.map((item) => (
+            <a key={item.href} href={item.href} className={`nav-item${page === item.page ? ' is-active' : ''}`} aria-current={page === item.page ? 'page' : undefined}>
+              <span className="nav-icon"><Icon name={item.icon} size={22} /></span>
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </div>
+        <a href="#/meer" className={`nav-item nav-rest${section === 'meer' ? ' is-active' : ''}${page ? ' has-page' : ''}`} aria-current={section === 'meer' && !page ? 'page' : undefined}>
+          <span className="nav-icon"><Icon name="more" size={22} /></span>
+          <span className="nav-rest-phone">Meer</span>
+          <span className="nav-rest-wide">Bank en account</span>
+        </a>
       </nav>
       <main className="main">{screen}</main>
       {openTxn !== null && <TxnSheet key={openTxn} n={openTxn} />}

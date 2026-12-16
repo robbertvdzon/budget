@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.support.GeneratedKeyHolder
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.sql.Date
 import java.sql.Statement
 import java.sql.Timestamp
@@ -18,13 +19,34 @@ data class Account(val id: String, val iban: String, val name: String, val label
     val balance: BigDecimal?, val balanceAt: Instant?)
 
 data class Category(val id: Long, val name: String, val icon: String, val color: String, val kind: String, val sort: Int,
-    val budget: BigDecimal?, val period: String, val sys: String)
+    val budget: BigDecimal?, val period: String, val sys: String,
+    /** Waar de categorie voor bedoeld is. */
+    val description: String = "",
+    /** F = vaste lasten, V = wisselend, leeg = afgeleid uit het budget (zie [isFixed]). */
+    val nature: String = "")
 
 data class Rule(val id: Long, val categoryId: Long, val merchantKey: String = "", val contains: String = "",
     val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null,
-    val createdBy: String = "", val createdAt: Instant = Instant.now()) {
+    val createdBy: String = "", val createdAt: Instant = Instant.now(),
+    /** De korte code van de rekening waarvoor de regel geldt; leeg = alle rekeningen. */
+    val account: String = "") {
     /** Alleen "tegenpartij is ..."; de regel die ontstaat als je een tegenpartij indeelt. */
-    val merchantOnly get() = merchantKey.isNotBlank() && contains.isBlank() && direction.isBlank() && amountMin == null && amountMax == null
+    val merchantOnly get() = merchantKey.isNotBlank() && contains.isBlank() && direction.isBlank() && amountMin == null && amountMax == null && account.isBlank()
+}
+
+/**
+ * Of een categorie uit vaste lasten bestaat. Zelf gekozen met [Category.nature]; anders afgeleid:
+ * vast als de terugkerende posten samen minstens zo groot zijn als het losse bedrag. Bij vaste lasten is
+ * "bijna op" geen nieuws: het hele bedrag wordt gewoon afgeschreven.
+ */
+fun isFixed(c: Category, items: List<BudgetItem>): Boolean = when (c.nature) {
+    "F" -> true
+    "V" -> false
+    else -> {
+        val posts = items.filter { it.every > 0 }.fold(BigDecimal.ZERO) { sum, i -> sum + i.amount.divide(BigDecimal(i.every), 4, RoundingMode.HALF_UP) }
+        val base = (c.budget ?: BigDecimal.ZERO).let { if (c.period == "Y") it.divide(BigDecimal(12), 4, RoundingMode.HALF_UP) else it }
+        posts.signum() > 0 && posts >= base
+    }
 }
 
 data class Txn(val id: String, val n: Long, val accountId: String, val booked: LocalDate, val amount: BigDecimal,
@@ -67,47 +89,55 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     // ---- categorieën
     private val categoryMapper = RowMapper { rs, _ ->
         Category(rs.getLong("id"), rs.getString("name"), rs.getString("icon"), rs.getString("color"), rs.getString("kind"),
-            rs.getInt("sort"), rs.getBigDecimal("budget"), rs.getString("period"), rs.getString("sys"))
+            rs.getInt("sort"), rs.getBigDecimal("budget"), rs.getString("period"), rs.getString("sys"),
+            rs.getString("description").orEmpty(), rs.getString("nature"))
     }
     fun categories(): List<Category> = jdbc.query("select * from category order by sort, id", categoryMapper)
     fun insertCategory(c: Category): Long {
         val keys = GeneratedKeyHolder()
         jdbc.update({ con ->
-            con.prepareStatement("insert into category (name, icon, color, kind, sort, budget, period, sys) values (?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+            con.prepareStatement("insert into category (name, icon, color, kind, sort, budget, period, sys, description, nature) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
                 setString(1, c.name); setString(2, c.icon); setString(3, c.color); setString(4, c.kind); setInt(5, c.sort)
-                setBigDecimal(6, c.budget); setString(7, c.period); setString(8, c.sys)
+                setBigDecimal(6, c.budget); setString(7, c.period); setString(8, c.sys); setString(9, c.description); setString(10, c.nature)
             }
         }, keys)
         return keys.key!!.toLong()
     }
-    fun updateCategory(c: Category) = jdbc.update("update category set name = ?, icon = ?, color = ?, kind = ?, sort = ?, budget = ?, period = ? where id = ?",
-        c.name, c.icon, c.color, c.kind, c.sort, c.budget, c.period, c.id)
+    fun updateCategory(c: Category) = jdbc.update("update category set name = ?, icon = ?, color = ?, kind = ?, sort = ?, budget = ?, period = ?, description = ?, nature = ? where id = ?",
+        c.name, c.icon, c.color, c.kind, c.sort, c.budget, c.period, c.description, c.nature, c.id)
+    /** Zet de standaardtoelichting bij ingebouwde categorieën die er nog nooit een hadden; een eigen of leeggemaakte tekst blijft staan. */
+    fun fillDescriptions(bySys: Map<String, String>) {
+        bySys.forEach { (sys, text) -> jdbc.update("update category set description = ? where sys = ? and description is null", text, sys) }
+        jdbc.update("update category set description = '' where description is null")
+    }
     fun deleteCategory(id: Long) = jdbc.update("delete from category where id = ?", id)
 
     // ---- regels
     private val ruleMapper = RowMapper { rs, _ ->
         Rule(rs.getLong("id"), rs.getLong("category_id"), rs.getString("merchant_key"), rs.getString("contains"), rs.getString("direction"),
-            rs.getBigDecimal("amount_min"), rs.getBigDecimal("amount_max"), rs.getString("created_by"), rs.getTimestamp("created_at").toInstant())
+            rs.getBigDecimal("amount_min"), rs.getBigDecimal("amount_max"), rs.getString("created_by"), rs.getTimestamp("created_at").toInstant(),
+            rs.getString("account"))
     }
     fun rules(): List<Rule> = jdbc.query("select * from rule order by id", ruleMapper)
     /** Met [Rule.id] 0 krijgt de regel een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
     fun insertRule(r: Rule): Long {
         if (r.id != 0L) {
-            jdbc.update("insert into rule (id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                r.id, r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.createdBy, Timestamp.from(r.createdAt))
+            jdbc.update("insert into rule (id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                r.id, r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.createdBy, Timestamp.from(r.createdAt), r.account)
             return r.id
         }
         val keys = GeneratedKeyHolder()
         jdbc.update({ con ->
-            con.prepareStatement("insert into rule (category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+            con.prepareStatement("insert into rule (category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
                 setLong(1, r.categoryId); setString(2, r.merchantKey); setString(3, r.contains); setString(4, r.direction)
                 setBigDecimal(5, r.amountMin); setBigDecimal(6, r.amountMax); setString(7, r.createdBy); setTimestamp(8, Timestamp.from(r.createdAt))
+                setString(9, r.account)
             }
         }, keys)
         return keys.key!!.toLong()
     }
-    fun updateRule(r: Rule) = jdbc.update("update rule set category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ? where id = ?",
-        r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.id)
+    fun updateRule(r: Rule) = jdbc.update("update rule set category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ?, account = ? where id = ?",
+        r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.account, r.id)
     fun deleteRule(id: Long) = jdbc.update("delete from rule where id = ?", id)
 
     // ---- posten in het budget

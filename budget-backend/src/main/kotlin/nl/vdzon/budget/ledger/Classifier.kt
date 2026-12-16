@@ -9,10 +9,14 @@ data class Outcome(val categoryId: Long?, val source: String, val ruleId: Long?)
  * 1. `MANUAL`   - een eigen keuze voor precies deze betaling;
  * 2. `RULE`     - de meest specifieke regel die past;
  * 3. `INTERNAL` - een overboeking naar een eigen rekening;
- * 4. `SUGGEST`  - herkend door de ingebouwde herkenning of door robberts-assistent;
- * 5. `NONE`     - onbekend: een uitgave komt in de restpost "Nog te beoordelen", een bijschrijving blijft zonder categorie.
+ * 4. `RULE`     - een regel voor een hele rekening ("alles wat op de zakelijke rekening binnenkomt");
+ * 5. `SUGGEST`  - herkend door de ingebouwde herkenning of door robberts-assistent;
+ * 6. `NONE`     - onbekend: een uitgave komt in de restpost "Nog te beoordelen", een bijschrijving blijft zonder categorie.
  *
- * Alleen 5 vraagt om een keuze van de gebruiker; 4 telt als ingedeeld en is in de app te controleren.
+ * Alleen 6 vraagt om een keuze van de gebruiker; 5 telt als ingedeeld en is in de app te controleren.
+ * Een regel voor een hele rekening noemt geen tegenpartij en geen tekst. Die komt daarom na de
+ * regels die dat wel doen, en na de eigen rekeningen: geld dat je zelf naar die rekening
+ * overboekt is geen omzet.
  * Regels hebben geen handmatige volgorde: een regel met meer voorwaarden wint van een regel met
  * minder, en bij gelijke stand wint de langste tekst en daarna de nieuwste regel.
  */
@@ -35,12 +39,16 @@ class Classifier(
     private class Prepared(val rule: Rule) {
         val needle = squash(rule.contains)
         val score = (if (rule.merchantKey.isNotBlank()) 1 else 0) + (if (needle.isNotEmpty()) 2 else 0) +
-            (if (rule.direction.isNotBlank()) 1 else 0) + (if (rule.amountMin != null || rule.amountMax != null) 1 else 0)
+            (if (rule.direction.isNotBlank()) 1 else 0) + (if (rule.amountMin != null || rule.amountMax != null) 1 else 0) +
+            (if (rule.account.isNotBlank()) 1 else 0)
+        /** Een regel voor een hele rekening: geen tegenpartij en geen tekst. */
+        val wholeAccount = rule.merchantKey.isBlank() && needle.isEmpty()
     }
     private val prepared = rules.filter { it.categoryId in categoryIds && it.categoryId != unknown }.map(::Prepared)
         .sortedWith(compareByDescending<Prepared> { it.score }.thenByDescending { it.needle.length }.thenByDescending { it.rule.id })
     private val forMerchant = prepared.filter { it.rule.merchantKey.isNotBlank() }.groupBy { it.rule.merchantKey }
-    private val general = prepared.filter { it.rule.merchantKey.isBlank() }
+    private val general = prepared.filter { it.rule.merchantKey.isBlank() && !it.wholeAccount }
+    private val wholeAccount = prepared.filter { it.wholeAccount && it.rule.account.isNotBlank() }
 
     fun classify(t: Txn): Outcome {
         if (t.manualCategoryId != null && t.manualCategoryId in categoryIds && t.manualCategoryId != unknown) return Outcome(t.manualCategoryId, MANUAL, null)
@@ -51,6 +59,7 @@ class Classifier(
         val best = candidates.maxWithOrNull(compareBy<Prepared> { it.score }.thenBy { it.needle.length }.thenBy { it.rule.id })
         if (best != null) return Outcome(best.rule.categoryId, RULE, best.rule.id)
         if (t.counterpartyIban.isNotBlank() && squash(t.counterpartyIban) in own) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
+        wholeAccount.firstOrNull { p -> matches(p, t) { haystack } }?.let { return Outcome(it.rule.categoryId, RULE, it.rule.id) }
         val isMixed = t.merchantKey in mixed
         val sys = (if (isMixed) "" else Knowledge.suggest(t.merchantKey, t.description, t.amount)).ifBlank { t.hint }
         val suggestion = bySys[sys]?.takeIf { it != unknown } ?: return none(t)
@@ -64,6 +73,7 @@ class Classifier(
         val r = p.rule
         // Bij een wisselende tegenpartij zegt de naam alleen niets; daar tellen alleen regels met meer voorwaarden.
         if (r.merchantOnly && t.merchantKey in mixed) return false
+        if (r.account.isNotBlank() && !t.accountId.startsWith(r.account)) return false
         if (r.direction == "AF" && t.amount.signum() >= 0) return false
         if (r.direction == "BIJ" && t.amount.signum() <= 0) return false
         val size = t.amount.abs()

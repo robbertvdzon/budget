@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveRules, itemDue, monthBudget, plan, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type State, type Txn } from './store'
+import { deriveRules, describeRule, isFixed, itemDue, monthBudget, plan, planned, review, ruleMatches, siblingCategory, squash, tokens, yearBudget, type Category, type Item, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -49,7 +49,7 @@ describe('tekst vergelijken', () => {
 })
 
 describe('indelen: alleen wat de app niet herkent', () => {
-  const category = (id: number, name: string, kind: Category['kind'], sys = ''): Category => ({ id, name, icon: '', color: '', kind, sort: id, budget: null, period: 'M', sys })
+  const category = (id: number, name: string, kind: Category['kind'], sys = ''): Category => ({ id, name, icon: '', color: '', kind, sort: id, budget: null, period: 'M', sys, description: '', nature: '' })
   const categories = [category(1, 'Boodschappen', 'EXPENSE'), category(2, 'Belastingen', 'EXPENSE'), category(3, 'Vervoer', 'EXPENSE'), category(9, 'Nog te beoordelen', 'EXPENSE', 'ONBEKEND')]
   let rev = 100
   const state = (txns: Txn[]): State => ({
@@ -94,8 +94,28 @@ describe('indelen: alleen wat de app niet herkent', () => {
   })
 })
 
+describe('een regel voor een hele rekening', () => {
+  const on = (acc: string, cents: number): Txn => ({ ...txn('factuur 2026-014', cents, 'EEN KLANT'), acc })
+  const rule = { categoryId: 5, merchantKey: '', contains: '', direction: 'BIJ' as const, amountMin: null, amountMax: null, account: 'zak' }
+
+  it('past alleen op die rekening en in die richting', () => {
+    expect([on('zak', 121000), on('zak', -5000), on('a', 121000)].map((t) => ruleMatches(rule, t, new Set()))).toEqual([true, false, false])
+    // Zonder rekening blijft een regel op tegenpartij gewoon voor alle rekeningen gelden.
+    expect(ruleMatches({ ...rule, account: '', merchantKey: 'EEN KLANT' }, on('a', 121000), new Set())).toBe(true)
+  })
+
+  it('is in gewone taal te lezen', () => {
+    const s = {
+      accounts: [{ id: 'zak', iban: '', name: 'Betaalrekening', label: 'Zakelijk', included: true, balance: null, balanceAt: null }], txns: [], rev: 900,
+    } as unknown as State
+    expect(describeRule(s, rule)).toBe('Alle bijschrijvingen op Zakelijk')
+    expect(describeRule(s, { ...rule, direction: '' })).toBe('Alles op Zakelijk')
+    expect(describeRule(s, { ...rule, contains: 'factuur' })).toBe('Tekst ‘factuur’, alleen bijschrijvingen, op Zakelijk')
+  })
+})
+
 describe('posten in het budget', () => {
-  const category = (id: number, budget: number | null, period: 'M' | 'Y'): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, budget, period, sys: '' })
+  const category = (id: number, budget: number | null, period: 'M' | 'Y'): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, budget, period, sys: '', description: '', nature: '' })
   const item = (id: number, categoryId: number, amount: number, every: number, start: string): Item => ({ id, categoryId, name: `P${id}`, amount, every, start, merchantKey: '' })
   let rev = 500
   const state = (categories: Category[], items: Item[]): State => ({
@@ -116,6 +136,19 @@ describe('posten in het budget', () => {
     expect(['2026-01', '2026-02', '2026-07'].map((ym) => monthBudget(s, transport, ym))).toEqual([90000, 60000, 95850])
     expect(['2026-06', '2026-07'].map((ym) => monthBudget(s, holiday, ym))).toEqual([0, 300000])
     expect(planned(s, holiday, '2026-07')).toBe(300000)
+  })
+
+  it('noemt een categorie vast als de terugkerende posten het grootste deel van het budget zijn', () => {
+    const housing = category(1, 360, 'M')
+    const transport = category(2, 600, 'M')
+    const holiday = category(3, null, 'M')
+    const items = [item(1, 1, 736, 1, '2026-01'), item(2, 1, 570, 3, '2026-02'), item(3, 2, 300, 3, '2026-01'), item(4, 3, 3000, 0, '2026-07')]
+    const s = state([housing, transport, holiday], items)
+    // Wonen: 926 per maand in posten tegenover 360 los. Vervoer: 100 tegenover 600. Een eenmalige vakantie is geen vaste last.
+    expect([housing, transport, holiday].map((c) => isFixed(s, c))).toEqual([true, false, false])
+    // Een eigen keuze gaat voor wat de app afleidt.
+    expect(isFixed(s, { ...housing, nature: 'V' })).toBe(false)
+    expect(isFixed(s, { ...transport, nature: 'F' })).toBe(true)
   })
 
   it('rekent bij een jaarbudget de posten bij het jaar en spreidt de rest over de maanden', () => {

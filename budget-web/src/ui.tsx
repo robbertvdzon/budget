@@ -205,7 +205,7 @@ export function CategoryPicker({ title, subtitle, current, suggested, incoming, 
   }, [coarse, resetKey])
   const needle = filter.trim().toLowerCase()
   // De restpost vult de app zelf; daar kies je niet voor.
-  const visible = s.categories.filter((c) => pickable(c) && (!needle || c.name.toLowerCase().includes(needle)))
+  const visible = s.categories.filter((c) => pickable(c) && (!needle || c.name.toLowerCase().includes(needle) || c.description.toLowerCase().includes(needle)))
   const top = (suggested ?? []).map((id) => categoryMap(s).get(id)).filter((c): c is Category => !!c && visible.includes(c))
   const first = top[0] ?? visible[0]
   return (
@@ -250,7 +250,10 @@ function PickerItem({ category, active, onPick }: { category: Category; active: 
   return (
     <button className={`picker-item${active ? ' is-active' : ''}`} onClick={() => onPick(category)}>
       <CategoryBadge category={category} size={32} />
-      <span>{category.name}</span>
+      <span>
+        {category.name}
+        {category.description && <small>{category.description}</small>}
+      </span>
       {active && <Icon name="check" size={16} />}
     </button>
   )

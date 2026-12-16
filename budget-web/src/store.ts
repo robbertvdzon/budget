@@ -38,6 +38,10 @@ export interface Category {
   budget: number | null
   period: 'M' | 'Y'
   sys: string
+  /** Waar de categorie voor bedoeld is, in eigen woorden. */
+  description: string
+  /** F = vaste lasten, V = wisselend, leeg = de app leidt het af uit het budget (zie [isFixed]). */
+  nature: '' | 'F' | 'V'
 }
 export interface Rule {
   id: number
@@ -49,6 +53,8 @@ export interface Rule {
   amountMax: number | null
   createdBy: string
   merchantOnly: boolean
+  /** De rekening waarvoor de regel geldt; leeg = alle rekeningen. */
+  account: string
 }
 /** Een post in het budget: een bedrag dat in bepaalde maanden bovenop het maandbedrag van de categorie komt. */
 export interface Item {
@@ -65,7 +71,7 @@ export interface Item {
   merchantKey: string
 }
 export type ItemDraft = Omit<Item, 'id'> & { id?: number }
-export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number }
+export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number; account?: string }
 export interface Account {
   id: string
   iban: string
@@ -454,6 +460,22 @@ export function yearBudget(s: State, c: Category, year: string): number {
   for (let m = 1; m <= 12; m++) total += postsDue(s, c.id, `${year}-${String(m).padStart(2, '0')}`)
   return total
 }
+/** Wat de terugkerende posten van een categorie gemiddeld per maand kosten, in centen. */
+export function postsPerMonth(s: State, categoryId: number): number {
+  return (itemsByCategory(s).get(categoryId) ?? []).reduce((sum, item) => sum + (item.every > 0 ? (item.amount * 100) / item.every : 0), 0)
+}
+/**
+ * Bestaat deze categorie uit vaste lasten? Zelf gekozen bij de categorie, en anders afgeleid: vast als de
+ * terugkerende posten samen minstens zo groot zijn als het losse bedrag. De backend rekent hetzelfde voor de meldingen.
+ */
+export function isFixed(s: State, c: Category): boolean {
+  if (c.kind !== 'EXPENSE') return false
+  if (c.nature) return c.nature === 'F'
+  const posts = postsPerMonth(s, c.id)
+  const base = ((c.budget ?? 0) * 100) / (c.period === 'Y' ? 12 : 1)
+  return posts > 0 && posts >= base
+}
+
 /** Wat er in een maand begroot is: het maandbudget, of bij een jaarbudget een twaalfde deel plus de posten van die maand. */
 export function planned(s: State, c: Category, ym: string): number {
   if (c.kind !== 'EXPENSE') return 0
@@ -477,8 +499,9 @@ export function haystack(t: Txn): string {
 /** Zelfde voorwaarden als de backend (`Classifier.matches`), voor het voorbeeld bij een regel. */
 export function ruleMatches(rule: RuleDraft, t: Txn, mixed: Set<string>): boolean {
   if (rule.merchantKey && rule.merchantKey !== t.key) return false
+  if (rule.account && rule.account !== t.acc) return false
   const needle = squash(rule.contains)
-  const merchantOnly = !!rule.merchantKey && !needle && !rule.direction && rule.amountMin == null && rule.amountMax == null
+  const merchantOnly = !!rule.merchantKey && !needle && !rule.direction && rule.amountMin == null && rule.amountMax == null && !rule.account
   if (merchantOnly && mixed.has(t.key)) return false
   if (rule.direction === 'AF' && t.cents >= 0) return false
   if (rule.direction === 'BIJ' && t.cents <= 0) return false
@@ -492,13 +515,26 @@ export function merchantName(s: State, key: string): string {
   return byMerchant(s).get(key)?.[0]?.name ?? key
 }
 
-/** Een regel in gewone taal: "Belastingdienst, met de tekst 'AB-123-C'". */
+/** De naam van een rekening zoals de gebruiker hem kent. */
+export function accountName(s: State, id: string): string {
+  const account = s.accounts.find((a) => a.id === id)
+  return account ? account.label || account.name || account.iban : 'een onbekende rekening'
+}
+
+/** Een regel in gewone taal: "Belastingdienst, met de tekst 'AB-123-C'" of "Alle bijschrijvingen op Zakelijk". */
 export function describeRule(s: State, rule: RuleDraft): string {
   const parts: string[] = []
-  if (rule.merchantKey) parts.push(merchantName(s, rule.merchantKey))
-  if (rule.contains) parts.push(`${rule.merchantKey ? 'met de tekst' : 'Tekst'} ‘${rule.contains}’`)
-  if (rule.direction === 'AF') parts.push('alleen afschrijvingen')
-  if (rule.direction === 'BIJ') parts.push('alleen bijschrijvingen')
+  const account = rule.account ? accountName(s, rule.account) : ''
+  if (account && !rule.merchantKey && !rule.contains) {
+    // Een regel voor een hele rekening.
+    parts.push(rule.direction === 'BIJ' ? `Alle bijschrijvingen op ${account}` : rule.direction === 'AF' ? `Alle afschrijvingen van ${account}` : `Alles op ${account}`)
+  } else {
+    if (rule.merchantKey) parts.push(merchantName(s, rule.merchantKey))
+    if (rule.contains) parts.push(`${rule.merchantKey ? 'met de tekst' : 'Tekst'} ‘${rule.contains}’`)
+    if (rule.direction === 'AF') parts.push('alleen afschrijvingen')
+    if (rule.direction === 'BIJ') parts.push('alleen bijschrijvingen')
+    if (account) parts.push(`op ${account}`)
+  }
   if (rule.amountMin != null && rule.amountMax != null) parts.push(`€ ${rule.amountMin} tot € ${rule.amountMax}`)
   else if (rule.amountMin != null) parts.push(`vanaf € ${rule.amountMin}`)
   else if (rule.amountMax != null) parts.push(`tot € ${rule.amountMax}`)

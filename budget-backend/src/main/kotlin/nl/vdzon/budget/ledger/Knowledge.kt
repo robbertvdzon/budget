@@ -3,7 +3,9 @@ package nl.vdzon.budget.ledger
 import java.math.BigDecimal
 
 /** De categorieën waarmee een nieuw huishoudboekje begint; daarna is alles aan te passen. */
-data class DefaultCategory(val sys: String, val name: String, val icon: String, val color: String, val kind: String, val period: String = "M")
+data class DefaultCategory(val sys: String, val name: String, val icon: String, val color: String, val kind: String, val period: String = "M",
+    /** Waar de categorie voor bedoeld is; de gebruiker kan de tekst aanpassen. */
+    val description: String = "")
 
 /**
  * Ingebouwde herkenning. Wat hiermee een categorie krijgt, geldt als ingedeeld; de gebruiker kan
@@ -16,35 +18,36 @@ object Knowledge {
     const val EXCLUDED = "EXCLUDED"
     /** De restpost voor uitgaven die nergens onder vallen; de app vult hem zelf en hij is te begroten. */
     const val UNKNOWN = "ONBEKEND"
-    val unknownCategory = DefaultCategory(UNKNOWN, "Nog te beoordelen", "❓", "#9aa0a6", EXPENSE)
+    val unknownCategory = DefaultCategory(UNKNOWN, "Nog te beoordelen", "❓", "#9aa0a6", EXPENSE,
+        description = "Uitgaven die de app niet herkent. Deze categorie loopt leeg naarmate je meer indeelt.")
 
     val defaults = listOf(
-        DefaultCategory("BOODSCHAPPEN", "Boodschappen", "🛒", "#3d9a50", EXPENSE),
-        DefaultCategory("WONEN", "Wonen", "🏠", "#8a6d3b", EXPENSE),
-        DefaultCategory("ENERGIE", "Energie en water", "⚡", "#d9a400", EXPENSE),
-        DefaultCategory("VERZEKERING", "Verzekeringen", "🛡️", "#4a6fa5", EXPENSE),
-        DefaultCategory("ABONNEMENT", "Abonnementen en telecom", "📱", "#7b61c9", EXPENSE),
-        DefaultCategory("VERVOER", "Vervoer", "🚗", "#2f8fa8", EXPENSE),
-        DefaultCategory("ZORG", "Zorg", "🩺", "#d1495b", EXPENSE),
-        DefaultCategory("VERZORGING", "Persoonlijke verzorging", "💇", "#c66aa8", EXPENSE),
-        DefaultCategory("KLEDING", "Kleding", "👕", "#5b7fd6", EXPENSE),
-        DefaultCategory("HUISTUIN", "Huis en tuin", "🔨", "#a0703a", EXPENSE),
-        DefaultCategory("WINKELEN", "Winkelen", "🛍️", "#e07a3f", EXPENSE),
-        DefaultCategory("UITETEN", "Uit eten en drinken", "🍽️", "#e2574c", EXPENSE),
-        DefaultCategory("VRIJETIJD", "Vrije tijd", "🎭", "#9b5fc0", EXPENSE),
-        DefaultCategory("VAKANTIE", "Vakantie", "✈️", "#1f9d8b", EXPENSE, "Y"),
-        DefaultCategory("GOEDDOEL", "Goede doelen", "💝", "#c2577f", EXPENSE),
-        DefaultCategory("CADEAU", "Cadeaus", "🎁", "#d6608f", EXPENSE),
-        DefaultCategory("BELASTING", "Belastingen", "🏛️", "#6b7280", EXPENSE),
-        DefaultCategory("BANK", "Bankkosten", "🏦", "#64748b", EXPENSE),
-        DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE),
-        DefaultCategory("ZAKELIJK", "Zakelijk", "💼", "#475569", EXPENSE),
-        DefaultCategory("OVERIG", "Overig", "📦", "#8b8f98", EXPENSE),
+        DefaultCategory("BOODSCHAPPEN", "Boodschappen", "🛒", "#3d9a50", EXPENSE, description = "Dagelijkse boodschappen: supermarkt, bakker, slager, groenteboer, markt en slijterij."),
+        DefaultCategory("WONEN", "Wonen", "🏠", "#8a6d3b", EXPENSE, description = "Hypotheek of huur, gemeentelijke en waterschapsbelasting, VvE en schoonmaak."),
+        DefaultCategory("ENERGIE", "Energie en water", "⚡", "#d9a400", EXPENSE, description = "Gas, stroom, warmte en water."),
+        DefaultCategory("VERZEKERING", "Verzekeringen", "🛡️", "#4a6fa5", EXPENSE, description = "Alle verzekeringen: zorg, auto, woonhuis, inboedel, aansprakelijkheid, rechtsbijstand en uitvaart."),
+        DefaultCategory("ABONNEMENT", "Abonnementen en telecom", "📱", "#7b61c9", EXPENSE, description = "Internet, telefoon en tv, streaming, kranten en tijdschriften, apps en andere abonnementen."),
+        DefaultCategory("VERVOER", "Vervoer", "🚗", "#2f8fa8", EXPENSE, description = "Brandstof, laden, parkeren, tol, openbaar vervoer, onderhoud, wegenbelasting en de fiets."),
+        DefaultCategory("ZORG", "Zorg", "🩺", "#d1495b", EXPENSE, description = "Apotheek, tandarts, fysio, huisarts, ziekenhuis en opticien. De zorgverzekering staat bij Verzekeringen."),
+        DefaultCategory("VERZORGING", "Persoonlijke verzorging", "💇", "#c66aa8", EXPENSE, description = "Drogist, kapper, schoonheidssalon en verzorgingsproducten."),
+        DefaultCategory("KLEDING", "Kleding", "👕", "#5b7fd6", EXPENSE, description = "Kleding en schoenen, ook de schoenmaker en de stomerij."),
+        DefaultCategory("HUISTUIN", "Huis en tuin", "🔨", "#a0703a", EXPENSE, description = "Bouwmarkt, tuincentrum, meubels, inrichting en de klusjesman."),
+        DefaultCategory("WINKELEN", "Winkelen", "🛍️", "#e07a3f", EXPENSE, description = "Losse aankopen, klein en groot: webwinkels, elektronica, huishoudelijke spullen en luxe aankopen."),
+        DefaultCategory("UITETEN", "Uit eten en drinken", "🍽️", "#e2574c", EXPENSE, description = "Restaurant, café, lunch, koffie onderweg, afhalen en bezorgen."),
+        DefaultCategory("VRIJETIJD", "Vrije tijd", "🎭", "#9b5fc0", EXPENSE, description = "Sport en hobby, bioscoop, theater, museum, uitjes, boeken en loterij."),
+        DefaultCategory("VAKANTIE", "Vakantie", "✈️", "#1f9d8b", EXPENSE, "Y", description = "Reizen en verblijf: vluchten, treinen, veerboten, hotels, campings en vakantiehuizen."),
+        DefaultCategory("GOEDDOEL", "Goede doelen", "💝", "#c2577f", EXPENSE, description = "Giften en donaties aan goede doelen."),
+        DefaultCategory("CADEAU", "Cadeaus", "🎁", "#d6608f", EXPENSE, description = "Cadeaus, bloemen en kaarten voor anderen."),
+        DefaultCategory("BELASTING", "Belastingen", "🏛️", "#6b7280", EXPENSE, description = "Belastingdienst en CJIB. Gemeentelijke belasting staat bij Wonen, wegenbelasting bij Vervoer."),
+        DefaultCategory("BANK", "Bankkosten", "🏦", "#64748b", EXPENSE, description = "Kosten van de bank: betaalpakket, pas en rente."),
+        DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE, description = "De afrekening van de creditcard. De losse aankopen op de kaart ziet de app niet."),
+        DefaultCategory("ZAKELIJK", "Zakelijk", "💼", "#475569", EXPENSE, description = "Uitgaven voor het eigen bedrijf, zoals software, hosting en de boekhouding."),
+        DefaultCategory("OVERIG", "Overig", "📦", "#8b8f98", EXPENSE, description = "Kleine dingen die in geen enkele andere categorie passen."),
         unknownCategory,
-        DefaultCategory("SALARIS", "Salaris", "💶", "#2e9e6b", INCOME),
-        DefaultCategory("INKOMEN", "Overige inkomsten", "💰", "#4caf7d", INCOME),
-        DefaultCategory("INTERN", "Eigen rekeningen", "🔁", "#94a3b8", EXCLUDED),
-        DefaultCategory("SPAREN", "Sparen en beleggen", "🐖", "#7c93b8", EXCLUDED),
+        DefaultCategory("SALARIS", "Salaris", "💶", "#2e9e6b", INCOME, description = "Loon en salaris."),
+        DefaultCategory("INKOMEN", "Overige inkomsten", "💰", "#4caf7d", INCOME, description = "Andere inkomsten, zoals toeslagen, teruggaaf van de belasting en uitkeringen."),
+        DefaultCategory("INTERN", "Eigen rekeningen", "🔁", "#94a3b8", EXCLUDED, description = "Overboekingen tussen jullie eigen rekeningen."),
+        DefaultCategory("SPAREN", "Sparen en beleggen", "🐖", "#7c93b8", EXCLUDED, description = "Sparen, beleggen en pensioen."),
     )
 
     /** De indeling van robberts-assistent, vertaald naar een voorstel hier. */

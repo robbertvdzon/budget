@@ -347,6 +347,42 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .year-row .row-title { white-space: normal; }
 .txn-value.is-over { color: var(--over-text); }
 
+/* ---------------------------------------------------------------- toelichting, vast of wisselend, en wat er betaald is */
+.nature { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; border: 0; background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+.nature.is-fixed { background: var(--accent-soft); color: var(--accent-strong); }
+button.nature:hover { filter: brightness(0.96); }
+.category-about { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14.5px; margin-top: -6px; }
+.budget-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; text-align: left; }
+.budget-head:hover .budget-name { text-decoration: underline; }
+.budget-info { flex-basis: 100%; padding-left: 40px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.budget-desc { color: var(--text-2); }
+.budget-meta { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; font-weight: 500; }
+.budget-meta .link { text-align: left; }
+.budget-sum { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--text-2); }
+.budget-sum strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.footer-total { display: flex; flex-direction: column; min-width: 0; }
+.field textarea { border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 10px 12px; font: inherit; font-size: 16px; font-weight: 500; color: var(--text); width: 100%; resize: vertical; }
+.field textarea:focus { border-color: var(--accent); outline: none; }
+.field-help { font-size: 13px; font-weight: 500; color: var(--text-2); line-height: 1.35; }
+.picker-item small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--text-2); }
+.history-month { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.history-head { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.history-total { font-variant-numeric: tabular-nums; }
+.account-income { align-self: flex-start; margin-top: 4px; font-size: 13.5px; text-align: left; }
+.hero-split { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.hero-line { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 14px; color: var(--text-2); }
+.hero-line strong { color: var(--text); font-variant-numeric: tabular-nums; }
+/* Het menu: onderin de telefoon vijf knoppen, op een breed scherm alles onder elkaar. */
+.nav-more { display: none; }
+.nav-rest-wide { display: none; }
+@media (min-width: 900px) {
+  .nav-more { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .nav-rest-phone { display: none; }
+  .nav-rest-wide { display: inline; }
+  .nav-item.nav-rest.has-page { background: none; color: var(--text-2); }
+  .nav-item.nav-rest.has-page:hover { background: var(--surface-2); }
+}
+
 /* ---------------------------------------------------------------- vensters */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(10, 14, 20, 0.45); display: flex; align-items: flex-end; justify-content: center; animation: fade 0.15s; }
 .sheet {

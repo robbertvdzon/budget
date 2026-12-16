@@ -9,8 +9,9 @@ class ClassifierTest {
     private val categories = Knowledge.defaults.mapIndexed { i, d -> Category(i + 1L, d.name, d.icon, d.color, d.kind, i, null, d.period, d.sys) }
     private fun id(sys: String) = categories.first { it.sys == sys }.id
 
-    private fun txn(merchant: String, amount: String = "-10", description: String = "", iban: String = "", manual: Long? = null, hint: String = "") =
-        Txn("t", 1, "acc", LocalDate.of(2026, 5, 1), BigDecimal(amount), merchant, iban, description, merchant.uppercase(), merchant, "", hint, manual, null, "NONE", null)
+    private fun txn(merchant: String, amount: String = "-10", description: String = "", iban: String = "", manual: Long? = null, hint: String = "",
+        account: String = "acc") =
+        Txn("t", 1, account, LocalDate.of(2026, 5, 1), BigDecimal(amount), merchant, iban, description, merchant.uppercase(), merchant, "", hint, manual, null, "NONE", null)
 
     private fun classifier(vararg rules: Rule, mixed: Set<String> = emptySet(), own: List<String> = listOf("NL11 BANK 0000 0000 01")) =
         Classifier(categories, rules.toList(), mixed, own)
@@ -33,6 +34,24 @@ class ClassifierTest {
         assertEquals(2L, c.classify(txn("Belastingdienst", description = "Omschrijving: ab-12 3-C 01-10-2026")).ruleId)
         assertEquals(1L, c.classify(txn("Belastingdienst", description = "Betalingskenmerk 12")).ruleId)
         assertEquals(3L, c.classify(txn("Belastingdienst", amount = "250")).ruleId)
+    }
+
+    @Test
+    fun `een regel voor een hele rekening vangt wat daar binnenkomt`() {
+        // De regel kent alleen de korte code van de rekening; de rekening zelf heeft een langere.
+        val omzet = Rule(1, id("INKOMEN"), direction = "BIJ", account = "zakelijk-1")
+        val klant = Rule(2, id("SALARIS"), merchantKey = "VASTE KLANT")
+        val c = classifier(omzet, klant)
+        val zakelijk = "zakelijk-1-en-de-rest"
+        assertEquals(Outcome(id("INKOMEN"), Classifier.RULE, 1), c.classify(txn("Een klant", amount = "1210", account = zakelijk)))
+        // Wat er afgaat, en wat op een andere rekening binnenkomt, valt er niet onder.
+        assertEquals(Classifier.NONE, c.classify(txn("Een leverancier", amount = "-50", account = zakelijk)).source)
+        assertEquals(Classifier.NONE, c.classify(txn("Een klant", amount = "1210")).source)
+        // Een regel die de tegenpartij noemt gaat voor, en eigen geld dat je erheen boekt is geen omzet.
+        assertEquals(2L, c.classify(txn("Vaste klant", amount = "500", account = zakelijk)).ruleId)
+        assertEquals(Classifier.INTERNAL, c.classify(txn("Eigen rekening", amount = "300", iban = "NL11BANK0000000001", account = zakelijk)).source)
+        // Ook wat de app zelf zou herkennen, volgt op die rekening de regel.
+        assertEquals(1L, c.classify(txn("Belastingdienst", amount = "80", description = "teruggaaf", account = zakelijk)).ruleId)
     }
 
     @Test

@@ -6,6 +6,7 @@ import nl.vdzon.budget.ledger.Classifier
 import nl.vdzon.budget.ledger.Knowledge
 import nl.vdzon.budget.ledger.LedgerRepository
 import nl.vdzon.budget.ledger.PushSubscription
+import nl.vdzon.budget.ledger.isFixed
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -64,12 +65,12 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         val thisYear = spent { it.year == today.year }
         val messages = mutableListOf<Message>()
 
-        fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, yearly: Boolean) {
+        fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, yearly: Boolean, warn: Boolean) {
             val percent = spent.multiply(BigDecimal(100)).divide(budget, 0, RoundingMode.DOWN).toInt()
             val period = if (yearly) "dit jaar" else "in $monthName"
             var message: Message? = null
             if (warnAt in 1..99) {
-                if (percent >= warnAt) {
+                if (percent >= warnAt && warn) {
                     if (repo.markAlert(periodKey, id, warnAt) && percent < 100) message = Message("WARN", "$label: $percent% van het budget gebruikt",
                         "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + (if (yearly) "." else " voor de laatste $daysLeft dagen."), "#/categorie/$id")
                 } else repo.clearAlert(periodKey, id, warnAt)
@@ -92,8 +93,9 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE }.map { it to budgetOf(it) }.filter { (_, budget) -> budget.signum() > 0 }
         budgeted.forEach { (c, budget) ->
             val yearly = c.period == "Y"
+            // Bij vaste lasten wordt het hele bedrag gewoon afgeschreven; alleen eroverheen gaan is nieuws.
             check(c.id, "${c.icon} ${c.name}".trim(), (if (yearly) thisYear else thisMonth)[c.id] ?: BigDecimal.ZERO, budget,
-                if (yearly) today.year.toString() else month.toString(), yearly)
+                if (yearly) today.year.toString() else month.toString(), yearly, warn = !isFixed(c, items[c.id].orEmpty()))
         }
         val monthly = budgeted.filter { (c, _) -> c.period == "M" }
         if (monthly.size > 1) {

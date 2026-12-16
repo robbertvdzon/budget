@@ -232,4 +232,59 @@ class BudgetApiTest {
         assertEquals(0, mapper.readTree(removed.body).path("meta").path("items").size())
         assertEquals(0, get("/ledger").path("items").size())
     }
+
+    @Test @Order(8)
+    fun `toelichting, vaste lasten en een regel voor een hele rekening`() {
+        val ledger = get("/ledger")
+        fun status(path: String, body: Any) = rest.exchange("/api/v1$path", HttpMethod.POST,
+            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
+        fun JsonNode.byId(id: Long) = path("meta").path("categories").first { it.path("id").asLong() == id }
+
+        // Elke ingebouwde categorie zegt waar hij voor is; de tekst en de soort uitgaven zijn aan te passen.
+        val overig = ledger.path("categories").first { it.path("sys").asText() == "OVERIG" }
+        assertTrue(overig.path("description").asText().startsWith("Kleine dingen")) { overig.toString() }
+        assertTrue(ledger.path("categories").all { it.path("sys").asText().isEmpty() || it.path("description").asText().isNotBlank() })
+        val boodschappen = ledger.category("BOODSCHAPPEN")
+        val basis = mapOf("id" to boodschappen, "name" to "Boodschappen", "icon" to "🛒", "color" to "#3d9a50", "kind" to "EXPENSE", "period" to "M")
+        val described = post("/categories", basis + mapOf("budget" to 1, "description" to "  Eten en   drinken voor thuis ", "nature" to "F")).byId(boodschappen)
+        assertEquals("Eten en drinken voor thuis", described.path("description").asText())
+        assertEquals("F", described.path("nature").asText())
+        // Wie de toelichting weglaat, laat hem staan; leegmaken kan ook, en blijft leeg.
+        assertEquals("Eten en drinken voor thuis", post("/categories", basis + mapOf("budget" to 1)).byId(boodschappen).path("description").asText())
+        assertEquals(400, status("/categories", basis + mapOf("nature" to "X")))
+
+        // Bij vaste lasten is "bijna op" geen nieuws; bij wisselende uitgaven wel.
+        val month = java.time.YearMonth.now()
+        val spent = ledger.path("transactions").filter { it[CATEGORY].asLong() == boodschappen && it[2].asText().startsWith(month.toString()) }
+            .sumOf { -it[3].asDouble() / 100 }
+        assertTrue(spent > 10) { "Geen boodschappen deze maand in de voorbeeldgegevens: $spent" }
+        // Een budget waarvan nu ruim 95% is gebruikt: voorbij de grens (hierboven op 90% gezet), maar nog niet op.
+        val roomy = mapOf("budget" to Math.ceil(spent / 0.96), "description" to "")
+        fun warnings() = repo.notifications().count { it.kind == "WARN" && it.title.contains("Boodschappen") }
+        listOf(90, 100).forEach { repo.clearAlert(month.toString(), boodschappen, it) }
+        assertEquals("", post("/categories", basis + roomy + mapOf("nature" to "F")).byId(boodschappen).path("description").asText())
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertEquals(0, warnings())
+        post("/categories", basis + roomy + mapOf("nature" to "V"))
+        // De eigen wijziging heeft de stand al vastgelegd; pas een nieuwe boeking geeft een bericht.
+        listOf(90, 100).forEach { repo.clearAlert(month.toString(), boodschappen, it) }
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertEquals(1, warnings())
+
+        // Een regel voor een hele rekening: alles wat daar binnenkomt, behalve wat een eigen rekening of een preciezere regel al opeist.
+        val income = ledger.category("INKOMEN")
+        val incoming = ledger.path("transactions").filter { it[3].asDouble() > 0 }.groupBy { it[1].asText() }
+        val account = incoming.maxByOrNull { it.value.size }!!.key
+        val saved = post("/rules", mapOf("categoryId" to income, "direction" to "BIJ", "account" to account))
+        val rule = saved.path("meta").path("rules").first { it.path("account").asText() == account }.path("id").asLong()
+        val after = get("/ledger").path("transactions")
+        val onAccount = after.filter { it[1].asText() == account && it[3].asDouble() > 0 }
+        assertTrue(onAccount.any { it[11].asLong() == rule })
+        assertTrue(onAccount.all { it[SOURCE].asText() in setOf("R", "I", "M") }) { onAccount.filter { it[SOURCE].asText() !in setOf("R", "I", "M") }.take(3).toString() }
+        assertTrue(after.none { it[11].asLong() == rule && (it[1].asText() != account || it[3].asDouble() <= 0) })
+        post("/undo", mapOf("token" to saved.path("undo").asText()))
+        assertTrue(get("/ledger").path("transactions").none { it[11].asLong() == rule })
+        assertEquals(400, status("/rules", mapOf("categoryId" to income, "direction" to "BIJ", "account" to "bestaat-niet")))
+        assertEquals(400, status("/rules", mapOf("categoryId" to income, "direction" to "BIJ")))
+    }
 }

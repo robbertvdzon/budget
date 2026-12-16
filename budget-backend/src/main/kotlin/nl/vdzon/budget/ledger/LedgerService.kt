@@ -15,9 +15,11 @@ import java.util.UUID
 
 data class AssignItem(val merchantKey: String? = null, val txns: List<Long>? = null, val categoryId: Long? = null)
 data class RuleInput(val id: Long? = null, val categoryId: Long = 0, val merchantKey: String = "", val contains: String = "",
-    val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null)
+    val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null, val account: String = "")
+/** [description] en [nature] zijn optioneel: wie ze weglaat, laat ze zoals ze zijn. */
 data class CategoryInput(val id: Long? = null, val name: String = "", val icon: String = "", val color: String = "",
-    val kind: String = Knowledge.EXPENSE, val budget: BigDecimal? = null, val period: String = "M")
+    val kind: String = Knowledge.EXPENSE, val budget: BigDecimal? = null, val period: String = "M",
+    val description: String? = null, val nature: String? = null)
 data class BudgetInput(val id: Long = 0, val budget: BigDecimal? = null, val period: String = "M")
 data class ItemInput(val id: Long? = null, val categoryId: Long = 0, val name: String = "", val amount: BigDecimal = BigDecimal.ZERO,
     val every: Int = 0, val start: String = "", val merchantKey: String = "")
@@ -51,7 +53,7 @@ class LedgerService(
     fun init() = synchronized(lock) {
         tx.execute {
             if (repo.categories().isEmpty()) Knowledge.defaults.forEachIndexed { index, d ->
-                repo.insertCategory(Category(0, d.name, d.icon, d.color, d.kind, (index + 1) * 10, null, d.period, d.sys))
+                repo.insertCategory(Category(0, d.name, d.icon, d.color, d.kind, (index + 1) * 10, null, d.period, d.sys, d.description))
             }
             // Een huishoudboekje van voor deze categorie krijgt hem er alsnog bij, direct na de laatste uitgavencategorie.
             repo.categories().let { existing ->
@@ -59,9 +61,11 @@ class LedgerService(
                     val d = Knowledge.unknownCategory
                     val name = if (existing.any { it.name.equals(d.name, ignoreCase = true) }) "${d.name} (app)" else d.name
                     val sort = (existing.filter { it.kind == Knowledge.EXPENSE }.maxOfOrNull { it.sort } ?: existing.maxOfOrNull { it.sort } ?: 0) + 5
-                    repo.insertCategory(Category(0, name, d.icon, d.color, d.kind, sort, null, d.period, d.sys))
+                    repo.insertCategory(Category(0, name, d.icon, d.color, d.kind, sort, null, d.period, d.sys, d.description))
                 }
             }
+            // Categorieën van voor de toelichting krijgen eenmalig de standaardtekst.
+            repo.fillDescriptions((Knowledge.defaults + Knowledge.unknownCategory).associate { it.sys to it.description })
             // Na een verbetering van de naamherkenning krijgen alle bestaande betalingen hun nieuwe tegenpartij.
             if (repo.setting("merchantVersion") != MERCHANT_VERSION) {
                 repo.transactions().forEach { t ->
@@ -262,12 +266,16 @@ class LedgerService(
         require(category != null) { "Kies een categorie" }
         require(category.sys != Knowledge.UNKNOWN) { "Deze categorie vult de app zelf; kies een andere" }
         val contains = input.contains.trim().replace(Regex("\\s+"), " ")
-        require(input.merchantKey.isNotBlank() || Classifier.squash(contains).length >= 3) { "Kies een tegenpartij of vul minstens drie tekens tekst in" }
+        val account = input.account.trim()
+        require(account.isEmpty() || repo.accounts().any { shortId(it.id) == account }) { "Onbekende rekening" }
+        require(input.merchantKey.isNotBlank() || Classifier.squash(contains).length >= 3 || account.isNotEmpty()) {
+            "Kies een tegenpartij of een rekening, of vul minstens drie tekens tekst in"
+        }
         require(input.direction in setOf("", "AF", "BIJ")) { "Onbekende richting" }
         require(input.amountMin == null || input.amountMin.signum() >= 0) { "Het bedrag kan niet negatief zijn" }
         require(input.amountMin == null || input.amountMax == null || input.amountMin <= input.amountMax) { "Het laagste bedrag is hoger dan het hoogste" }
         return Rule(input.id ?: 0, input.categoryId, input.merchantKey.trim().take(120), contains.take(120), input.direction,
-            input.amountMin, input.amountMax, user)
+            input.amountMin, input.amountMax, user, account = account)
     }
 
     fun saveRule(user: String, input: RuleInput): Mutation = mutate { undo ->
@@ -296,16 +304,21 @@ class LedgerService(
         require(input.budget == null || input.budget.signum() >= 0) { "Een budget kan niet negatief zijn" }
         val all = repo.categories()
         require(all.none { it.id != input.id && it.name.equals(name, ignoreCase = true) }) { "Er is al een categorie met deze naam" }
+        require(input.nature == null || input.nature in setOf("", "F", "V")) { "Onbekende soort uitgaven" }
+        val description = input.description?.trim()?.replace(Regex("\\s+"), " ")?.take(200)
         val budget = input.budget?.takeIf { it.signum() > 0 && input.kind == Knowledge.EXPENSE }
         if (input.id == null) {
             repo.insertCategory(Category(0, name, input.icon.take(16), input.color.take(9), input.kind,
-                (all.maxOfOrNull { it.sort } ?: 0) + 10, budget, input.period, ""))
+                (all.maxOfOrNull { it.sort } ?: 0) + 10, budget, input.period, "", description.orEmpty(),
+                input.nature.orEmpty().takeIf { input.kind == Knowledge.EXPENSE }.orEmpty()))
         } else {
             val before = all.firstOrNull { it.id == input.id } ?: throw IllegalArgumentException("Deze categorie bestaat niet meer")
             // De restpost blijft een uitgavencategorie; naam, pictogram, kleur en budget zijn wel vrij.
             val kind = if (before.sys == Knowledge.UNKNOWN) Knowledge.EXPENSE else input.kind
             repo.updateCategory(before.copy(name = name, icon = input.icon.take(16), color = input.color.take(9), kind = kind,
-                budget = input.budget?.takeIf { it.signum() > 0 && kind == Knowledge.EXPENSE }, period = input.period))
+                budget = input.budget?.takeIf { it.signum() > 0 && kind == Knowledge.EXPENSE }, period = input.period,
+                description = description ?: before.description,
+                nature = (input.nature ?: before.nature).takeIf { kind == Knowledge.EXPENSE }.orEmpty()))
         }
     }
 

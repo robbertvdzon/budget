@@ -21,8 +21,13 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   toekomstige, in die categorie. Tegenpartijen waar het doel per keer verschilt (Tikkie, PayPal)
   deel je per betaling in.
 - **Regels** hebben geen volgorde: de meest specifieke regel wint (tegenpartij, tekst, af/bij,
-  bedrag). Een eigen keuze voor één betaling gaat altijd voor, en elke regel gaat voor de
+  rekening, bedrag). Een eigen keuze voor één betaling gaat altijd voor, en elke regel gaat voor de
   ingebouwde herkenning.
+- **Eén categorie voor een hele rekening**: een regel met alleen een rekening vangt alles wat
+  daar binnenkomt of afgaat, bijvoorbeeld de omzet op een zakelijke rekening. In te stellen bij
+  Rekeningen. Overboekingen tussen eigen rekeningen en regels voor een bepaalde tegenpartij gaan voor.
+- **Toelichting**: elke categorie heeft een korte tekst die zegt waar hij voor is. Die staat bij
+  de budgetten, op het scherm van de categorie en bij het kiezen van een categorie, en is aan te passen.
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
   kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
   categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.
@@ -31,9 +36,14 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   eerste maand: een jaarpremie, een kwartaalnota of een vakantie. Herkende vaste lasten zijn met
   één tik als post over te nemen; het maandbedrag gaat dan evenveel omlaag, zodat niets dubbel telt.
   Het jaaroverzicht zet per maand naast elkaar wat er begroot en wat er uitgegeven is.
+- **Vast of wisselend**: een categorie telt als vaste lasten als de terugkerende posten samen
+  minstens zo groot zijn als het losse maandbedrag, of als je dat zelf zo instelt. Het overzicht
+  houdt de twee uit elkaar: het grote getal is wat er in de wisselende budgetten nog te besteden
+  is; bij vaste lasten staat wat er al is afgeschreven.
 - **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de
   waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
-  niet kan indelen. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
+  niet kan indelen. Bij vaste lasten is "bijna op" geen nieuws; daar komt alleen een bericht als
+  het meer wordt dan begroot. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
 
 ## Opbouw
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { active, averages, categoryMap, itemsByCategory, monthBudget as monthBudgetOf, months, period, saveBudgets, UNKNOWN, useStore, yearBudget, type Category, type Item, type State } from '../store'
+import { active, averages, categoryMap, isFixed, itemsByCategory, monthBudget as monthBudgetOf, months, period, saveBudgets, UNKNOWN, useStore, yearBudget, type Category, type Item, type State } from '../store'
 import { perMonth, recurringByCategory } from '../recurring'
 import { daysInMonth, euro, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { budgetLevel, CategoryBadge, Empty, go, Icon, Meter, PageHeader, Sheet } from '../ui'
@@ -68,6 +68,12 @@ export function CategoryDetail({ id, month }: { id: number; month: string }) {
   return (
     <div className="page">
       <PageHeader title={category.name} backTo="#/" />
+      {(category.description || category.kind === 'EXPENSE') && (
+        <p className="muted category-about">
+          {category.kind === 'EXPENSE' && category.sys !== UNKNOWN && <span className={`nature${isFixed(s, category) ? ' is-fixed' : ''}`}>{isFixed(s, category) ? 'Vaste lasten' : 'Wisselend'}</span>}
+          {category.description}
+        </p>
+      )}
 
       <div className="month-switch">
         <button className="icon-button" aria-label="Vorig jaar" disabled={year <= firstYear} onClick={() => toYear(Number(year) - 1)}>
