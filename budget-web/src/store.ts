@@ -56,18 +56,18 @@ export interface Rule {
   /** De rekening waarvoor de regel geldt; leeg = alle rekeningen. */
   account: string
 }
-/** Een post in het budget: een bedrag dat in bepaalde maanden bovenop het maandbedrag van de categorie komt. */
+/** Een vast bedrag in het budget: het valt in bepaalde maanden en komt daar bovenop het wisselende bedrag van de categorie. */
 export interface Item {
   id: number
   categoryId: number
   name: string
   /** Bedrag per keer, in euro's. */
   amount: number
-  /** Om de hoeveel maanden de post terugkomt (1, 3, 6 of 12); 0 = eenmalig. */
+  /** Om de hoeveel maanden het bedrag terugkomt (1, 3, 6 of 12); 0 = eenmalig. */
   every: number
   /** De eerste of enige maand, als "2026-07". */
   start: string
-  /** De tegenpartij waar de post van is overgenomen; leeg bij een eigen post. */
+  /** De tegenpartij waar het bedrag van is overgenomen; leeg als je het zelf hebt ingevuld. */
   merchantKey: string
 }
 export type ItemDraft = Omit<Item, 'id'> & { id?: number }
@@ -285,10 +285,10 @@ export const reorderCategories = (ids: number[]) => change('/categories/order', 
 export const saveBudgets = (budgets: { id: number; budget: number | null; period: 'M' | 'Y' }[], message?: string) =>
   change('/budgets', { budgets }, message)
 export type BudgetChange = { id: number; budget: number | null; period: 'M' | 'Y' }
-/** Bewaart posten in het budget; [budgets] past in dezelfde stap een maandbedrag aan, zodat één keer ongedaan maken volstaat. */
-export const saveItems = (items: ItemDraft[], budgets: BudgetChange[] = [], message = 'Post opgeslagen.') =>
+/** Bewaart vaste bedragen in het budget; [budgets] past in dezelfde stap een wisselend bedrag aan, zodat één keer ongedaan maken volstaat. */
+export const saveItems = (items: ItemDraft[], budgets: BudgetChange[] = [], message = 'Opgeslagen.') =>
   change('/items', { items, budgets }, message)
-export const deleteItem = (id: number) => change(`/items/${id}`, undefined, 'Post verwijderd.', 'DELETE')
+export const deleteItem = (id: number) => change(`/items/${id}`, undefined, 'Uit het budget gehaald.', 'DELETE')
 export const updateAccount = (id: string, label: string, included: boolean) => change(`/accounts/${id}`, { label, included })
 export const saveSettings = (values: Partial<Settings>) => change('/settings', values)
 
@@ -430,7 +430,7 @@ export function history(s: State, categoryId: number, until: string, size = 12):
 // ---------------------------------------------------------------- budget per maand
 
 const monthNumber = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1
-/** Valt deze post in maand [ym]? Eenmalig alleen in zijn eigen maand, anders om de zoveel maanden vanaf de start. */
+/** Valt dit bedrag in maand [ym]? Eenmalig alleen in zijn eigen maand, anders om de zoveel maanden vanaf de start. */
 export function itemDue(item: Pick<Item, 'every' | 'start'>, ym: string): boolean {
   const gap = monthNumber(ym) - monthNumber(item.start)
   return item.every === 0 ? gap === 0 : gap >= 0 && gap % item.every === 0
@@ -444,29 +444,30 @@ export const itemsByCategory = derived((s) => {
   }
   return map
 })
-/** De posten van een categorie die in [ym] vallen. */
+/** De vaste bedragen van een categorie die in [ym] vallen. */
 export const itemsDue = (s: State, categoryId: number, ym: string) => (itemsByCategory(s).get(categoryId) ?? []).filter((item) => itemDue(item, ym))
-const postsDue = (s: State, categoryId: number, ym: string) => itemsDue(s, categoryId, ym).reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
+/** Wat er in [ym] vast in het budget van een categorie valt, in centen. */
+export const dueCents = (s: State, categoryId: number, ym: string) => itemsDue(s, categoryId, ym).reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
 
-/** Het budget van een categorie in één maand, in centen: het maandbedrag plus de posten van die maand. Bij een jaarbudget 0. */
+/** Het budget van een categorie in één maand, in centen: het wisselende bedrag plus wat er die maand vast valt. Bij een jaarbudget 0. */
 export function monthBudget(s: State, c: Category, ym: string): number {
   if (c.kind !== 'EXPENSE' || c.period === 'Y') return 0
-  return Math.round((c.budget ?? 0) * 100) + postsDue(s, c.id, ym)
+  return Math.round((c.budget ?? 0) * 100) + dueCents(s, c.id, ym)
 }
-/** Het jaarbudget van een categorie, in centen: het jaarbedrag plus alle posten van dat jaar. Bij een maandbudget 0. */
+/** Het jaarbudget van een categorie, in centen: het jaarbedrag plus alles wat er dat jaar vast valt. Bij een maandbudget 0. */
 export function yearBudget(s: State, c: Category, year: string): number {
   if (c.kind !== 'EXPENSE' || c.period !== 'Y') return 0
   let total = Math.round((c.budget ?? 0) * 100)
-  for (let m = 1; m <= 12; m++) total += postsDue(s, c.id, `${year}-${String(m).padStart(2, '0')}`)
+  for (let m = 1; m <= 12; m++) total += dueCents(s, c.id, `${year}-${String(m).padStart(2, '0')}`)
   return total
 }
-/** Wat de terugkerende posten van een categorie gemiddeld per maand kosten, in centen. */
+/** Wat er in een categorie vast terugkomt, omgerekend naar een bedrag per maand, in centen. Eenmalige bedragen tellen niet mee. */
 export function postsPerMonth(s: State, categoryId: number): number {
   return (itemsByCategory(s).get(categoryId) ?? []).reduce((sum, item) => sum + (item.every > 0 ? (item.amount * 100) / item.every : 0), 0)
 }
 /**
  * Bestaat deze categorie uit vaste lasten? Zelf gekozen bij de categorie, en anders afgeleid: vast als de
- * terugkerende posten samen minstens zo groot zijn als het losse bedrag. De backend rekent hetzelfde voor de meldingen.
+ * terugkerende vaste bedragen samen minstens zo groot zijn als het wisselende bedrag. De backend rekent hetzelfde voor de meldingen.
  */
 export function isFixed(s: State, c: Category): boolean {
   if (c.kind !== 'EXPENSE') return false
@@ -476,10 +477,10 @@ export function isFixed(s: State, c: Category): boolean {
   return posts > 0 && posts >= base
 }
 
-/** Wat er in een maand begroot is: het maandbudget, of bij een jaarbudget een twaalfde deel plus de posten van die maand. */
+/** Wat er in een maand begroot is: het maandbudget, of bij een jaarbudget een twaalfde deel plus wat er die maand vast valt. */
 export function planned(s: State, c: Category, ym: string): number {
   if (c.kind !== 'EXPENSE') return 0
-  return c.period === 'Y' ? Math.round(((c.budget ?? 0) * 100) / 12) + postsDue(s, c.id, ym) : monthBudget(s, c, ym)
+  return c.period === 'Y' ? Math.round(((c.budget ?? 0) * 100) / 12) + dueCents(s, c.id, ym) : monthBudget(s, c, ym)
 }
 
 // ---------------------------------------------------------------- zoeken en regels

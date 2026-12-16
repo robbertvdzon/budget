@@ -64,7 +64,7 @@ export function Year({ year }: { year: string }) {
 
       {totalPlan === 0 && totalSpent === 0 ? (
         <Empty icon="🗓️" title={`Nog niets begroot voor ${year}`}>
-          Stel budgetten in of voeg posten toe, zoals een vakantie of een jaarpremie. Dan zie je hier welke maanden duurder worden.
+          Stel budgetten in en zet erbij wat niet elke maand komt, zoals een vakantie of een jaarpremie. Dan zie je hier welke maanden duurder worden.
         </Empty>
       ) : (
         <>
@@ -147,7 +147,7 @@ export function Year({ year }: { year: string }) {
       )}
 
       <section>
-        <h2 className="section-title">Posten die niet elke maand komen</h2>
+        <h2 className="section-title">Wat niet elke maand komt</h2>
         {s.items.some((item) => item.every !== 1) ? (
           <div className="card list">
             {s.items.filter((item) => item.every !== 1).map((item) => <ItemRow key={item.id} s={s} item={item} showCategory onEdit={setEditing} />)}
@@ -156,7 +156,7 @@ export function Year({ year }: { year: string }) {
           <p className="muted">Nog geen. Denk aan een vakantie, de jaarpremie van een verzekering of de gemeentelijke belastingen.</p>
         )}
         <div className="button-row button-row-left">
-          <button className="button button-primary" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Post toevoegen</button>
+          <button className="button button-primary" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Toevoegen</button>
           <button className="button" onClick={() => go('#/meer/budgetten')}>Budgetten</button>
         </div>
       </section>

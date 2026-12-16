@@ -38,7 +38,7 @@ export function Fixed() {
             <div className="hero-number">{euro(total)}</div>
             <div className="hero-foot">
               <span>{euro(total * 12)} per jaar</span>
-              <span>{plural(all.length, 'post', 'posten')}</span>
+              <span>{plural(all.length, 'vaste last', 'vaste lasten')}</span>
             </div>
             <p className="muted small">
               De app herkent zelf wat elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomt. Kosten per kwartaal of jaar zijn omgerekend naar een bedrag per maand.

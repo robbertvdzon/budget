@@ -13,7 +13,7 @@ const RHYTHMS = [
 ]
 const monthOf = (index: number) => `2000-${String(index + 1).padStart(2, '0')}`
 
-/** Wanneer een post valt, in gewone woorden: "eenmalig in juli 2027", "elk kwartaal (jan, apr, jul, okt)". */
+/** Wanneer een bedrag valt, in gewone woorden: "eenmalig in juli 2027", "elk kwartaal (jan, apr, jul, okt)". */
 export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
   if (item.every === 0) return `eenmalig in ${monthName(item.start)}`
   if (item.every === 1) return 'elke maand'
@@ -23,7 +23,7 @@ export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
   return `${everyText(item.every)} (${months.map((m) => monthShort(monthOf(m))).join(', ')})`
 }
 
-/** Eén post in een lijst; een tik opent hem om te wijzigen. */
+/** Eén vast bedrag in een lijst; een tik opent het om te wijzigen. */
 export function ItemRow({ s, item, showCategory = false, onEdit }: { s: State; item: Item; showCategory?: boolean; onEdit: (item: Item) => void }) {
   const category = showCategory ? s.categories.find((c) => c.id === item.categoryId) : undefined
   return (
@@ -39,13 +39,15 @@ export function ItemRow({ s, item, showCategory = false, onEdit }: { s: State; i
   )
 }
 
-/** Een post toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. */
-export function ItemEditor({ s, item, categoryId, month, onClose }: { s: State; item?: Item; categoryId?: number; month?: string; onClose: () => void }) {
+/** Een vast bedrag toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. [every] is het ritme waarmee een nieuw bedrag begint. */
+export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0, onClose }: {
+  s: State; item?: Item; categoryId?: number; month?: string; every?: number; onClose: () => void
+}) {
   const current = today().slice(0, 7)
   const categories = s.categories.filter((c) => c.kind === 'EXPENSE' && (pickable(c) || c.id === item?.categoryId))
   const [name, setName] = useState(item?.name ?? '')
   const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : '')
-  const [every, setEvery] = useState(item?.every ?? 0)
+  const [every, setEvery] = useState(item?.every ?? initialEvery)
   const [category, setCategory] = useState(item?.categoryId ?? categoryId ?? categories[0]?.id ?? 0)
   const [start, setStart] = useState(item?.start ?? month ?? current)
   const amount = parseEuro(text)
@@ -55,13 +57,13 @@ export function ItemEditor({ s, item, categoryId, month, onClose }: { s: State; 
   const years = [...new Set([thisYear - 1, thisYear, thisYear + 1, thisYear + 2, year])].sort()
   const draft: ItemDraft = { id: item?.id, categoryId: category, name: name.trim(), amount: amount ?? 0, every, start, merchantKey: item?.merchantKey ?? '' }
   const save = async () => {
-    if (valid && await saveItems([draft], [], item ? 'Post gewijzigd.' : `${draft.name} staat in het budget.`)) onClose()
+    if (valid && await saveItems([draft], [], item ? `${draft.name} gewijzigd.` : `${draft.name} staat in het budget.`)) onClose()
   }
   return (
-    <Sheet title={item ? 'Post wijzigen' : 'Post toevoegen'} onClose={onClose}>
+    <Sheet title={item ? 'Bedrag wijzigen' : 'Toevoegen aan het budget'} onClose={onClose}>
       <label className="field">
         <span>Waarvoor</span>
-        <input value={name} maxLength={80} placeholder="Bijvoorbeeld zomervakantie of opstalverzekering" autoFocus={!item}
+        <input value={name} maxLength={80} placeholder="Bijvoorbeeld hypotheek, opstalverzekering of zomervakantie" autoFocus={!item}
           onChange={(event) => setName(event.target.value)} />
       </label>
       <div className="field-row">
@@ -99,7 +101,7 @@ export function ItemEditor({ s, item, categoryId, month, onClose }: { s: State; 
       </div>
       <p className="muted small">
         {valid ? `${euroExact(Math.round(amount * 100))}, ${itemWhen({ every, start })}. ` : ''}
-        De post komt in zijn maand bovenop het maandbedrag van de categorie.
+        Het telt mee in de maanden waarin het valt, bovenop het wisselende bedrag van de categorie.
       </p>
       <div className="button-row">
         {item && (
@@ -115,13 +117,13 @@ export function ItemEditor({ s, item, categoryId, month, onClose }: { s: State; 
   )
 }
 
-/** Staat deze herkende vaste last al als post in het budget? */
+/** Staat deze herkende vaste last al in het budget? */
 export function inBudget(s: State, r: Recurring): boolean {
   return s.items.some((item) => item.merchantKey === r.key && item.categoryId === r.categoryId && item.every === r.every
     && Math.abs(item.amount * 100 - r.cents) <= r.cents * 0.15)
 }
 
-/** De herkende vaste last als post: de eerste maand waarin hij voorkwam bepaalt in welke maanden hij valt. */
+/** De herkende vaste last als bedrag in het budget: de eerste maand waarin hij voorkwam bepaalt in welke maanden hij valt. */
 function draftOf(r: Recurring): ItemDraft {
   const first = r.txns.reduce((earliest, t) => (t.ym < earliest ? t.ym : earliest), r.txns[0].ym)
   return {
@@ -131,8 +133,8 @@ function draftOf(r: Recurring): ItemDraft {
 }
 
 /**
- * Herkende vaste lasten overnemen als posten in het budget. Ze zaten al in het gemiddelde waarop
- * het maandbedrag is gebaseerd; daarom gaat dat bedrag standaard evenveel omlaag.
+ * Herkende vaste lasten overnemen in het budget. Ze zaten al in het gemiddelde waarop het
+ * wisselende bedrag is gebaseerd; daarom gaat dat bedrag standaard evenveel omlaag.
  */
 export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: number; onClose: () => void }) {
   const fresh = recurring(s).filter((r) => (categoryId === undefined || r.categoryId === categoryId) && !inBudget(s, r))
@@ -140,7 +142,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
   const [lower, setLower] = useState(true)
   const chosen = fresh.filter((r) => picked.has(r.id)).slice(0, 60)
   const sections = s.categories.map((category) => ({ category, list: fresh.filter((r) => r.categoryId === category.id) })).filter((x) => x.list.length > 0)
-  // Per categorie het nieuwe vaste bedrag: wat er was, min wat nu als post in het budget komt.
+  // Per categorie het nieuwe wisselende bedrag: wat er was, min wat nu vast in het budget komt.
   const budgets: BudgetChange[] = []
   for (const { category, list } of sections) {
     if (!category.budget) continue
@@ -156,7 +158,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
   })
   const save = async () => {
     const lowered = lower ? budgets : []
-    const message = `${plural(chosen.length, 'post', 'posten')} in het budget gezet.${lowered.length > 0 ? ' Het maandbedrag is evenveel verlaagd.' : ''}`
+    const message = `${plural(chosen.length, 'vaste last', 'vaste lasten')} in het budget gezet.${lowered.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`
     if (await saveItems(chosen.map(draftOf), lowered, message)) onClose()
   }
   return (
@@ -165,7 +167,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
         <p className="muted">Alle herkende vaste lasten staan al in het budget.</p>
       ) : (
         <>
-          <p className="sheet-sub">Kies wat je als post in het budget wilt. Elke post telt mee in de maanden waarin hij valt.</p>
+          <p className="sheet-sub">Kies wat je vast in het budget wilt. Elk bedrag telt mee in de maanden waarin het valt.</p>
           {sections.map(({ category, list }) => (
             <div key={category.id}>
               {categoryId === undefined && (
@@ -192,9 +194,9 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
             <label className="row check-row lower-row">
               <input type="checkbox" checked={lower} onChange={() => setLower(!lower)} />
               <span className="row-main">
-                <span className="row-title wrap">Maandbedrag evenveel verlagen</span>
+                <span className="row-title wrap">Wisselend bedrag evenveel verlagen</span>
                 <span className="row-sub full">
-                  Deze kosten zitten nu al in het bedrag dat je per maand hebt ingevuld. Laat dit aan staan, anders tellen ze dubbel.
+                  Deze kosten zitten nu al in het wisselende bedrag van de categorie. Laat dit aan staan, anders tellen ze dubbel.
                   {budgets.length === 1 && ` Het wordt ${budgets[0].budget ? euro(budgets[0].budget * 100) : '€ 0'} per ${budgets[0].period === 'Y' ? 'jaar' : 'maand'}.`}
                 </span>
               </span>
@@ -203,7 +205,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
           <div className="button-row">
             <button className="button" onClick={onClose}>Annuleren</button>
             <button className="button button-primary" disabled={chosen.length === 0 || s.busy > 0} onClick={save}>
-              {plural(chosen.length, 'post', 'posten')} toevoegen
+              {plural(chosen.length, 'vaste last', 'vaste lasten')} toevoegen
             </button>
           </div>
         </>

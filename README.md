@@ -31,13 +31,17 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
   kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
   categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.
-- **Budget per maand** is het maandbedrag van een categorie plus de *posten* die in die maand vallen.
-  Een post is een bedrag met een ritme (eenmalig, elke maand, elk kwartaal, halfjaar of jaar) en een
-  eerste maand: een jaarpremie, een kwartaalnota of een vakantie. Herkende vaste lasten zijn met
-  één tik als post over te nemen; het maandbedrag gaat dan evenveel omlaag, zodat niets dubbel telt.
-  Het jaaroverzicht zet per maand naast elkaar wat er begroot en wat er uitgegeven is.
-- **Vast of wisselend**: een categorie telt als vaste lasten als de terugkerende posten samen
-  minstens zo groot zijn als het losse maandbedrag, of als je dat zelf zo instelt. Het overzicht
+- **Budget per maand** bestaat uit drie soorten bedragen: wat elke maand vast terugkomt (hypotheek,
+  abonnement), wat in een bepaalde maand valt (een jaarpremie, een kwartaalnota, een vakantie) en
+  een wisselend bedrag voor de rest. Alleen het wisselende bedrag vul je in; de vaste bedragen
+  hebben een ritme (eenmalig, elke maand, elk kwartaal, halfjaar of jaar) en een eerste maand, en
+  tellen mee in de maand waarin ze vallen. Het scherm Budgetten toont per categorie één regel,
+  met een bereik en een gemiddelde als de maanden verschillen, gerekend over de komende twaalf
+  maanden. Herkende vaste lasten zijn met één tik over te nemen; het wisselende bedrag gaat dan
+  evenveel omlaag, zodat niets dubbel telt. Het jaaroverzicht zet per maand naast elkaar wat er
+  begroot en wat er uitgegeven is.
+- **Vast of wisselend**: een categorie telt als vaste lasten als wat er vast in het budget staat
+  minstens zo groot is als het wisselende bedrag, of als je dat zelf zo instelt. Het overzicht
   houdt de twee uit elkaar: het grote getal is wat er in de wisselende budgetten nog te besteden
   is; bij vaste lasten staat wat er al is afgeschreven.
 - **Meldingen** gaan als web push naar elk toestel waarop ze zijn aangezet: bij de

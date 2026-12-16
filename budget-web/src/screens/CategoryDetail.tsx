@@ -48,7 +48,7 @@ export function CategoryDetail({ id, month }: { id: number; month: string }) {
   const span = counted.length === 0 ? '' : counted.length === 1 ? monthName(counted[0].ym, false)
     : `${monthShort(counted[0].ym)} t/m ${monthShort(counted.at(-1)!.ym)}`
 
-  // Het budget is het vaste bedrag plus de posten die in de maand (of het jaar) vallen.
+  // Het budget is het wisselende bedrag plus wat er in de maand (of het jaar) vast valt.
   const yearly = category.period === 'Y'
   const budget = yearly ? yearBudget(s, category, year) : 0
   const budgets = data.map((d) => monthBudgetOf(s, category, d.ym))
@@ -153,12 +153,12 @@ export function CategoryDetail({ id, month }: { id: number; month: string }) {
 
       {category.kind === 'EXPENSE' && category.sys !== UNKNOWN && (
         <section>
-          <h2 className="section-title">Posten in het budget</h2>
+          <h2 className="section-title">Vast in het budget</h2>
           {items.length > 0
             ? <div className="card list">{items.map((item) => <ItemRow key={item.id} s={s} item={item} onEdit={setPost} />)}</div>
-            : <p className="muted small">Een post is een bedrag dat in bepaalde maanden bovenop het maandbedrag komt: een jaarpremie, een kwartaalnota of een vakantie.</p>}
+            : <p className="muted small">Hier komt wat vast terugkomt of in een bepaalde maand valt: de hypotheek, een jaarpremie, een kwartaalnota of een vakantie.</p>}
           <div className="button-row button-row-left">
-            <button className="button" onClick={() => setPost('new')}><Icon name="plus" size={16} /> Post toevoegen</button>
+            <button className="button" onClick={() => setPost('new')}><Icon name="plus" size={16} /> Toevoegen</button>
             {missing > 0 && <button className="button" onClick={() => setPost('takeover')}>Neem {plural(missing, 'vaste last', 'vaste lasten')} over</button>}
           </div>
         </section>
@@ -196,7 +196,7 @@ export function CategoryDetail({ id, month }: { id: number; month: string }) {
 /**
  * De twaalf maanden van het jaar. Eén reeks, dus één kleur; de gekozen maand is vol, de rest
  * teruggezet. De stippellijn is het gemiddelde; het streepje per maand is het budget van die maand,
- * dat hoger ligt in een maand waarin een post valt.
+ * dat hoger ligt in een maand waarin iets extra's valt.
  */
 function YearChart({ categoryId, data, month, current, average, budgets }: {
   categoryId: number; data: { ym: string; net: number }[]; month: string; current: string; average: number; budgets: number[]
@@ -239,7 +239,7 @@ export function BudgetEditor({ s, category, onClose }: { s: State; category: Cat
   const [per, setPer] = useState<'M' | 'Y'>(category.period)
   const average = averages(s)
   const monthly = (average.byCat.get(category.id) ?? 0) / 100
-  // Wat al als post in het budget staat, hoeft niet nog eens in het vaste bedrag.
+  // Wat al vast in het budget staat, hoeft niet nog eens in het wisselende bedrag.
   const inPosts = (itemsByCategory(s).get(category.id) ?? []).reduce((total, item) => total + (item.every > 0 ? item.amount / item.every : 0), 0)
   const rest = monthly - inPosts
   const suggestion = rest > 0 ? roundUp(per === 'Y' ? rest * 12 : rest) : 0
@@ -248,7 +248,7 @@ export function BudgetEditor({ s, category, onClose }: { s: State; category: Cat
     if (await saveBudgets([{ id: category.id, budget, period: per }], budget ? `Budget voor ${category.name}: € ${budget} per ${per === 'Y' ? 'jaar' : 'maand'}.` : `Budget voor ${category.name} verwijderd.`)) onClose()
   }
   return (
-    <Sheet title={`Budget voor ${category.name}`} onClose={onClose}>
+    <Sheet title={`Wisselend bedrag voor ${category.name}`} onClose={onClose}>
       <div className="field-row">
         <label className="field money">
           <span>Bedrag</span>
@@ -269,11 +269,11 @@ export function BudgetEditor({ s, category, onClose }: { s: State; category: Cat
       {suggestion > 0 && (
         <p className="muted small">
           Gemiddeld gaf je hier {euro(monthly * 100)} per maand aan uit (laatste {plural(average.months, 'maand', 'maanden')})
-          {inPosts > 0 && `, waarvan ${euro(inPosts * 100)} al als post in het budget staat`}.{' '}
+          {inPosts > 0 && `, waarvan ${euro(inPosts * 100)} al vast in het budget staat`}.{' '}
           <button className="link" onClick={() => setText(String(suggestion))}>Neem {euro(suggestion * 100)}</button>
         </p>
       )}
-      <p className="muted small">Dit is het vaste bedrag per {per === 'Y' ? 'jaar' : 'maand'}; posten komen daar in hun eigen maand bovenop.</p>
+      <p className="muted small">Dit is wat je per {per === 'Y' ? 'jaar' : 'maand'} los uitgeeft. Wat vast in het budget staat, komt daar in zijn eigen maand bovenop.</p>
       <div className="button-row">
         {category.budget !== null && <button className="button" onClick={() => save(null)}>Geen budget</button>}
         <button className="button button-primary" disabled={value === null} onClick={() => save(value || null)}>Opslaan</button>

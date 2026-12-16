@@ -1,17 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { session } from '../api'
 import {
-  accountName, active, averages, byMerchant, categoryMap, deleteCategory, deleteRule, describeRule, getState, isFixed, itemsByCategory, postsPerMonth,
-  reorderCategories, ruleMatches, saveBudgets, saveCategory, saveRule, saveSettings, showToast, syncNow, UNKNOWN, updateAccount, useStore,
-  type Category, type Item, type Kind, type Rule, type RuleDraft, type State,
+  accountName, active, byMerchant, categoryMap, deleteCategory, deleteRule, describeRule, getState,
+  reorderCategories, ruleMatches, saveCategory, saveRule, saveSettings, showToast, syncNow, UNKNOWN, updateAccount, useStore,
+  type Category, type Kind, type Rule, type RuleDraft, type State,
 } from '../store'
-import { recurring } from '../recurring'
-import { inBudget, ItemEditor, itemWhen, TakeOver } from './Items'
-import { ago, count, euro, euroExact, parseEuro, plural } from '../format'
+import { ago, count, euroExact, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
-import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
-import { roundUp } from './CategoryDetail'
-import { CategoryHistory } from './CategoryHistory'
+import { CategoryBadge, CategoryPicker, Empty, Icon, PageHeader, Sheet } from '../ui'
+import { Budgets, NatureChoice, natureHelp } from './Budgets'
 import { TxnRow } from './TxnRow'
 
 export function More({ page, preview }: { page: string; preview: boolean }) {
@@ -37,8 +34,9 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
   ]
   return (
     <div className="page">
-      <header className="page-header"><h1>Meer</h1></header>
-      <div className="card list">
+      {/* Op een breed scherm staan de vijf onderdelen al in het menu; dan blijft hier alleen de bank en het account over. */}
+      <header className="page-header"><h1><span className="phone-only">Meer</span><span className="wide-only">Bank en account</span></h1></header>
+      <div className="card list phone-only">
         {items.map((item) => (
           <a key={item.href} className="row row-button" href={item.href}>
             <span className="menu-icon"><Icon name={item.icon} /></span>
@@ -83,187 +81,6 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
         </div>
       </div>
     </div>
-  )
-}
-
-// ---------------------------------------------------------------- budgetten
-
-function Budgets({ s }: { s: State }) {
-  const expense = s.categories.filter((c) => c.kind === 'EXPENSE')
-  const average = averages(s)
-  const entryOf = (c: Category) => ({ text: c.budget ? String(c.budget).replace('.', ',') : '', per: c.period })
-  const [form, setForm] = useState<Record<number, { text: string; per: 'M' | 'Y' }>>(() => Object.fromEntries(expense.map((c) => [c.id, entryOf(c)])))
-  const [post, setPost] = useState<{ item?: Item; categoryId: number } | null>(null)
-  const [takeOver, setTakeOver] = useState<number | 'all' | null>(null)
-  const [history, setHistory] = useState<Category | null>(null)
-  const [nature, setNature] = useState<Category | null>(null)
-  // Na een wijziging ververst alleen wat op de server veranderd is; een bedrag dat je net hebt getypt blijft staan.
-  const stored = useRef(new Map(expense.map((c) => [c.id, `${c.budget}|${c.period}`])))
-  useEffect(() => setForm((old) => {
-    const next = { ...old }
-    for (const c of expense) {
-      const key = `${c.budget}|${c.period}`
-      if (stored.current.get(c.id) !== key || !next[c.id]) next[c.id] = entryOf(c)
-      stored.current.set(c.id, key)
-    }
-    return next
-  }), [s.rev])
-  const posts = itemsByCategory(s)
-  /** Wat de terugkerende posten van een categorie gemiddeld per maand kosten, in euro's. */
-  const postsMonthly = (c: Category) => postsPerMonth(s, c.id) / 100
-  const missing = recurring(s).filter((r) => !inBudget(s, r))
-
-  const changed = expense.filter((c) => {
-    const value = parseEuro(form[c.id]?.text ?? '') || null
-    return value !== (c.budget || null) || (value !== null && form[c.id].per !== c.period)
-  })
-  // Het totaal is meer dan de som van de invulvakken: de posten komen er bovenop.
-  const baseTotal = expense.reduce((sum, c) => {
-    const value = parseEuro(form[c.id]?.text ?? '') ?? 0
-    return sum + (form[c.id]?.per === 'Y' ? value / 12 : value)
-  }, 0)
-  const postsTotal = expense.reduce((sum, c) => sum + postsMonthly(c), 0)
-  const monthlyTotal = baseTotal + postsTotal
-  const set = (id: number, patch: Partial<{ text: string; per: 'M' | 'Y' }>) => setForm((f) => ({ ...f, [id]: { ...f[id], ...patch } }))
-  const suggestion = (c: Category, per: 'M' | 'Y') => {
-    // Wat al als post in het budget staat, hoeft niet nog eens in het maandbedrag.
-    const monthly = (average.byCat.get(c.id) ?? 0) / 100 - postsMonthly(c)
-    return monthly > 0 ? roundUp(per === 'Y' ? monthly * 12 : monthly) : 0
-  }
-  const fillAll = () => setForm((f) => {
-    const next = { ...f }
-    for (const c of expense) if (!next[c.id].text && suggestion(c, next[c.id].per) > 0) next[c.id] = { ...next[c.id], text: String(suggestion(c, next[c.id].per)) }
-    return next
-  })
-  const save = async () => {
-    const budgets = changed.map((c) => ({ id: c.id, budget: parseEuro(form[c.id].text) || null, period: form[c.id].per }))
-    if (await saveBudgets(budgets, `${plural(budgets.length, 'budget', 'budgetten')} opgeslagen.`)) go('#/')
-  }
-
-  return (
-    <div className="page has-footer">
-      <PageHeader title="Budgetten" backTo="#/meer" />
-      <p className="muted">
-        Het budget van een categorie is het <strong>maandbedrag</strong> in het vak, plus de <strong>posten</strong> eronder: bedragen die in
-        bepaalde maanden terugkomen, zoals de hypotheek, een kwartaalnota, een jaarpremie of een vakantie. Leeg laten mag: dan houdt de app
-        die categorie wel bij, maar zonder grens. Tik op een categorie om te zien wat je daar de afgelopen maanden betaalde.
-        {average.months > 0 && ` Het gemiddelde is berekend over de laatste ${plural(average.months, 'volle maand', 'volle maanden')}.`}
-      </p>
-      <div className="button-row button-row-left">
-        {average.months > 0 && <button className="button" onClick={fillAll}>Vul lege budgetten met het gemiddelde</button>}
-        {missing.length > 0 && (
-          <button className="button" onClick={() => setTakeOver('all')}>Neem {plural(missing.length, 'vaste last', 'vaste lasten')} over</button>
-        )}
-      </div>
-      <div className="card list">
-        {expense.map((c) => {
-          const entry = form[c.id] ?? { text: '', per: c.period }
-          const hint = suggestion(c, entry.per)
-          const times = entry.per === 'Y' ? 12 : 1
-          const usual = (average.byCat.get(c.id) ?? 0) * times
-          const inPosts = postsMonthly(c) * 100 * times
-          const usualText = `Gemiddeld ${euro(usual)} per ${entry.per === 'Y' ? 'jaar' : 'maand'} uitgegeven${inPosts > 0 ? `, waarvan ${euro(inPosts)} in posten` : ''}`
-          const base = (parseEuro(entry.text) ?? 0) * 100
-          const fixed = isFixed(s, c)
-          return (
-            <div key={c.id} className="row budget-edit">
-              <button className="budget-head" onClick={() => setHistory(c)} title="Bekijk wat je hier de afgelopen maanden betaalde">
-                <CategoryBadge category={c} size={32} />
-                <span className="budget-name">{c.name}</span>
-              </button>
-              <span className="money-input">
-                <span aria-hidden="true">€</span>
-                <input inputMode="decimal" value={entry.text} placeholder="–" aria-label={`Budget voor ${c.name}`}
-                  onChange={(event) => set(c.id, { text: event.target.value })} />
-              </span>
-              <button className="per-toggle" onClick={() => set(c.id, { per: entry.per === 'M' ? 'Y' : 'M' })}
-                aria-label={`Per ${entry.per === 'M' ? 'maand' : 'jaar'}; tik om te wisselen`}>
-                {entry.per === 'M' ? '/mnd' : '/jaar'}
-              </button>
-              <div className="budget-info">
-                {c.description && <span className="budget-desc">{c.description}</span>}
-                <span className="budget-meta">
-                  {c.sys !== UNKNOWN && (
-                    <button className={`nature${fixed ? ' is-fixed' : ''}`} onClick={() => setNature(c)}
-                      aria-label={`${c.name} is nu ${fixed ? 'vaste lasten' : 'wisselend'}; tik om te wijzigen`}>
-                      {fixed ? 'Vaste lasten' : 'Wisselend'}
-                    </button>
-                  )}
-                  {hint > 0
-                    ? <button className="link" onClick={() => set(c.id, { text: String(hint) })}>{usualText} · neem {euro(hint * 100)}</button>
-                    : <span className="muted">{usual > 0 ? `${usualText}.` : 'Nog geen uitgaven in deze categorie.'}</span>}
-                </span>
-              </div>
-              {c.sys !== UNKNOWN && (
-                <div className="budget-posts">
-                  {(posts.get(c.id) ?? []).map((item) => (
-                    <button key={item.id} className="post-line" onClick={() => setPost({ item, categoryId: c.id })}>
-                      <span>{item.name} <span className="muted">· {itemWhen(item)}</span></span>
-                      <span>{euro(Math.round(item.amount * 100))}</span>
-                    </button>
-                  ))}
-                  <div className="post-links">
-                    <button className="link" onClick={() => setPost({ categoryId: c.id })}>+ Post toevoegen</button>
-                    {missing.some((r) => r.categoryId === c.id) && (
-                      <button className="link" onClick={() => setTakeOver(c.id)}>
-                        Neem {plural(missing.filter((r) => r.categoryId === c.id).length, 'vaste last', 'vaste lasten')} over
-                      </button>
-                    )}
-                    <button className="link" onClick={() => setHistory(c)}>Betalingen bekijken</button>
-                  </div>
-                  {inPosts > 0 && (
-                    <div className="budget-sum">
-                      <span>{euro(base)} {entry.per === 'Y' ? 'jaarbedrag' : 'maandbedrag'} + {euro(inPosts)} posten</span>
-                      <span>samen <strong>{euro(base + inPosts)}</strong> per {entry.per === 'Y' ? 'jaar' : 'maand'}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-      <div className="footer-bar">
-        <span className="footer-total">
-          <span>Gemiddeld <strong>{euro(monthlyTotal * 100)}</strong> per maand</span>
-          {postsTotal > 0 && <span className="small muted">{euro(baseTotal * 100)} maandbedragen + {euro(postsTotal * 100)} posten</span>}
-        </span>
-        <button className="button button-primary" disabled={changed.length === 0 || s.busy > 0} onClick={save}>Opslaan</button>
-      </div>
-      {history && <CategoryHistory s={s} category={history} onClose={() => setHistory(null)} />}
-      {nature && <NatureSheet s={s} category={categoryMap(s).get(nature.id) ?? nature} onClose={() => setNature(null)} />}
-      {post && <ItemEditor s={s} item={post.item} categoryId={post.categoryId} onClose={() => setPost(null)} />}
-      {takeOver !== null && <TakeOver s={s} categoryId={takeOver === 'all' ? undefined : takeOver} onClose={() => setTakeOver(null)} />}
-    </div>
-  )
-}
-
-/** De drie keuzes voor "vaste lasten of wisselend"; bij automatisch staat erbij wat de app er nu van maakt. */
-function NatureChoice({ s, category, value, onChange }: { s: State; category: Category | null; value: Category['nature']; onChange: (value: Category['nature']) => void }) {
-  const derived = category && isFixed(s, { ...category, nature: '' }) ? 'vaste lasten' : 'wisselend'
-  return (
-    <>
-      <div className="segmented segmented-wide">
-        <button className={value === '' ? 'is-active' : ''} onClick={() => onChange('')}>Automatisch</button>
-        <button className={value === 'F' ? 'is-active' : ''} onClick={() => onChange('F')}>Vaste lasten</button>
-        <button className={value === 'V' ? 'is-active' : ''} onClick={() => onChange('V')}>Wisselend</button>
-      </div>
-      {category && <span className="field-help">Automatisch maakt hier nu <strong>{derived}</strong> van.</span>}
-    </>
-  )
-}
-const natureHelp = 'Vaste lasten worden vanzelf afgeschreven: de app laat zien wat er al af is en waarschuwt alleen als het meer wordt dan begroot. '
-  + 'Bij wisselende uitgaven zie je wat je nog kunt besteden. Automatisch noemt een categorie vast als de terugkerende posten samen minstens zo groot zijn als het losse maandbedrag.'
-
-function NatureSheet({ s, category, onClose }: { s: State; category: Category; onClose: () => void }) {
-  return (
-    <Sheet title={`${category.name}: vast of wisselend?`} onClose={onClose}>
-      <NatureChoice s={s} category={category} value={category.nature} onChange={async (nature) => {
-        if (nature === category.nature) return onClose()
-        if (await saveCategory({ ...category, nature })) onClose()
-      }} />
-      <p className="muted small">{natureHelp}</p>
-    </Sheet>
   )
 }
 

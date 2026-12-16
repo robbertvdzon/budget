@@ -109,7 +109,7 @@ export function PageHeader({ title, backTo, children }: { title: string; backTo?
   return (
     <header className="page-header">
       {backTo && (
-        <button className="icon-button" onClick={() => back(backTo)} aria-label="Terug">
+        <button className={`icon-button${backTo === '#/meer' ? ' phone-only' : ''}`} onClick={() => back(backTo)} aria-label="Terug">
           <Icon name="left" />
         </button>
       )}
@@ -141,7 +141,7 @@ export function budgetLevel(spent: number, budget: number, warnAt: number): 'ok'
 
 // ---------------------------------------------------------------- venster (onderaan op de telefoon, midden op een groot scherm)
 
-export function Sheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Sheet({ title, onClose, children, wide, className }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -163,7 +163,7 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
   }, [])
   return (
     <div className="sheet-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={`sheet${wide ? ' sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+      <div className={`sheet${wide ? ' sheet-wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         <div className="sheet-head">
           <h2>{title}</h2>
           <button className="icon-button" onClick={onClose} aria-label="Sluiten">
@@ -209,7 +209,7 @@ export function CategoryPicker({ title, subtitle, current, suggested, incoming, 
   const top = (suggested ?? []).map((id) => categoryMap(s).get(id)).filter((c): c is Category => !!c && visible.includes(c))
   const first = top[0] ?? visible[0]
   return (
-    <Sheet title={title} onClose={onClose}>
+    <Sheet title={title} onClose={onClose} className="sheet-picker">
       {subtitle && <p className="sheet-sub">{subtitle}</p>}
       <div className="search">
         <Icon name="search" size={18} />
@@ -228,18 +228,21 @@ export function CategoryPicker({ title, subtitle, current, suggested, incoming, 
           </div>
         </>
       )}
-      {(incoming ? ['INCOME', 'EXCLUDED', 'EXPENSE'] as const : ['EXPENSE', 'INCOME', 'EXCLUDED'] as const).map((kind) => {
-        const list = visible.filter((c) => c.kind === kind)
-        if (list.length === 0) return null
-        return (
-          <div key={kind}>
-            <h3 className="picker-title">{kindTitle[kind]}</h3>
-            <div className="picker-grid">
-              {list.map((c) => <PickerItem key={c.id} category={c} active={c.id === current} onPick={onPick} />)}
+      {/* Op een breed scherm staan korte groepen naast elkaar, zodat alles zonder scrollen past. */}
+      <div className="picker-groups">
+        {(incoming ? ['INCOME', 'EXCLUDED', 'EXPENSE'] as const : ['EXPENSE', 'INCOME', 'EXCLUDED'] as const).map((kind) => {
+          const list = visible.filter((c) => c.kind === kind)
+          if (list.length === 0) return null
+          return (
+            <div key={kind} className={`picker-group${list.length <= 4 ? ' is-small' : ''}`}>
+              <h3 className="picker-title">{kindTitle[kind]}</h3>
+              <div className="picker-grid">
+                {list.map((c) => <PickerItem key={c.id} category={c} active={c.id === current} onPick={onPick} />)}
+              </div>
             </div>
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
       {visible.length === 0 && <p className="muted center">Geen categorie met “{filter}”. Een nieuwe maak je bij Meer › Categorieën.</p>}
       {footer && <div className="sheet-footer">{footer}</div>}
     </Sheet>
