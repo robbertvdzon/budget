@@ -115,6 +115,8 @@ export interface State {
   rules: Rule[]
   items: Item[]
   mixed: Set<string>
+  /** Wat de app als vaste last herkende, maar het volgens de gebruiker niet is. */
+  notFixed: NotFixed[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -127,6 +129,13 @@ export interface State {
   hidden: Set<string>
 }
 
+/** Een herkende reeks die geen vaste last is; een leeg label geldt voor alles van die tegenpartij in die categorie. */
+export interface NotFixed {
+  merchantKey: string
+  categoryId: number
+  label: string
+}
+
 type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null]
 interface Meta {
   accounts: Account[]
@@ -134,6 +143,7 @@ interface Meta {
   rules: Rule[]
   items?: Item[]
   mixed: string[]
+  notFixed?: NotFixed[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -164,7 +174,7 @@ function parse(row: Row): Txn {
 let state: State = {
   status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], items: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<State>) {
@@ -183,7 +193,7 @@ export function useStore(): State {
 function metaPatch(meta: Meta): Partial<State> {
   return {
     accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules, items: meta.items ?? [],
-    mixed: new Set(meta.mixed), settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
 
@@ -285,6 +295,8 @@ export async function undo(token: string) {
 }
 export const setMixed = (merchantKey: string, mixed: boolean) =>
   change('/mixed', { merchantKey, mixed }, mixed ? 'Voortaan per betaling bekijken.' : 'Niet meer wisselend.')
+/** Haalt een herkende reeks weg bij de vaste lasten ([skip]) of zet hem terug. */
+export const setNotFixed = (reeks: NotFixed, skip: boolean, message: string) => change('/not-fixed', { ...reeks, skip }, message)
 export const saveRule = (rule: RuleDraft, message = 'Regel opgeslagen.') => change('/rules', rule, message)
 export const deleteRule = (id: number) => change(`/rules/${id}`, undefined, 'Regel verwijderd.', 'DELETE')
 export const saveCategory = (input: Partial<Category> & { name: string }) => change('/categories', input)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detect, perMonth, plusMonths } from './recurring'
+import { detect, isSkipped, perMonth, plusMonths } from './recurring'
 import type { Txn } from './store'
 
 let next = 1
@@ -86,5 +86,28 @@ describe('terugkerende kosten herkennen', () => {
   it('houdt categorieën gescheiden', () => {
     const txns = [...series('BELASTING', '2026-01-27', 1, 11, 58, 'AB-123-C', 3), ...series('BELASTING', '2026-01-30', 1, 11, 652, 'IB/PVV', 2)]
     expect(detect(txns, UNTIL).map((r) => [r.categoryId, r.cents])).toEqual([[2, 65200], [3, 5800]])
+  })
+})
+
+describe('geen vaste last', () => {
+  const txns = [
+    ...series('WEBWINKEL', '2026-01-01', 1, 12, 4.99, 'Bestelling', 5),
+    ...series('BELASTING', '2026-01-30', 1, 11, 652, 'IB/PVV 2026 TERMIJN', 3),
+    ...series('BELASTING', '2026-01-30', 1, 11, 350, 'ZVW 2026 TERMIJN', 3),
+  ]
+  const found = detect(txns, UNTIL)
+  const kept = (list: { merchantKey: string; categoryId: number; label: string }[]) =>
+    found.filter((r) => !isSkipped(list, r)).map((r) => (r.label ? `${r.key} ${r.label}` : r.key))
+
+  it('haalt alleen de gekozen reeks weg', () => {
+    expect(kept([])).toEqual(['BELASTING IB/PVV', 'BELASTING ZVW', 'WEBWINKEL'])
+    expect(kept([{ merchantKey: 'WEBWINKEL', categoryId: 5, label: '' }])).toEqual(['BELASTING IB/PVV', 'BELASTING ZVW'])
+    expect(kept([{ merchantKey: 'BELASTING', categoryId: 3, label: 'ZVW' }])).toEqual(['BELASTING IB/PVV', 'WEBWINKEL'])
+  })
+
+  it('geldt per categorie, en zonder label voor alles van die tegenpartij daar', () => {
+    // Staat de tegenpartij inmiddels in een andere categorie, dan beoordeel je hem daar opnieuw.
+    expect(kept([{ merchantKey: 'WEBWINKEL', categoryId: 9, label: '' }])).toContain('WEBWINKEL')
+    expect(kept([{ merchantKey: 'BELASTING', categoryId: 3, label: '' }])).toEqual(['WEBWINKEL'])
   })
 })

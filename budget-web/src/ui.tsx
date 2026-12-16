@@ -14,8 +14,36 @@ function parseRoute(): Route {
 }
 let route = parseRoute()
 const routeListeners = new Set<() => void>()
+
+// Elke stap in de geschiedenis van de browser onthoudt hoe ver er gescrold was. Wie teruggaat,
+// komt daardoor terug op dezelfde plek in de lijst; een nieuwe pagina begint bovenaan.
+const places = new Map<string, number>()
+const loadedAt = Date.now()
+let steps = 0
+/** Het kenmerk van de stap waar de browser nu op staat; een nieuwe stap krijgt er hier een. */
+function currentStep(): { id: string; fresh: boolean } {
+  const known = (window.history.state as { step?: string } | null)?.step
+  if (known) return { id: known, fresh: false }
+  const id = `${loadedAt}.${++steps}`
+  window.history.replaceState({ step: id }, '')
+  return { id, fresh: true }
+}
+// De browser zet de plek zelf terug voordat de pagina getekend is; dat doen we daarom hier.
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
+let step = currentStep().id
+let landing: number | null = null
+/** Waar de pagina na de laatste stap moet staan; `null` = laten staan (alleen een filter veranderde). */
+export const landingPlace = () => landing
+
 window.addEventListener('hashchange', () => {
+  // De oude pagina staat er nog: onthoud hoe ver die gescrold was.
+  places.set(step, window.scrollY)
+  const before = route.path.join('/')
   route = parseRoute()
+  const samePage = before === route.path.join('/')
+  const { id, fresh } = currentStep()
+  landing = (fresh ? undefined : places.get(id)) ?? (samePage ? null : 0)
+  step = id
   routeListeners.forEach((listener) => listener())
 })
 export function useRoute(): Route {

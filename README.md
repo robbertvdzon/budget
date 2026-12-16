@@ -36,7 +36,12 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   maken zet alles terug.
 - **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
   kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Elke
-  categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt.
+  categorie toont het hele kalenderjaar, het gemiddelde per maand en wat er vast terugkomt. Soms is
+  een ritme toeval (een bestelling die elke maand terugkomt): het kruisje achter een vaste last
+  haalt hem weg, en onderaan het scherm staat wat is weggehaald, met *Terugzetten*. De keuze geldt
+  per tegenpartij, categorie en reeks.
+- **Terug** in de browser of op de telefoon brengt je terug op dezelfde plek in de lijst; een
+  nieuwe pagina begint bovenaan.
 - **Budget per maand** bestaat uit drie soorten bedragen: wat elke maand vast terugkomt (hypotheek,
   abonnement), wat in een bepaalde maand valt (een jaarpremie, een kwartaalnota, een vakantie) en
   een wisselend bedrag voor de rest. Alleen het wisselende bedrag vul je in; de vaste bedragen

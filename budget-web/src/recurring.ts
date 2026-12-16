@@ -1,6 +1,6 @@
 // Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
 // De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
-import { active, categoryMap, derived, type State, type Txn } from './store'
+import { active, categoryMap, derived, type NotFixed, type State, type Txn } from './store'
 
 /** Om de hoeveel maanden een betaling terugkomt. */
 export type Every = 1 | 3 | 6 | 12
@@ -282,13 +282,29 @@ export function detect(txns: Txn[], until: string): Recurring[] {
   return result.sort((a, b) => perMonth(b) - perMonth(a) || a.name.localeCompare(b.name))
 }
 
-/** Alle terugkerende kosten van het huishouden, de duurste per maand eerst. */
-export const recurring = derived((s: State) => {
+/** Het label waarmee een reeks wordt onthouden als "geen vaste last". */
+export const skipLabel = (r: Recurring) => r.label.slice(0, 120)
+
+/**
+ * Staat deze reeks op de lijst "geen vaste last"? Een keuze zonder label geldt voor alles van die
+ * tegenpartij in die categorie, zodat ze blijft gelden als er later een tweede reeks bij komt.
+ */
+export const isSkipped = (list: NotFixed[], r: Recurring) =>
+  list.some((n) => n.merchantKey === r.key && n.categoryId === r.categoryId && (n.label === '' || n.label === skipLabel(r)))
+
+/** Alles wat de app als terugkerend herkent, ook wat volgens de gebruiker geen vaste last is. */
+const detected = derived((s: State) => {
   const categories = categoryMap(s)
   const expenses = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === 'EXPENSE')
   const until = expenses.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
   return until ? detect(expenses, until) : []
 })
+
+/** Alle terugkerende kosten van het huishouden, de duurste per maand eerst. */
+export const recurring = derived((s: State) => detected(s).filter((r) => !isSkipped(s.notFixed, r)))
+
+/** Wat de app als vaste last herkende, maar de gebruiker heeft weggehaald. */
+export const skippedRecurring = derived((s: State) => detected(s).filter((r) => isSkipped(s.notFixed, r)))
 
 /** Dezelfde lijst per categorie. */
 export const recurringByCategory = derived((s: State) => {

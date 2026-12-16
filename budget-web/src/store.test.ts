@@ -56,7 +56,7 @@ describe('indelen: alleen wat de app niet herkent', () => {
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories, rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null): Txn => ({ ...txn(detail, cents, key), name: key, src, cat })
 
@@ -109,7 +109,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
     ],
     categories: [], rules, items: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
 
@@ -203,7 +203,7 @@ describe('posten in het budget', () => {
   let rev = 500
   const state = (categories: Category[], items: Item[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], items, mixed: new Set(),
-    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(),
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
   })
 
   it('weet in welke maanden een post valt', () => {

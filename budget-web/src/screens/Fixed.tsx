@@ -1,9 +1,20 @@
 import { useState } from 'react'
-import { useStore } from '../store'
+import { setNotFixed, useStore, type State } from '../store'
 import { inBudget, TakeOver } from './Items'
-import { everyText, perMonth, recurring, type Recurring } from '../recurring'
+import { everyText, perMonth, recurring, skipLabel, skippedRecurring, type Recurring } from '../recurring'
 import { day, euro, euroExact, plural, today } from '../format'
-import { CategoryBadge, Empty } from '../ui'
+import { CategoryBadge, Empty, Icon } from '../ui'
+
+const fullName = (r: Recurring) => (r.label ? `${r.name} · ${r.label}` : r.name)
+const amountText = (r: Recurring) => (r.varying ? `± ${euro(r.cents)}` : euroExact(r.cents))
+const reeks = (r: Recurring) => ({ merchantKey: r.key, categoryId: r.categoryId, label: skipLabel(r) })
+
+/** Een ritme kan toeval zijn (een bestelling die elke maand terugkomt): dan haal je de reeks hier weg. */
+function skip(s: State, r: Recurring) {
+  const budget = inBudget(s, r) ? ' Het bedrag staat nog wel in je budget.' : ''
+  void setNotFixed(reeks(r), true, `${fullName(r)} staat niet meer bij de vaste lasten.${budget}`)
+}
+const restore = (r: Recurring) => void setNotFixed(reeks(r), false, `${fullName(r)} staat weer bij de vaste lasten.`)
 
 /** Alle terugkerende kosten, per categorie. De app leidt ze af uit de betalingen; instellen hoeft niet. */
 export function Fixed() {
@@ -11,6 +22,7 @@ export function Fixed() {
   const [view, setView] = useState<'all' | 'rare'>('all')
   const [takeOver, setTakeOver] = useState(false)
   const all = recurring(s)
+  const skipped = skippedRecurring(s)
   const shown = view === 'rare' ? all.filter((r) => r.every > 1) : all
   const total = all.reduce((sum, r) => sum + perMonth(r), 0)
   const rare = all.filter((r) => r.every > 1)
@@ -28,7 +40,7 @@ export function Fixed() {
       </header>
 
       {all.length === 0 ? (
-        <Empty icon="🔁" title="Nog geen vaste lasten gevonden">
+        <Empty icon="🔁" title={skipped.length > 0 ? 'Geen vaste lasten' : 'Nog geen vaste lasten gevonden'}>
           De app herkent betalingen die elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomen. Daar zijn een paar maanden aan betalingen voor nodig.
         </Empty>
       ) : (
@@ -42,6 +54,7 @@ export function Fixed() {
             </div>
             <p className="muted small">
               De app herkent zelf wat elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomt. Kosten per kwartaal of jaar zijn omgerekend naar een bedrag per maand.
+              Is iets geen vaste last, haal het dan weg met het kruisje.
             </p>
           </section>
 
@@ -72,7 +85,7 @@ export function Fixed() {
                 <span className="fixed-head-name">{category.name}</span>
                 <span className="fixed-head-sum">{euro(list.reduce((sum, r) => sum + perMonth(r), 0))} per maand</span>
               </a>
-              <div className="card list">{list.map((r) => <RecurringRow key={r.id} r={r} />)}</div>
+              <div className="card list">{list.map((r) => <RecurringRow key={r.id} r={r} dismiss />)}</div>
             </section>
           ))}
           <p className="muted small center">
@@ -80,29 +93,56 @@ export function Fixed() {
           </p>
         </>
       )}
+
+      {skipped.length > 0 && (
+        <section>
+          <h2 className="section-title">Geen vaste last</h2>
+          <p className="muted small">Dit herkende de app als vaste last, maar jij haalde het weg. Het telt hierboven niet mee.</p>
+          <div className="card list">
+            {skipped.map((r) => (
+              <div key={r.id} className="row">
+                <span className="row-main">
+                  <span className="row-title wrap">{r.name}{r.label && <span className="fixed-label"> · {r.label}</span>}</span>
+                  <span className="row-sub">{everyText(r.every)} · {amountText(r)}</span>
+                </span>
+                <button className="button button-small" onClick={() => restore(r)}>Terugzetten</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {takeOver && <TakeOver s={s} onClose={() => setTakeOver(false)} />}
     </div>
   )
 }
 
-/** Eén terugkerende post; een tik toont de betalingen waar hij uit is afgeleid. */
-export function RecurringRow({ r, category = false }: { r: Recurring; category?: boolean }) {
+/** Eén vaste last; een tik toont de betalingen waar hij uit is afgeleid. Met [dismiss] staat er een kruisje achter: "geen vaste last". */
+export function RecurringRow({ r, category = false, dismiss = false }: { r: Recurring; category?: boolean; dismiss?: boolean }) {
   const s = useStore()
   const badge = category ? s.categories.find((c) => c.id === r.categoryId) : undefined
   const parts = [everyText(r.every)]
   if (r.varying) parts.push('wisselend bedrag')
   if (r.every > 1) parts.push(`weer rond ${day(r.next)}`)
-  return (
-    <a className="row row-button" href={`#/betalingen?t=${encodeURIComponent(r.key)}&c=${r.categoryId}`}>
+  const row = (
+    <a className={dismiss ? 'row-button row-grow' : 'row row-button'} href={`#/betalingen?t=${encodeURIComponent(r.key)}&c=${r.categoryId}`}>
       {badge && <CategoryBadge category={badge} />}
       <span className="row-main">
         <span className="row-title wrap">{r.name}{r.label && <span className="fixed-label"> · {r.label}</span>}</span>
         <span className="row-sub">{parts.join(' · ')}</span>
       </span>
       <span className="fixed-amount">
-        <span className="txn-value">{r.varying ? `± ${euro(r.cents)}` : euroExact(r.cents)}</span>
+        <span className="txn-value">{amountText(r)}</span>
         {r.every > 1 && <span className="row-sub">{euro(perMonth(r))} per maand</span>}
       </span>
     </a>
+  )
+  if (!dismiss) return row
+  return (
+    <div className="row fixed-row">
+      {row}
+      <button className="icon-button" aria-label={`${fullName(r)} is geen vaste last`} title="Geen vaste last" onClick={() => skip(s, r)}>
+        <Icon name="x" size={16} />
+      </button>
+    </div>
   )
 }

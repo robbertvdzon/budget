@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { api, session } from './api'
 import { today } from './format'
 import { keepPushFresh } from './push'
 import { getState, load, refreshIfChanged, review, useStore } from './store'
-import { Icon, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
+import { Icon, landingPlace, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
 import { CategoryDetail } from './screens/CategoryDetail'
 import { Fixed } from './screens/Fixed'
 import { Login } from './screens/Login'
@@ -20,11 +20,11 @@ type Phase = { name: 'starting' } | { name: 'login'; clientId: string; error?: s
 function tokenFromAddress(): { token?: string; failed?: boolean } {
   const hash = window.location.hash
   if (hash.startsWith('#login=')) {
-    window.history.replaceState(null, '', '/#/')
+    window.history.replaceState(window.history.state, '', '/#/')
     return { token: decodeURIComponent(hash.slice(7)) }
   }
   if (hash.startsWith('#loginfout')) {
-    window.history.replaceState(null, '', '/#/')
+    window.history.replaceState(window.history.state, '', '/#/')
     return { failed: true }
   }
   return {}
@@ -95,8 +95,12 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const section = route.path[0] ?? ''
   const pathKey = route.path.join('/')
 
+  // Na het tekenen van de nieuwe pagina: bovenaan beginnen, of bij teruggaan verder waar je was.
+  useLayoutEffect(() => {
+    const place = landingPlace()
+    if (place !== null) window.scrollTo(0, place)
+  }, [route])
   useEffect(() => {
-    window.scrollTo(0, 0)
     showTxn(null)
   }, [pathKey])
 
