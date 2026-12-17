@@ -351,6 +351,10 @@ export interface FixedLine {
   lastPaid?: string
   /** Er had allang weer een betaling moeten zijn: waarschijnlijk is dit opgezegd. */
   stopped: boolean
+  /** De herkende reeks die dit bedrag samen met andere bedragen dekt (twee betalingen op één dag, elk apart begroot). */
+  together?: Recurring
+  /** Zonder eigen reeks: de laatste betaling in een maand waarin dit bedrag valt, het dichtst bij het bedrag (centen, positief). */
+  paid?: { date: string; cents: number }
 }
 
 /** Past dit herkende bedrag bij het bedrag in het budget? Binnen [slack] is het hetzelfde bedrag, eventueel na een prijswijziging. */
@@ -381,6 +385,26 @@ export const fixedLines = derived((s: State) => {
       candidates.splice(candidates.indexOf(best), 1)
     }
   }
+  // Wie twee betalingen van één dag elk apart begroot, ziet de app later één reeks van het totaal
+  // herkennen. Die reeks staat dan al in het budget en wordt niet nog eens voorgesteld.
+  const together = new Map<number, Recurring>()
+  const slotOf = (ym: string, every: number) => Number(ym.slice(5, 7)) % every
+  const open = new Map<string, Item[]>()
+  for (const item of s.items) {
+    if (!item.merchantKey || item.every === 0 || matched.has(item.id)) continue
+    const id = `${slotOf(item.start, item.every)}|${groupOf(item.merchantKey, item.categoryId, item.every)}`
+    open.set(id, [...(open.get(id) ?? []), item])
+  }
+  for (const group of open.values()) {
+    if (group.length < 2) continue
+    const { merchantKey, categoryId, every, start } = group[0]
+    const sum = group.reduce((total, item) => total + item.amount * 100, 0)
+    const candidates = free.get(groupOf(merchantKey, categoryId, every)) ?? []
+    const stream = candidates.find((r) => r.txns.some((t) => slotOf(t.ym, every) === slotOf(start, every)) && Math.abs(sum - r.cents) <= Math.max(sum, r.cents) * 0.15)
+    if (!stream) continue
+    candidates.splice(candidates.indexOf(stream), 1)
+    for (const item of group) together.set(item.id, stream)
+  }
   const categories = categoryMap(s)
   const included = new Set(s.accounts.filter((a) => a.included).map((a) => a.id))
   const until = active(s).reduce((latest, t) => (t.date > latest ? t.date : latest), '')
@@ -396,6 +420,7 @@ export const fixedLines = derived((s: State) => {
     }
     let lastPaid: string | undefined
     let stopped = false
+    let paid: FixedLine['paid']
     if (item.merchantKey) {
       const income = categories.get(item.categoryId)?.kind === 'INCOME'
       const own = (byMerchant(s).get(item.merchantKey) ?? []).filter((t) => t.cat === item.categoryId && included.has(t.acc) && (income ? t.cents > 0 : t.cents < 0))
@@ -404,8 +429,19 @@ export const fixedLines = derived((s: State) => {
       // betaalt (een bedrag dat je zelf vast hebt gemaakt), is niet gestopt omdat het even stil is.
       const silent = !!lastPaid && item.every > 0 && dayNumber(until) - dayNumber(lastPaid) > item.every * 31 + 12
       stopped = silent && detect(own, lastPaid!, income).some((r) => r.every === item.every)
+      // Een bedrag van eens per kwartaal of jaar hoort bij de betaling in zijn eigen maand, niet bij de laatste
+      // betaling aan die tegenpartij: wie drie domeinen heeft, betaalt er drie keer per jaar een.
+      if (item.every > 1) {
+        const mine = own.filter((t) => slotOf(t.ym, item.every) === slotOf(item.start, item.every))
+        const latest = mine.reduce((ym, t) => (t.ym > ym ? t.ym : ym), '')
+        const off = (t: Txn) => Math.abs(Math.abs(t.cents) - item.amount * 100)
+        const best = mine.filter((t) => t.ym === latest).sort((a, b) => off(a) - off(b))[0]
+        if (best) paid = { date: best.date, cents: Math.abs(best.cents) }
+      }
     }
-    add(item.categoryId, { item, lastPaid, stopped })
+    const shared = together.get(item.id)
+    if (shared) taken.add(shared.id)
+    add(item.categoryId, shared ? { item, lastPaid, stopped: false, together: shared, paid } : { item, lastPaid, stopped, paid })
   }
   for (const r of streams) if (!taken.has(r.id)) add(r.categoryId, { stream: r, stopped: false })
   return byCategory
@@ -414,7 +450,12 @@ export const fixedLines = derived((s: State) => {
 /** De herkende reeksen die al bij een bedrag in het budget horen. */
 export const budgetedStreams = derived((s: State) => {
   const ids = new Set<string>()
-  for (const lines of fixedLines(s).values()) for (const line of lines) if (line.item && line.stream) ids.add(line.stream.id)
+  for (const lines of fixedLines(s).values()) {
+    for (const line of lines) {
+      if (line.item && line.stream) ids.add(line.stream.id)
+      if (line.together) ids.add(line.together.id)
+    }
+  }
   return ids
 })
 
@@ -429,7 +470,15 @@ export interface Loose {
   /** Het aantal betalingen in die maanden. */
   count: number
   last: string
+  /** Wat er in die maanden per saldo heen ging, in centen. */
+  total: number
+  /** De betalingen zelf, oudste eerst, als positief bedrag in centen; wat is teruggestort staat er niet bij. */
+  payments: LoosePayment[]
+  /** Zo weinig betalingen dat het eerder losse jaarbedragen zijn dan iets van elke maand. */
+  yearly: boolean
 }
+/** [card]: aan de kassa gepind; dat is zelden een vaste last. */
+export interface LoosePayment { date: string; cents: number; detail: string; card: boolean }
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
@@ -472,7 +521,12 @@ export const looseByCategory = derived((s: State) => {
     const name = list.reduce((latest, t) => (t.date > latest.date ? t : latest)).name
     const bare = plain(name)
     if (bare.length >= 4 && (typed.get(categoryId) ?? []).some((own) => own.includes(bare) || bare.includes(own))) continue
-    const row: Loose = { key: list[0].key, name, perMonth: total / full.size, count: list.length, last: list.reduce((latest, t) => (t.date > latest ? t.date : latest), '') }
+    const payments = list.filter((t) => sign * t.cents > 0).sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n)
+      .map((t) => ({ date: t.date, cents: sign * t.cents, detail: t.detail, card: byCard(t) }))
+    const row: Loose = {
+      key: list[0].key, name, perMonth: total / full.size, count: list.length, last: list.reduce((latest, t) => (t.date > latest ? t.date : latest), ''),
+      total, payments, yearly: payments.length <= Math.max(1, Math.floor(full.size / 2)),
+    }
     result.set(categoryId, [...(result.get(categoryId) ?? []), row])
   }
   for (const list of result.values()) list.sort((a, b) => b.perMonth - a.perMonth || a.name.localeCompare(b.name, 'nl'))

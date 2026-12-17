@@ -158,6 +158,10 @@ describe('vaste inkomsten en het budget ernaast', () => {
       // Januari t/m november 2026 zijn de elf volle maanden. Muziek liep tot mei en is dus geen vaste last meer.
       expect(brief(s, 1)).toEqual([['SPORTSCHOOL', 2182, 6], ['WEBHOST', 1000, 1], ['MUZIEK', 500, 5]])
       expect(looseByCategory(s).get(1)![0].last).toBe('2026-06-08')
+      // De betalingen zelf gaan mee, oudste eerst. Eén rekening in elf maanden lijkt een jaarbedrag, zes keer pinnen niet.
+      const [gym, host] = looseByCategory(s).get(1)!
+      expect([host.total, host.yearly, host.payments]).toEqual([11000, true, [{ date: '2026-03-10', cents: 11000, detail: '', card: false }]])
+      expect([gym.total, gym.yearly, gym.payments.length, gym.payments[0].date, gym.payments[0].card]).toEqual([24000, false, 6, '2026-01-08', true])
       // Bij inkomsten gaat het om wat er binnenkwam.
       expect(brief(s, 2)).toEqual([['IEMAND', 227, 1]])
     })
@@ -171,6 +175,19 @@ describe('vaste inkomsten en het budget ernaast', () => {
       const uneven = [pay('WEBHOST', '2026-02-03', 90), pay('WEBHOST', '2026-07-20', 60), pay('WEBHOST', '2026-10-01', 80)]
       const lines = fixedLines(state([...txns, ...uneven], [item(5, 1, 'WEBHOST', 20, 1), item(6, 1, 'MUZIEK', 11, 1)])).get(1)!
       expect(lines.filter((l) => l.item).map((l) => [l.item!.merchantKey, l.stopped, l.lastPaid])).toEqual([['WEBHOST', false, '2026-10-01'], ['MUZIEK', true, '2026-05-05']])
+      // Twee betalingen van één dag, elk apart begroot: keert dat een jaar later terug, dan herkent de app één reeks
+      // van het totaal. Die staat al in het budget en wordt niet nog eens voorgesteld.
+      const kluis = [pay('KLUIS', '2025-11-20', 140), pay('KLUIS', '2025-11-20', 142), pay('KLUIS', '2026-11-19', 146), pay('KLUIS', '2026-11-19', 148)]
+      const split = state([...txns, ...kluis], [item(9, 1, 'KLUIS', 146, 12, '2026-11'), item(10, 1, 'KLUIS', 148, 12, '2026-11')])
+      const own = fixedLines(split).get(1)!.filter((l) => l.item?.merchantKey === 'KLUIS' || l.stream?.key === 'KLUIS')
+      expect(own.map((l) => [l.item?.id, l.stream?.cents, l.together?.cents, l.stopped])).toEqual([[9, undefined, 29400, false], [10, undefined, 29400, false]])
+      // Elk bedrag toont zijn eigen betaling uit die maand, niet de laatste betaling aan de tegenpartij.
+      expect(own.map((l) => l.paid)).toEqual([{ date: '2026-11-19', cents: 14600 }, { date: '2026-11-19', cents: 14800 }])
+      const later = fixedLines(state([...txns, ...kluis, pay('KLUIS', '2026-12-02', 5)], [item(9, 1, 'KLUIS', 146, 12, '2026-11')])).get(1)!.find((l) => l.item?.id === 9)!
+      expect([later.paid, later.lastPaid]).toEqual([{ date: '2026-11-19', cents: 14600 }, '2026-12-02'])
+      expect(unbudgeted(split).map((r) => r.key)).not.toContain('KLUIS')
+      // Staat er maar één van de twee in het budget, dan blijft de reeks van het totaal zichtbaar.
+      expect(unbudgeted(state([...txns, ...kluis], [item(9, 1, 'KLUIS', 146, 12, '2026-11')])).map((r) => r.key)).toContain('KLUIS')
       // Hetzelfde bedrag in een andere categorie zegt niets over deze.
       expect(brief({ ...state([...txns, ...extra], [item(7, 2, 'SPORTSCHOOL', 40, 1)]) }, 1).map((row) => row[0])).toContain('SPORTSCHOOL')
     })

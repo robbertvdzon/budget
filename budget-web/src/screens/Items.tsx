@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { categoryMap, deleteItem, pickable, saveItems, setNotFixed, type BudgetChange, type Item, type ItemDraft, type State } from '../store'
 import { allRecurring, budgetedStreams, everyText, perMonth, skipLabel, stoppedOf, type Recurring } from '../recurring'
-import { euro, euroExact, monthName, monthShort, parseEuro, plural, today } from '../format'
+import { count, day, euro, euroExact, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Icon, Sheet } from '../ui'
 
 const RHYTHMS = [
@@ -29,8 +29,15 @@ export interface Preset {
   name: string
   /** Bedrag per keer, in euro's. */
   amount: number
+  /** Hoe vaak het voorstel terugkomt en in welke maand het voor het eerst valt; anders elke maand vanaf nu. */
+  every?: number
+  start?: string
   /** Waar het voorstel op gebaseerd is, in gewone woorden. */
   note: string
+  /** De betalingen zelf, als elk daarvan een eigen jaarbedrag kan worden. */
+  payments?: { date: string; cents: number; detail: string; card: boolean }[]
+  /** Staat het venster eerst op "per betaling"? */
+  perPayment?: boolean
 }
 
 /**
@@ -48,29 +55,73 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
   const [name, setName] = useState(item?.name ?? preset?.name.slice(0, 80) ?? '')
   const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : preset ? String(preset.amount).replace('.', ',') : '')
   const [lower, setLower] = useState(true)
-  const [every, setEvery] = useState(item?.every ?? initialEvery)
+  const [every, setEvery] = useState(item?.every ?? preset?.every ?? initialEvery)
   const [category, setCategory] = useState(item?.categoryId ?? categoryId ?? categories[0]?.id ?? 0)
-  const [start, setStart] = useState(item?.start ?? month ?? current)
+  const [start, setStart] = useState(item?.start ?? preset?.start ?? month ?? current)
+  // Een paar losse betalingen: elk kan een eigen bedrag worden dat elk jaar in dezelfde maand terugkomt.
+  const payments = (!item && preset?.payments) || []
+  const [split, setSplit] = useState(payments.length > 1 && !!preset?.perPayment)
+  // Wat aan de kassa is gepind, is zelden een vaste last: dat staat uit, tenzij alles gepind is.
+  const pinned = payments.some((p) => p.card) && payments.some((p) => !p.card)
+  const [parts, setParts] = useState(() => payments.map((p) => ({ on: !(pinned && p.card), name: preset?.name.slice(0, 80) ?? '' })))
+  const setPart = (index: number, change: Partial<{ on: boolean; name: string }>) => setParts(parts.map((part, i) => (i === index ? { ...part, ...change } : part)))
   const amount = parseEuro(text)
   const valid = name.trim().length > 0 && amount !== null && amount > 0 && category > 0
   const year = Number(start.slice(0, 4))
   const thisYear = Number(current.slice(0, 4))
   const years = [...new Set([thisYear - 1, thisYear, thisYear + 1, thisYear + 2, year])].sort()
   const draft: ItemDraft = { id: item?.id, categoryId: category, name: name.trim(), amount: amount ?? 0, every, start, merchantKey: item?.merchantKey ?? preset?.merchantKey ?? '' }
+  const drafts: ItemDraft[] = payments.flatMap((payment, i) => (parts[i].on
+    ? [{ categoryId: category, name: parts[i].name.trim(), amount: payment.cents / 100, every: 12, start: payment.date.slice(0, 7), merchantKey: preset?.merchantKey ?? '' }] : []))
+  const splitTotal = drafts.reduce((sum, d) => sum + Math.round(d.amount * 100), 0)
+  const splitValid = drafts.length > 0 && drafts.every((d) => d.name.length > 0) && category > 0
   // Waar al aan betaald werd, zit al in het wisselende bedrag: dat gaat evenveel omlaag, anders telt het dubbel.
   const chosen = categoryMap(s).get(category)
-  const monthly = valid && every > 0 ? amount / every : 0
+  const monthly = split ? (splitValid ? splitTotal / 1200 : 0) : valid && every > 0 ? amount / every : 0
   const lowered: BudgetChange[] = preset && !item && chosen?.budget && monthly > 0
     ? [{ id: chosen.id, budget: Math.max(0, Math.round(chosen.budget - (chosen.period === 'Y' ? monthly * 12 : monthly))) || null, period: chosen.period }] : []
   const save = async () => {
-    if (!valid) return
     const budgets = lower ? lowered : []
+    if (split) {
+      if (!splitValid) return
+      const what = drafts.length === 1 ? `${drafts[0].name} staat` : `${plural(drafts.length, 'bedrag', 'bedragen')} van ${preset!.name} staan`
+      if (await saveItems(drafts, budgets, `${what} in het budget.${budgets.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`)) onClose()
+      return
+    }
+    if (!valid) return
     const message = item ? `${draft.name} gewijzigd.` : `${draft.name} staat in het budget.${budgets.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`
     if (await saveItems([draft], budgets, message)) onClose()
   }
   return (
     <Sheet title={item ? 'Bedrag wijzigen' : 'Toevoegen aan het budget'} onClose={onClose}>
       {preset && !item && <p className="sheet-sub">{preset.note}</p>}
+      {payments.length > 1 && (
+        <div className="segmented segmented-wide" role="group" aria-label="Hoe het in het budget komt">
+          <button className={split ? 'is-active' : ''} onClick={() => setSplit(true)}>Per betaling, elk jaar</button>
+          <button className={split ? '' : 'is-active'} onClick={() => setSplit(false)}>Eén bedrag</button>
+        </div>
+      )}
+      {split && (
+        <>
+          <div className="pay-list">
+            {payments.map((payment, i) => (
+              <div key={i} className={`pay-row${parts[i].on ? '' : ' is-off'}`}>
+                <input type="checkbox" checked={parts[i].on} aria-label={`${day(payment.date)}, ${euroExact(payment.cents)} meenemen`} onChange={() => setPart(i, { on: !parts[i].on })} />
+                <input className="pay-name" value={parts[i].name} maxLength={80} disabled={!parts[i].on} aria-label="Waarvoor" onChange={(event) => setPart(i, { name: event.target.value })} />
+                <span className="pay-amount">{euroExact(payment.cents)}</span>
+                <span className="pay-sub">{day(payment.date)}{payment.card ? ' · gepind' : ''}{payment.detail ? ` · ${payment.detail}` : ''}</span>
+              </div>
+            ))}
+          </div>
+          <p className="muted small">
+            {drafts.length === 0 ? 'Vink aan wat in het budget moet komen.'
+              : `${drafts.length === 1 ? 'Dit komt als bedrag' : `Deze ${count(drafts.length)} komen elk als eigen bedrag`} in het budget, elk jaar in de maand waarin het werd betaald.${drafts.length === 1 ? '' : ` Samen ${euroExact(splitTotal)} per jaar.`}`}
+            {' '}De naam kun je aanpassen, bijvoorbeeld naar waar de betaling voor is.
+            {pinned && ' Wat aan de kassa is gepind staat uit: dat is zelden een vaste last.'}
+          </p>
+        </>
+      )}
+      {!split && (<>
       <label className="field">
         <span>Waarvoor</span>
         <input value={name} maxLength={80} autoFocus={!item && !preset}
@@ -115,6 +166,7 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
         Het telt mee in de maanden waarin het valt, bovenop het wisselende bedrag van de categorie.
         {item?.merchantKey && <> <a className="link" href={`#/betalingen?t=${encodeURIComponent(item.merchantKey)}&c=${item.categoryId}`}>Bekijk de betalingen</a></>}
       </p>
+      </>)}
       {lowered.length > 0 && (
         <label className="row check-row lower-row">
           <input type="checkbox" checked={lower} onChange={() => setLower(!lower)} />
@@ -135,7 +187,7 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
             <Icon name="trash" size={16} /> Verwijderen
           </button>
         )}
-        <button className="button button-primary" disabled={!valid || s.busy > 0} onClick={save}>Opslaan</button>
+        <button className="button button-primary" disabled={!(split ? splitValid : valid) || s.busy > 0} onClick={save}>Opslaan</button>
       </div>
     </Sheet>
   )

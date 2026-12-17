@@ -166,7 +166,7 @@ function OwnBudget({ s, onPlan }: { s: State; onPlan: () => void }) {
                 <BudgetOpen s={s} category={c} entry={entry(c)} ahead={ahead} plan={plan} items={items.get(c.id) ?? []} lines={lines.get(c.id) ?? []}
                   usualSpent={usualOf(c)} usualOver={average} hint={suggestion(c, entry(c).per)} loose={loose.get(c.id) ?? []}
                   onChange={(patch) => set(c.id, patch)} onEdit={(item, every) => setEditing({ item, categoryId: c.id, every })}
-                  onFix={(preset) => setEditing({ categoryId: c.id, every: 1, preset })}
+                  onFix={(preset) => setEditing({ categoryId: c.id, preset })}
                   onTakeOver={(only) => setTakeOver({ categoryId: c.id, only })} onNature={() => setNature(c)} />
               )}
             </div>
@@ -279,10 +279,18 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
   const [allLoose, setAllLoose] = useState(false)
   const showLoose = !unknown && lines.length > 0 && loose.length > 0
   const looseTotal = loose.reduce((sum, l) => sum + l.perMonth, 0)
-  const fix = (l: Loose) => onFix({
-    merchantKey: l.key, name: l.name, amount: Math.max(1, Math.round(l.perMonth / 100)),
-    note: `${l.name}: ${plural(l.count, 'betaling', 'betalingen')} in ${span}, gemiddeld ${euro(l.perMonth)} per maand. Pas het bedrag en hoe vaak aan als het anders loopt.`,
-  })
+  const fix = (l: Loose) => {
+    // Viel alles in één maand, dan is het een jaarbedrag in die maand; anders een bedrag per maand.
+    const oneMonth = new Set(l.payments.map((p) => p.date.slice(0, 7))).size === 1
+    // Bij een paar betalingen kan elk ook een eigen jaarbedrag worden, in de maand waarin het werd betaald.
+    const each = l.payments.length > 1 && l.payments.length <= 12
+    onFix({
+      merchantKey: l.key, name: l.name,
+      ...(oneMonth ? { amount: l.total / 100, every: 12, start: l.payments[0].date.slice(0, 7) } : { amount: Math.max(1, Math.round(l.perMonth / 100)), every: 1 }),
+      note: `${l.name}: ${plural(l.payments.length, 'betaling', 'betalingen')} in ${span}, samen ${euro(l.total)}; dat is gemiddeld ${euro(l.perMonth)} per maand.${each ? '' : ' Pas het bedrag en hoe vaak aan als het anders loopt.'}`,
+      payments: each ? l.payments : undefined, perPayment: l.yearly,
+    })
+  }
   return (
     <div className="budget-open">
       {category.description && <p className="muted small">{category.description}</p>}
@@ -398,7 +406,7 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
   // Waarmee bij het doorvoeren van een plan gestopt is, staat apart: dat hoort niet meer in het budget.
   const fresh = lines.filter((l) => !l.item && !stoppedOf(s, l.stream!)).sort((a, b) => perMonthOf(b) - perMonthOf(a))
   const gone = watched(s).get(categoryId) ?? []
-  const paidTotal = lines.reduce((sum, l) => sum + (l.stream ? perMonth(l.stream) : 0), 0)
+  const paidTotal = lines.reduce((sum, l) => sum + (l.stream ? perMonth(l.stream) : l.item && l.paid ? l.paid.cents / l.item.every : 0), 0)
   // In het budget: alles wat de komende twaalf maanden valt, uitgesmeerd per maand; iets eenmaligs telt dus mee.
   const budgetTotal = items.reduce((sum, item) => sum + centsOf(item) * ahead.filter((ym) => itemDue(item, ym)).length, 0) / 12
   const paidWord = income ? 'ontvangen' : 'betaald'
@@ -406,7 +414,7 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
 
   const line = (l: FixedLine) => {
     const { item, stream } = l
-    const last = stream?.last ?? l.lastPaid
+    const last = stream?.last ?? l.paid?.date ?? l.lastPaid
     const parts = [item ? itemWhen(item) : everyText(stream!.every)]
     if (stream && !item) parts.push(`${count(stream.count)} keer`)
     if (last && !l.stopped) parts.push(`laatst ${day(last)}`)
@@ -414,7 +422,7 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
     const body = (
       <>
         <span className="fx-name">{item ? item.name : <>{stream!.name}{stream!.label && <span className="fixed-label"> · {stream!.label}</span>}</>}</span>
-        <span className={`fx-num${stream ? '' : ' is-none'}`}>{stream ? `${stream.varying ? '± ' : ''}${euro(stream.cents)}` : '–'}</span>
+        <span className={`fx-num${stream || l.paid ? '' : ' is-none'}`}>{stream ? `${stream.varying ? '± ' : ''}${euro(stream.cents)}` : l.paid ? euro(l.paid.cents) : '–'}</span>
         <span className={`fx-num${item ? '' : ' is-none'}`}>{item ? euro(centsOf(item)) : '–'}</span>
         <small>{parts.join(' · ')}</small>
       </>

@@ -73,7 +73,14 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   het wisselende bedrag staat *Niet bij Vast*: de tegenpartijen van de categorie die niet in de
   lijst Vast staan, met wat er gemiddeld per maand heen ging. Dat is het verschil tussen wat je
   uitgaf en wat er vast begroot is. Met *Zet bij Vast* maak je er een vast bedrag van; het venster
-  is dan al ingevuld en het wisselende bedrag gaat evenveel omlaag. Bij categorieën die vooral
+  is dan al ingevuld en het wisselende bedrag gaat evenveel omlaag. Het voorstel volgt de
+  betalingen: bij een paar losse betalingen wordt elke betaling een eigen bedrag dat elk jaar in
+  dezelfde maand terugkomt (de naam is per regel aan te passen, een regel is uit te vinken; wat aan de kassa is gepind staat
+  al uit), bij
+  betalingen in de meeste maanden is het één bedrag per maand; je kunt in het venster wisselen.
+  Zo'n jaarbedrag toont in de lijst Vast de betaling uit zijn eigen maand. Herkent de app later
+  één reeks in twee betalingen van dezelfde dag die elk apart begroot zijn, dan telt die als al
+  begroot. Bij categorieën die vooral
   wisselen klapt die lijst pas uit als je erom vraagt. Onderaan staat aan wie het geld
   de laatste twaalf maanden ging, de vijf duurste tegenpartijen eerst. Het voorstel voor het
   wisselende bedrag gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina van de
