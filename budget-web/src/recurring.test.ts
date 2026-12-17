@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { budgetedStreams, detect, fixedLines, isSkipped, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring, unbudgeted, watched } from './recurring'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { budgetedStreams, detect, fixedLines, isSkipped, looseByCategory, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring, unbudgeted, watched } from './recurring'
 import type { Category, Item, NotFixed, State, Txn } from './store'
 
 let next = 1
@@ -136,6 +136,45 @@ describe('vaste inkomsten en het budget ernaast', () => {
     ...income('UITKERING', '2025-12-20', 3, 5, 450),
     { ...pay('IEMAND', '2026-11-03', -25, '', 2) },
   ]
+
+  describe('wat niet bij Vast staat', () => {
+    beforeAll(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 11, 13))
+    })
+    afterAll(() => {
+      vi.useRealTimers()
+    })
+    // Aan de balie gepind, één losse rekening, een aankoop die is terugbetaald en iets kleins: niets ervan heeft een ritme.
+    const extra = [
+      ...series('SPORTSCHOOL', '2026-01-08', 1, 6, 40, 'BEA, Betaalpas'),
+      pay('WEBHOST', '2026-03-10', 110),
+      pay('WINKEL', '2026-04-01', 20), pay('WINKEL', '2026-04-09', -20), pay('KLEINIGHEID', '2026-05-02', 4),
+    ]
+    const brief = (s: State, categoryId: number) => (looseByCategory(s).get(categoryId) ?? []).map((l) => [l.key, Math.round(l.perMonth), l.count])
+
+    it('geeft per tegenpartij het gemiddelde per volle maand, de duurste bovenaan', () => {
+      const s = state([...txns, ...extra])
+      // Januari t/m november 2026 zijn de elf volle maanden. Muziek liep tot mei en is dus geen vaste last meer.
+      expect(brief(s, 1)).toEqual([['SPORTSCHOOL', 2182, 6], ['WEBHOST', 1000, 1], ['MUZIEK', 500, 5]])
+      expect(looseByCategory(s).get(1)![0].last).toBe('2026-06-08')
+      // Bij inkomsten gaat het om wat er binnenkwam.
+      expect(brief(s, 2)).toEqual([['IEMAND', 227, 1]])
+    })
+
+    it('laat weg wat in het budget staat, ook als je het zelf hebt ingevuld, en waarmee gestopt is', () => {
+      const typed: Item = { id: 8, categoryId: 1, name: 'Webhost pakket', amount: 10, every: 1, start: '2026-01', merchantKey: '' }
+      const s = { ...state([...txns, ...extra], [item(7, 1, 'SPORTSCHOOL', 40, 1), typed]),
+        stopped: [{ id: 1, merchantKey: 'MUZIEK', categoryId: 1, name: 'Muziek', amount: 11, stoppedAt: '2026-06-01' }] }
+      expect(brief(s, 1)).toEqual([])
+      // Wie onregelmatig betaalt, is niet gestopt omdat het even stil is; wie in een vast ritme betaalde wel.
+      const uneven = [pay('WEBHOST', '2026-02-03', 90), pay('WEBHOST', '2026-07-20', 60), pay('WEBHOST', '2026-10-01', 80)]
+      const lines = fixedLines(state([...txns, ...uneven], [item(5, 1, 'WEBHOST', 20, 1), item(6, 1, 'MUZIEK', 11, 1)])).get(1)!
+      expect(lines.filter((l) => l.item).map((l) => [l.item!.merchantKey, l.stopped, l.lastPaid])).toEqual([['WEBHOST', false, '2026-10-01'], ['MUZIEK', true, '2026-05-05']])
+      // Hetzelfde bedrag in een andere categorie zegt niets over deze.
+      expect(brief({ ...state([...txns, ...extra], [item(7, 2, 'SPORTSCHOOL', 40, 1)]) }, 1).map((row) => row[0])).toContain('SPORTSCHOOL')
+    })
+  })
 
   it('herkent wat er met een vast ritme binnenkomt, los van de vaste lasten', () => {
     const s = state(txns)

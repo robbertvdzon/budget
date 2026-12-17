@@ -68,7 +68,13 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   maar nog niet begroot is (*Zet in het budget*, of *Geen vaste last*). Het wisselende bedrag gaat
   bij overnemen evenveel omlaag, zodat niets dubbel telt. Een bedrag dat na een prijswijziging
   niet meer klopt, is met één tik gelijk te zetten; bij een bedrag dat niet meer wordt
-  afgeschreven staat een waarschuwing met *Haal uit het budget*. Onderaan staat aan wie het geld
+  afgeschreven staat een waarschuwing met *Haal uit het budget* (alleen als de betalingen eerst
+  in dat ritme kwamen; wie onregelmatig betaalt, is niet gestopt omdat het even stil is). Onder
+  het wisselende bedrag staat *Niet bij Vast*: de tegenpartijen van de categorie die niet in de
+  lijst Vast staan, met wat er gemiddeld per maand heen ging. Dat is het verschil tussen wat je
+  uitgaf en wat er vast begroot is. Met *Zet bij Vast* maak je er een vast bedrag van; het venster
+  is dan al ingevuld en het wisselende bedrag gaat evenveel omlaag. Bij categorieën die vooral
+  wisselen klapt die lijst pas uit als je erom vraagt. Onderaan staat aan wie het geld
   de laatste twaalf maanden ging, de vijf duurste tegenpartijen eerst. Het voorstel voor het
   wisselende bedrag gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina van de
   categorie.

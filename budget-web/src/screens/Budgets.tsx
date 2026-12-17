@@ -3,8 +3,8 @@ import {
   averages, categoryMap, deleteItem, holdings, isFixed, itemDue, itemsByCategory, itemsDue, postsPerMonth, saveBudgets, saveCategory, unwatch, UNKNOWN,
   type Category, type Item, type State,
 } from '../store'
-import { everyText, fixedLines, perMonth, stoppedOf, unbudgeted, watched, type FixedLine } from '../recurring'
-import { dismissStream, followPrice, ItemEditor, itemWhen, putInBudget, TakeOver } from './Items'
+import { everyText, fixedLines, looseByCategory, perMonth, stoppedOf, unbudgeted, watched, type FixedLine, type Loose } from '../recurring'
+import { dismissStream, followPrice, ItemEditor, itemWhen, putInBudget, TakeOver, type Preset } from './Items'
 import { addMonths, count, day, euro, monthName, monthShort, monthSpan, parseEuro, plural, roundUp, today } from '../format'
 import { CategoryBadge, Icon, landingPlace, PageHeader, Sheet, useRoute } from '../ui'
 import { balance, comingMonths, entryOf, opened, planOf, unsaved, type Entry } from './budgetParts'
@@ -51,7 +51,7 @@ function OwnBudget({ s, onPlan }: { s: State; onPlan: () => void }) {
   const askedRow = useRef<HTMLDivElement>(null)
   const [form, setForm] = useState<Record<number, Entry>>(() => Object.fromEntries(budgeted.map((c) => [c.id, unsaved.get(c.id) ?? entryOf(c)])))
   const [open, setOpen] = useState<Set<number>>(() => new Set(asked ? [...opened, asked] : opened))
-  const [editing, setEditing] = useState<{ item?: Item; categoryId: number; every?: number } | null>(null)
+  const [editing, setEditing] = useState<{ item?: Item; categoryId: number; every?: number; preset?: Preset } | null>(null)
   const [takeOver, setTakeOver] = useState<Taking | null>(null)
   const [nature, setNature] = useState<Category | null>(null)
   const [per, setPer] = useState(balance.per)
@@ -72,6 +72,7 @@ function OwnBudget({ s, onPlan }: { s: State; onPlan: () => void }) {
   }), [s.rev])
   const items = itemsByCategory(s)
   const lines = fixedLines(s)
+  const loose = looseByCategory(s)
   const missing = unbudgeted(s)
   const missingIncome = missing.filter((r) => categoryMap(s).get(r.categoryId)?.kind === 'INCOME').length
 
@@ -163,8 +164,9 @@ function OwnBudget({ s, onPlan }: { s: State; onPlan: () => void }) {
               </button>
               {isOpen && (
                 <BudgetOpen s={s} category={c} entry={entry(c)} ahead={ahead} plan={plan} items={items.get(c.id) ?? []} lines={lines.get(c.id) ?? []}
-                  usualSpent={usualOf(c)} usualOver={average} hint={suggestion(c, entry(c).per)}
+                  usualSpent={usualOf(c)} usualOver={average} hint={suggestion(c, entry(c).per)} loose={loose.get(c.id) ?? []}
                   onChange={(patch) => set(c.id, patch)} onEdit={(item, every) => setEditing({ item, categoryId: c.id, every })}
+                  onFix={(preset) => setEditing({ categoryId: c.id, every: 1, preset })}
                   onTakeOver={(only) => setTakeOver({ categoryId: c.id, only })} onNature={() => setNature(c)} />
               )}
             </div>
@@ -235,14 +237,14 @@ function OwnBudget({ s, onPlan }: { s: State; onPlan: () => void }) {
         <button className="button button-primary" disabled={changed.length === 0 || s.busy > 0} onClick={save}>Opslaan</button>
       </div>
       {nature && <NatureSheet s={s} category={categoryMap(s).get(nature.id) ?? nature} onClose={() => setNature(null)} />}
-      {editing && <ItemEditor s={s} item={editing.item} categoryId={editing.categoryId} every={editing.every} onClose={() => setEditing(null)} />}
+      {editing && <ItemEditor s={s} item={editing.item} categoryId={editing.categoryId} every={editing.every} preset={editing.preset} onClose={() => setEditing(null)} />}
       {takeOver !== null && <TakeOver s={s} categoryId={takeOver.categoryId} only={takeOver.only} onClose={() => setTakeOver(null)} />}
     </>
   )
 }
 
 /** Eén opengeklapte categorie: de maanden naast elkaar, de vaste bedragen en het wisselende bedrag. */
-function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent, usualOver, hint, onChange, onEdit, onTakeOver, onNature }: {
+function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent, usualOver, hint, loose, onChange, onEdit, onFix, onTakeOver, onNature }: {
   s: State; category: Category; entry: Entry; ahead: string[]; plan: ReturnType<typeof planOf>; items: Item[]
   /** De vaste bedragen van deze categorie: wat in het budget staat naast wat de app in de betalingen herkent. */
   lines: FixedLine[]
@@ -250,8 +252,12 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
   usualSpent: number
   usualOver: { months: number; from: string; to: string }
   hint: number
+  /** De tegenpartijen van deze categorie die niet in de lijst "Vast" staan, de duurste bovenaan. */
+  loose: Loose[]
   onChange: (patch: Partial<Entry>) => void
   onEdit: (item: Item | undefined, every: number) => void
+  /** Van een tegenpartij uit de betalingen een vast bedrag maken. */
+  onFix: (preset: Preset) => void
   /** Herkende bedragen overnemen: alle van deze categorie, of alleen de reeks [only]. */
   onTakeOver: (only?: string) => void
   onNature: () => void
@@ -267,6 +273,16 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
   const paid = useMemo(() => holdings(s, category.id, { from: addMonths(until, -11), to: until }, income), [s.rev, category.id, until, income])
   const sign = income ? 1 : -1
   const paidTotal = paid.reduce((sum, h) => sum + sign * h.total, 0)
+  // Wat niet bij Vast staat, heeft alleen zin naast een lijst Vast: anders is het gewoon alles van de categorie.
+  // Waar het meeste toch wisselt (boodschappen, winkelen) blijft de lijst dicht tot je erom vraagt.
+  const [looseOpen, setLooseOpen] = useState(fixed || income)
+  const [allLoose, setAllLoose] = useState(false)
+  const showLoose = !unknown && lines.length > 0 && loose.length > 0
+  const looseTotal = loose.reduce((sum, l) => sum + l.perMonth, 0)
+  const fix = (l: Loose) => onFix({
+    merchantKey: l.key, name: l.name, amount: Math.max(1, Math.round(l.perMonth / 100)),
+    note: `${l.name}: ${plural(l.count, 'betaling', 'betalingen')} in ${span}, gemiddeld ${euro(l.perMonth)} per maand. Pas het bedrag en hoe vaak aan als het anders loopt.`,
+  })
   return (
     <div className="budget-open">
       {category.description && <p className="muted small">{category.description}</p>}
@@ -301,6 +317,39 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
             <> <button className="link" onClick={() => onChange({ text: String(hint) })}>Neem {euro(hint * 100)}</button></>
           )}
         </p>
+        {showLoose && (
+          <div className="fx-sub loose-head">
+            <span>Niet bij Vast</span>
+            <span>{euro(looseTotal)} per maand</span>
+          </div>
+        )}
+        {showLoose && !looseOpen && (
+          <button className="link budget-add" onClick={() => setLooseOpen(true)}>
+            Toon {loose.length === 1 ? 'de tegenpartij' : `de ${count(loose.length)} tegenpartijen`} die niet bij Vast {loose.length === 1 ? 'staat' : 'staan'}
+          </button>
+        )}
+        {showLoose && looseOpen && (
+          <>
+            <p className="muted small">
+              {income ? 'Hiervan kwam in deze categorie ook geld binnen' : 'Hieraan gaf je in deze categorie ook geld uit'}, gemiddeld per maand ({span}).
+              {' '}Komt iets vast terug, zet het dan bij Vast.
+            </p>
+            {(allLoose ? loose : loose.slice(0, 6)).map((l) => (
+              <div key={l.key} className="loose-row">
+                <a className="loose-name" href={`#/betalingen?t=${encodeURIComponent(l.key)}&c=${category.id}`}>
+                  {l.name}<span className="muted"> · {count(l.count)}×</span>
+                </a>
+                <span className="fx-num">{euro(l.perMonth)}</span>
+                <button className="link" disabled={s.busy > 0} onClick={() => fix(l)}>+ Zet bij Vast</button>
+              </div>
+            ))}
+            {loose.length > 6 && (
+              <button className="link budget-add" onClick={() => setAllLoose(!allLoose)}>
+                {allLoose ? 'Toon alleen de grootste' : `Toon alle ${count(loose.length)} tegenpartijen`}
+              </button>
+            )}
+          </>
+        )}
       </section>
       {paid.length > 0 && (
         <section className="budget-group">

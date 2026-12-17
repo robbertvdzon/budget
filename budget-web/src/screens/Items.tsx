@@ -23,16 +23,31 @@ export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
   return `${everyText(item.every)} (${months.map((m) => monthShort(monthOf(m))).join(', ')})`
 }
 
-/** Een vast bedrag toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. [every] is het ritme waarmee een nieuw bedrag begint. */
-export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0, onClose }: {
-  s: State; item?: Item; categoryId?: number; month?: string; every?: number; onClose: () => void
+/** Een tegenpartij uit de betalingen waarvoor een nieuw vast bedrag wordt gemaakt: het venster is er al mee ingevuld. */
+export interface Preset {
+  merchantKey: string
+  name: string
+  /** Bedrag per keer, in euro's. */
+  amount: number
+  /** Waar het voorstel op gebaseerd is, in gewone woorden. */
+  note: string
+}
+
+/**
+ * Een vast bedrag toevoegen of wijzigen: naam, bedrag, hoe vaak en in welke maand. [every] is het ritme
+ * waarmee een nieuw bedrag begint. Met [preset] gaat het om een tegenpartij waar al aan betaald wordt;
+ * dat zat dus al in het wisselende bedrag van de categorie.
+ */
+export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0, preset, onClose }: {
+  s: State; item?: Item; categoryId?: number; month?: string; every?: number; preset?: Preset; onClose: () => void
 }) {
   const current = today().slice(0, 7)
   // Een bedrag blijft bij zijn soort: een uitgave verhuist niet naar een inkomstencategorie.
   const kind = categoryMap(s).get(item?.categoryId ?? categoryId ?? 0)?.kind === 'INCOME' ? 'INCOME' : 'EXPENSE'
   const categories = s.categories.filter((c) => c.kind === kind && (pickable(c) || c.id === item?.categoryId))
-  const [name, setName] = useState(item?.name ?? '')
-  const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : '')
+  const [name, setName] = useState(item?.name ?? preset?.name.slice(0, 80) ?? '')
+  const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : preset ? String(preset.amount).replace('.', ',') : '')
+  const [lower, setLower] = useState(true)
   const [every, setEvery] = useState(item?.every ?? initialEvery)
   const [category, setCategory] = useState(item?.categoryId ?? categoryId ?? categories[0]?.id ?? 0)
   const [start, setStart] = useState(item?.start ?? month ?? current)
@@ -41,15 +56,24 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
   const year = Number(start.slice(0, 4))
   const thisYear = Number(current.slice(0, 4))
   const years = [...new Set([thisYear - 1, thisYear, thisYear + 1, thisYear + 2, year])].sort()
-  const draft: ItemDraft = { id: item?.id, categoryId: category, name: name.trim(), amount: amount ?? 0, every, start, merchantKey: item?.merchantKey ?? '' }
+  const draft: ItemDraft = { id: item?.id, categoryId: category, name: name.trim(), amount: amount ?? 0, every, start, merchantKey: item?.merchantKey ?? preset?.merchantKey ?? '' }
+  // Waar al aan betaald werd, zit al in het wisselende bedrag: dat gaat evenveel omlaag, anders telt het dubbel.
+  const chosen = categoryMap(s).get(category)
+  const monthly = valid && every > 0 ? amount / every : 0
+  const lowered: BudgetChange[] = preset && !item && chosen?.budget && monthly > 0
+    ? [{ id: chosen.id, budget: Math.max(0, Math.round(chosen.budget - (chosen.period === 'Y' ? monthly * 12 : monthly))) || null, period: chosen.period }] : []
   const save = async () => {
-    if (valid && await saveItems([draft], [], item ? `${draft.name} gewijzigd.` : `${draft.name} staat in het budget.`)) onClose()
+    if (!valid) return
+    const budgets = lower ? lowered : []
+    const message = item ? `${draft.name} gewijzigd.` : `${draft.name} staat in het budget.${budgets.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`
+    if (await saveItems([draft], budgets, message)) onClose()
   }
   return (
     <Sheet title={item ? 'Bedrag wijzigen' : 'Toevoegen aan het budget'} onClose={onClose}>
+      {preset && !item && <p className="sheet-sub">{preset.note}</p>}
       <label className="field">
         <span>Waarvoor</span>
-        <input value={name} maxLength={80} autoFocus={!item}
+        <input value={name} maxLength={80} autoFocus={!item && !preset}
           placeholder={kind === 'INCOME' ? 'Bijvoorbeeld salaris, vakantiegeld of teruggave van de belasting' : 'Bijvoorbeeld hypotheek, opstalverzekering of zomervakantie'}
           onChange={(event) => setName(event.target.value)} />
       </label>
@@ -91,6 +115,18 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
         Het telt mee in de maanden waarin het valt, bovenop het wisselende bedrag van de categorie.
         {item?.merchantKey && <> <a className="link" href={`#/betalingen?t=${encodeURIComponent(item.merchantKey)}&c=${item.categoryId}`}>Bekijk de betalingen</a></>}
       </p>
+      {lowered.length > 0 && (
+        <label className="row check-row lower-row">
+          <input type="checkbox" checked={lower} onChange={() => setLower(!lower)} />
+          <span className="row-main">
+            <span className="row-title wrap">Wisselend bedrag evenveel verlagen</span>
+            <span className="row-sub full">
+              Dit zit nu al in het wisselende bedrag van de categorie. Laat dit aan staan, anders telt het dubbel.
+              {` Het wordt ${lowered[0].budget ? euro(lowered[0].budget * 100) : '€ 0'} per ${lowered[0].period === 'Y' ? 'jaar' : 'maand'}.`}
+            </span>
+          </span>
+        </label>
+      )}
       <div className="button-row">
         {item && (
           <button className="button button-danger" onClick={async () => {

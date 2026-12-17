@@ -1,6 +1,7 @@
 // Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
 // De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
-import { active, byMerchant, categoryMap, derived, type Item, type NotFixed, type State, type Stopped, type Txn } from './store'
+import { active, byMerchant, categoryMap, derived, fullMonths, type Item, type NotFixed, type State, type Stopped, type Txn } from './store'
+import { today } from './format'
 
 /** Om de hoeveel maanden een betaling terugkomt. */
 export type Every = 1 | 3 | 6 | 12
@@ -394,13 +395,16 @@ export const fixedLines = derived((s: State) => {
       continue
     }
     let lastPaid: string | undefined
+    let stopped = false
     if (item.merchantKey) {
       const income = categories.get(item.categoryId)?.kind === 'INCOME'
-      for (const t of byMerchant(s).get(item.merchantKey) ?? []) {
-        if (t.cat === item.categoryId && included.has(t.acc) && (income ? t.cents > 0 : t.cents < 0) && (!lastPaid || t.date > lastPaid)) lastPaid = t.date
-      }
+      const own = (byMerchant(s).get(item.merchantKey) ?? []).filter((t) => t.cat === item.categoryId && included.has(t.acc) && (income ? t.cents > 0 : t.cents < 0))
+      for (const t of own) if (!lastPaid || t.date > lastPaid) lastPaid = t.date
+      // Opgezegd is het pas als de betalingen in dit ritme kwamen en nu uitblijven. Wie onregelmatig
+      // betaalt (een bedrag dat je zelf vast hebt gemaakt), is niet gestopt omdat het even stil is.
+      const silent = !!lastPaid && item.every > 0 && dayNumber(until) - dayNumber(lastPaid) > item.every * 31 + 12
+      stopped = silent && detect(own, lastPaid!, income).some((r) => r.every === item.every)
     }
-    const stopped = !!lastPaid && item.every > 0 && dayNumber(until) - dayNumber(lastPaid) > item.every * 31 + 12
     add(item.categoryId, { item, lastPaid, stopped })
   }
   for (const r of streams) if (!taken.has(r.id)) add(r.categoryId, { stream: r, stopped: false })
@@ -412,6 +416,67 @@ export const budgetedStreams = derived((s: State) => {
   const ids = new Set<string>()
   for (const lines of fixedLines(s).values()) for (const line of lines) if (line.item && line.stream) ids.add(line.stream.id)
   return ids
+})
+
+// ---------------------------------------------------------------- niet bij Vast
+
+/** Een tegenpartij waar in een categorie wel geld heen ging, maar die niet in de lijst "Vast" staat. */
+export interface Loose {
+  key: string
+  name: string
+  /** Gemiddeld per volle maand, in centen. */
+  perMonth: number
+  /** Het aantal betalingen in die maanden. */
+  count: number
+  last: string
+}
+
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/**
+ * Per categorie de tegenpartijen die niet in de lijst "Vast" staan, met wat er gemiddeld per volle maand
+ * heen ging (bij inkomsten: vandaan kwam); de duurste bovenaan. Dat is het deel van de uitgaven dat je
+ * in die lijst niet terugziet. Een tegenpartij staat bij "Vast" als er een bedrag voor in het budget
+ * staat, als de app er een vaste last in herkent of als ermee gestopt is. Het gemiddelde gaat over
+ * dezelfde volle maanden als het gemiddelde van de categorie.
+ */
+export const looseByCategory = derived((s: State) => {
+  const result = new Map<number, Loose[]>()
+  const full = new Set(fullMonths(s, today().slice(0, 7)))
+  if (full.size === 0) return result
+  const listed = new Set<string>()
+  // Een bedrag dat je zelf hebt ingevuld hoort niet bij een tegenpartij; dan gaat het op de naam.
+  const typed = new Map<number, string[]>()
+  for (const item of s.items) {
+    if (item.merchantKey) listed.add(`${item.merchantKey}|${item.categoryId}`)
+    else if (plain(item.name).length >= 4) typed.set(item.categoryId, [...(typed.get(item.categoryId) ?? []), plain(item.name)])
+  }
+  for (const r of allRecurring(s)) listed.add(`${r.key}|${r.categoryId}`)
+  for (const row of s.stopped) listed.add(`${row.merchantKey}|${row.categoryId}`)
+  const categories = categoryMap(s)
+  const groups = new Map<string, Txn[]>()
+  for (const t of active(s)) {
+    if (t.cat === null || !full.has(t.ym)) continue
+    const id = `${t.key}|${t.cat}`
+    if (listed.has(id)) continue
+    const list = groups.get(id)
+    if (list) list.push(t)
+    else groups.set(id, [t])
+  }
+  for (const list of groups.values()) {
+    const categoryId = list[0].cat!
+    const sign = categories.get(categoryId)?.kind === 'INCOME' ? 1 : -1
+    const total = list.reduce((sum, t) => sum + sign * t.cents, 0)
+    // Wat per maand op nog geen halve euro uitkomt (of per saldo is terugbetaald), laat de lijst weg.
+    if (total / full.size < 50) continue
+    const name = list.reduce((latest, t) => (t.date > latest.date ? t : latest)).name
+    const bare = plain(name)
+    if (bare.length >= 4 && (typed.get(categoryId) ?? []).some((own) => own.includes(bare) || bare.includes(own))) continue
+    const row: Loose = { key: list[0].key, name, perMonth: total / full.size, count: list.length, last: list.reduce((latest, t) => (t.date > latest ? t.date : latest), '') }
+    result.set(categoryId, [...(result.get(categoryId) ?? []), row])
+  }
+  for (const list of result.values()) list.sort((a, b) => b.perMonth - a.perMonth || a.name.localeCompare(b.name, 'nl'))
+  return result
 })
 
 // ---------------------------------------------------------------- gestopt na een bezuinigingsplan
