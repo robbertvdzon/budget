@@ -11,7 +11,7 @@ resources:
 images:
 - name: ghcr.io/robbertvdzon/budget-backend
   newName: ghcr.io/robbertvdzon/budget-backend
-  newTag: sha-7a28ed3
+  newTag: sha-17c162d
 - name: ghcr.io/robbertvdzon/budget-frontend
   newName: ghcr.io/robbertvdzon/budget-frontend
   newTag: sha-7a28ed3
