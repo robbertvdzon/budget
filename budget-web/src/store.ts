@@ -526,10 +526,13 @@ export function isFixed(s: State, c: Category): boolean {
   return posts > 0 && posts >= base
 }
 
-/** Wat er in een maand begroot is: het maandbudget, of bij een jaarbudget een twaalfde deel plus wat er die maand vast valt. */
+/**
+ * Wat er in een maand begroot is, voor uitgaven en voor inkomsten: het maandbedrag, of bij een bedrag
+ * per jaar een twaalfde deel, plus wat er die maand vast valt.
+ */
 export function planned(s: State, c: Category, ym: string): number {
-  if (c.kind !== 'EXPENSE') return 0
-  return c.period === 'Y' ? Math.round(((c.budget ?? 0) * 100) / 12) + dueCents(s, c.id, ym) : monthBudget(s, c, ym)
+  if (c.kind === 'EXCLUDED') return 0
+  return Math.round(((c.budget ?? 0) * 100) / (c.period === 'Y' ? 12 : 1)) + dueCents(s, c.id, ym)
 }
 
 // ---------------------------------------------------------------- zoeken en regels

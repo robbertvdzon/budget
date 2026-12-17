@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { deleteItem, pickable, saveItems, type BudgetChange, type Item, type ItemDraft, type State } from '../store'
-import { everyText, perMonth, recurring, type Recurring } from '../recurring'
+import { categoryMap, deleteItem, pickable, saveItems, setNotFixed, type BudgetChange, type Item, type ItemDraft, type State } from '../store'
+import { allRecurring, budgetedStreams, everyText, perMonth, skipLabel, type Recurring } from '../recurring'
 import { euro, euroExact, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Icon, Sheet } from '../ui'
 
@@ -28,7 +28,9 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
   s: State; item?: Item; categoryId?: number; month?: string; every?: number; onClose: () => void
 }) {
   const current = today().slice(0, 7)
-  const categories = s.categories.filter((c) => c.kind === 'EXPENSE' && (pickable(c) || c.id === item?.categoryId))
+  // Een bedrag blijft bij zijn soort: een uitgave verhuist niet naar een inkomstencategorie.
+  const kind = categoryMap(s).get(item?.categoryId ?? categoryId ?? 0)?.kind === 'INCOME' ? 'INCOME' : 'EXPENSE'
+  const categories = s.categories.filter((c) => c.kind === kind && (pickable(c) || c.id === item?.categoryId))
   const [name, setName] = useState(item?.name ?? '')
   const [text, setText] = useState(item ? String(item.amount).replace('.', ',') : '')
   const [every, setEvery] = useState(item?.every ?? initialEvery)
@@ -47,7 +49,8 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
     <Sheet title={item ? 'Bedrag wijzigen' : 'Toevoegen aan het budget'} onClose={onClose}>
       <label className="field">
         <span>Waarvoor</span>
-        <input value={name} maxLength={80} placeholder="Bijvoorbeeld hypotheek, opstalverzekering of zomervakantie" autoFocus={!item}
+        <input value={name} maxLength={80} autoFocus={!item}
+          placeholder={kind === 'INCOME' ? 'Bijvoorbeeld salaris, vakantiegeld of teruggave van de belasting' : 'Bijvoorbeeld hypotheek, opstalverzekering of zomervakantie'}
           onChange={(event) => setName(event.target.value)} />
       </label>
       <div className="field-row">
@@ -86,6 +89,7 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
       <p className="muted small">
         {valid ? `${euroExact(Math.round(amount * 100))}, ${itemWhen({ every, start })}. ` : ''}
         Het telt mee in de maanden waarin het valt, bovenop het wisselende bedrag van de categorie.
+        {item?.merchantKey && <> <a className="link" href={`#/betalingen?t=${encodeURIComponent(item.merchantKey)}&c=${item.categoryId}`}>Bekijk de betalingen</a></>}
       </p>
       <div className="button-row">
         {item && (
@@ -101,11 +105,8 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
   )
 }
 
-/** Staat deze herkende vaste last al in het budget? */
-export function inBudget(s: State, r: Recurring): boolean {
-  return s.items.some((item) => item.merchantKey === r.key && item.categoryId === r.categoryId && item.every === r.every
-    && Math.abs(item.amount * 100 - r.cents) <= r.cents * 0.15)
-}
+/** Staat deze herkende vaste last al in het budget? Dezelfde koppeling als de lijst "Vast" bij een categorie. */
+export const inBudget = (s: State, r: Recurring): boolean => budgetedStreams(s).has(r.id)
 
 /** De herkende vaste last als bedrag in het budget: de eerste maand waarin hij voorkwam bepaalt in welke maanden hij valt. */
 function draftOf(r: Recurring): ItemDraft {
@@ -116,12 +117,38 @@ function draftOf(r: Recurring): ItemDraft {
   }
 }
 
+export const streamName = (r: Recurring) => (r.label ? `${r.name} · ${r.label}` : r.name)
+
+/** Een ritme kan toeval zijn (een bestelling die elke maand terugkomt): dan haal je de reeks weg bij de vaste bedragen. */
+export function dismissStream(s: State, r: Recurring) {
+  const income = categoryMap(s).get(r.categoryId)?.kind === 'INCOME'
+  const budget = inBudget(s, r) ? ' Het bedrag staat nog wel in je budget.' : ''
+  void setNotFixed({ merchantKey: r.key, categoryId: r.categoryId, label: skipLabel(r) }, true,
+    `${streamName(r)} ${income ? 'telt niet meer als vaste inkomst' : 'staat niet meer bij de vaste lasten'}.${budget}`)
+}
+
 /**
- * Herkende vaste lasten overnemen in het budget. Ze zaten al in het gemiddelde waarop het
- * wisselende bedrag is gebaseerd; daarom gaat dat bedrag standaard evenveel omlaag.
+ * Eén herkende reeks in het budget zetten. Heeft de categorie een wisselend bedrag, dan vraagt de app
+ * eerst (via [ask], het venster TakeOver met alleen deze reeks) of dat evenveel omlaag moet.
  */
-export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: number; onClose: () => void }) {
-  const fresh = recurring(s).filter((r) => (categoryId === undefined || r.categoryId === categoryId) && !inBudget(s, r))
+export function putInBudget(s: State, r: Recurring, ask: (streamId: string) => void) {
+  if (categoryMap(s).get(r.categoryId)?.budget) ask(r.id)
+  else void saveItems([draftOf(r)], [], `${streamName(r)} staat in het budget.`)
+}
+
+/** Het budget gelijk maken aan wat er nu betaald wordt, na een prijswijziging. */
+export const followPrice = (item: Item, r: Recurring) =>
+  saveItems([{ ...item, amount: Math.round(r.cents) / 100 }], [], `${item.name} staat nu voor ${euroExact(r.cents)} in het budget.`)
+
+/**
+ * Herkende vaste lasten en vaste inkomsten overnemen in het budget. Ze zaten al in het gemiddelde waarop
+ * het wisselende bedrag is gebaseerd; daarom gaat dat bedrag standaard evenveel omlaag. Met [only]
+ * gaat het om één reeks.
+ */
+export function TakeOver({ s, categoryId, only, onClose }: { s: State; categoryId?: number; only?: string; onClose: () => void }) {
+  const fresh = allRecurring(s).filter((r) => (only ? r.id === only : categoryId === undefined || r.categoryId === categoryId) && !inBudget(s, r))
+  const kinds = new Set(fresh.map((r) => categoryMap(s).get(r.categoryId)?.kind))
+  const [one, many] = kinds.size > 1 ? ['vast bedrag', 'vaste bedragen'] : kinds.has('INCOME') ? ['vaste inkomst', 'vaste inkomsten'] : ['vaste last', 'vaste lasten']
   const [picked, setPicked] = useState(() => new Set(fresh.map((r) => r.id)))
   const [lower, setLower] = useState(true)
   const chosen = fresh.filter((r) => picked.has(r.id)).slice(0, 60)
@@ -142,19 +169,19 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
   })
   const save = async () => {
     const lowered = lower ? budgets : []
-    const message = `${plural(chosen.length, 'vaste last', 'vaste lasten')} in het budget gezet.${lowered.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`
+    const message = `${plural(chosen.length, one, many)} in het budget gezet.${lowered.length > 0 ? ' Het wisselende bedrag is evenveel verlaagd.' : ''}`
     if (await saveItems(chosen.map(draftOf), lowered, message)) onClose()
   }
   return (
-    <Sheet title="Vaste lasten in het budget" onClose={onClose}>
+    <Sheet title={only ? 'In het budget zetten' : `${many[0].toUpperCase()}${many.slice(1)} in het budget`} onClose={onClose}>
       {fresh.length === 0 ? (
-        <p className="muted">Alle herkende vaste lasten staan al in het budget.</p>
+        <p className="muted">Alles wat de app herkent, staat al in het budget.</p>
       ) : (
         <>
-          <p className="sheet-sub">Kies wat je vast in het budget wilt. Elk bedrag telt mee in de maanden waarin het valt.</p>
+          <p className="sheet-sub">{only ? 'Dit bedrag telt mee in de maanden waarin het valt.' : 'Kies wat je vast in het budget wilt. Elk bedrag telt mee in de maanden waarin het valt.'}</p>
           {sections.map(({ category, list }) => (
             <div key={category.id}>
-              {categoryId === undefined && (
+              {categoryId === undefined && !only && (
                 <div className="fixed-head">
                   <CategoryBadge category={category} size={26} />
                   <span className="fixed-head-name">{category.name}</span>
@@ -180,7 +207,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
               <span className="row-main">
                 <span className="row-title wrap">Wisselend bedrag evenveel verlagen</span>
                 <span className="row-sub full">
-                  Deze kosten zitten nu al in het wisselende bedrag van de categorie. Laat dit aan staan, anders tellen ze dubbel.
+                  Dit zit nu al in het wisselende bedrag van de categorie. Laat dit aan staan, anders telt het dubbel.
                   {budgets.length === 1 && ` Het wordt ${budgets[0].budget ? euro(budgets[0].budget * 100) : '€ 0'} per ${budgets[0].period === 'Y' ? 'jaar' : 'maand'}.`}
                 </span>
               </span>
@@ -189,7 +216,7 @@ export function TakeOver({ s, categoryId, onClose }: { s: State; categoryId?: nu
           <div className="button-row">
             <button className="button" onClick={onClose}>Annuleren</button>
             <button className="button button-primary" disabled={chosen.length === 0 || s.busy > 0} onClick={save}>
-              {plural(chosen.length, 'vaste last', 'vaste lasten')} toevoegen
+              {only ? 'Zet in het budget' : `${plural(chosen.length, one, many)} toevoegen`}
             </button>
           </div>
         </>

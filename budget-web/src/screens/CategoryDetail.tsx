@@ -6,6 +6,8 @@ import {
 import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
 import { budgetLevel, budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
+import { itemWhen, putInBudget, TakeOver } from './Items'
+import { everyText, fixedLines, type FixedLine } from '../recurring'
 
 const how: Record<Source, string> = { R: 'jouw regel', S: 'door de app herkend', M: 'zelf gekozen', I: 'tussen eigen rekeningen', N: 'niet herkend' }
 /** Opengeklapt staan eerst alleen de laatste betalingen van een tegenpartij. */
@@ -22,6 +24,7 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
   const [open, setOpen] = useState<string | null>(null)
   const [moving, setMoving] = useState<Holding | null>(null)
   const [editing, setEditing] = useState(false)
+  const [taking, setTaking] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(60)
   const category = categoryMap(s).get(id)
@@ -57,6 +60,12 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
   // De restpost vult de app zelf; wat daar staat is nog niet ingedeeld.
   const unsorted = category.sys === UNKNOWN
   const fixed = isFixed(s, category)
+  // Per tegenpartij wat er vast terugkomt en of dat in het budget staat.
+  const fixedOf = new Map<string, FixedLine[]>()
+  for (const l of fixedLines(s).get(category.id) ?? []) {
+    const key = l.stream?.key ?? l.item!.merchantKey
+    if (key) fixedOf.set(key, [...(fixedOf.get(key) ?? []), l])
+  }
   const oldest = months(s).at(-1) ?? current
   const bars = view.months.map((m) => ({ ym: m.ym, net: m.net * sign }))
   // Eén volle maand is nog geen gemiddelde.
@@ -250,6 +259,18 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
                               {!unsorted && `Staat in ${category.name}: ${h.sources.map((source) => how[source]).join(', ')}.`}
                             </p>
                           )}
+                          {(fixedOf.get(h.key) ?? []).map((l) => (
+                            <p key={l.item ? `i${l.item.id}` : l.stream!.id} className="why">
+                              {l.stream ? `${income ? 'Komt vast binnen' : 'Vaste last'}: ${l.stream.varying ? 'ongeveer ' : ''}${euro(l.stream.cents)} ${everyText(l.stream.every)}${l.stream.label ? ` (${l.stream.label})` : ''}. `
+                                : `In het budget: ${euro(Math.round(l.item!.amount * 100))}, ${itemWhen(l.item!)}. `}
+                              {l.item && l.stream && `Staat in het budget${Math.round(l.item.amount * 100) === Math.round(l.stream.cents) ? '' : ` voor ${euro(Math.round(l.item.amount * 100))}`}.`}
+                              {l.item && !l.stream && l.stopped && `Wordt niet meer ${income ? 'ontvangen' : 'afgeschreven'}. `}
+                              {!l.item && l.stream && (
+                                <>Staat niet in het budget. <button className="link" disabled={s.busy > 0} onClick={() => putInBudget(s, l.stream!, setTaking)}>Zet in het budget</button></>
+                              )}
+                              {l.item && !l.stream && <button className="link" onClick={() => go(`#/meer/budgetten?c=${category.id}`)}>Bekijk het budget</button>}
+                            </p>
+                          ))}
                           <div className="review-links">
                             {!unsorted && <button className="button button-small" onClick={() => setMoving(h)}>Andere categorie…</button>}
                             <button className="link" onClick={() => go(`#/betalingen?t=${encodeURIComponent(h.key)}&c=${category.id}`)}>Alle betalingen van {h.name}</button>
@@ -286,6 +307,7 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
           onClose={() => setMoving(null)} />
       )}
       {editing && <CategoryEditor s={s} category={category} onClose={() => setEditing(false)} />}
+      {taking && <TakeOver s={s} only={taking} onClose={() => setTaking(null)} />}
     </div>
   )
 }

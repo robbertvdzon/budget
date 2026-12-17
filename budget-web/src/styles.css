@@ -503,7 +503,42 @@ button.choice:hover { background: var(--surface-2); border-color: var(--accent);
 .budget-var { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 8px 0 2px; }
 .budget-var > .muted { flex: 1 1 150px; }
 .budget-var .money-input { width: 104px; flex: none; }
-.budget-notice { font-size: 13.5px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); color: var(--text-2); }
+/* ---- vaste bedragen: betaald naast budget ---- */
+.fx-cols { display: flex; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.fx-cols span, .fx-num { width: 64px; text-align: right; flex: none; }
+.fx-row { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+.fx-main { display: flex; flex-wrap: wrap; gap: 1px 8px; align-items: baseline; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; }
+button.fx-main:hover .fx-name, a.fx-main:hover .fx-name { text-decoration: underline; }
+.fx-name { flex: 1; min-width: 0; }
+.fx-main small { flex: 1 1 100%; font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+.fx-num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fx-num.is-none { color: var(--text-3); font-weight: 500; }
+.fx-actions { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.fx-actions small { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; font-weight: 600; }
+.fx-actions .link, .fx-add .link { font-size: 13.5px; }
+.link.is-quiet { color: var(--text-2); font-weight: 500; }
+.fx-sub { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0 2px; font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.fx-sub .link { text-transform: none; letter-spacing: 0; font-size: 13.5px; white-space: nowrap; }
+.fx-total { font-weight: 700; border-bottom: 0; }
+.fx-add { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 5px 0; }
+/* ---- komen we uit ---- */
+.split { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.split > span:last-child { text-transform: none; letter-spacing: 0; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.is-short { color: var(--over-text); }
+.is-left { color: var(--good-text); }
+.balance { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
+.balance-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.balance-body { display: flex; flex-direction: column; gap: 10px; }
+.balance-number { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 30px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.balance-number small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--text-2); padding-top: 8px; }
+.balance-lines { display: flex; flex-direction: column; gap: 6px; }
+@media (min-width: 560px) {
+  .balance { padding: 18px 22px; }
+  .balance-body { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
+  .balance-lines { flex: 0 1 300px; }
+  .fx-cols span, .fx-num { width: 96px; }
+  .fx-row { padding: 9px 0; }
+}
 .budget-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; font-size: 13.5px; }
 .strip { display: flex; flex-direction: column; gap: 6px; }
 .strip-plot { height: 64px; display: flex; gap: 3px; align-items: stretch; border-bottom: 1px solid var(--line); }

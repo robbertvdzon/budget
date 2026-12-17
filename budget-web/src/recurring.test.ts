@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { detect, isSkipped, perMonth, plusMonths } from './recurring'
-import type { Txn } from './store'
+import { budgetedStreams, detect, fixedLines, isSkipped, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring } from './recurring'
+import type { Category, Item, NotFixed, State, Txn } from './store'
 
 let next = 1
 const pay = (key: string, date: string, euros: number, detail = '', cat = 1): Txn => ({
@@ -109,5 +109,65 @@ describe('geen vaste last', () => {
     // Staat de tegenpartij inmiddels in een andere categorie, dan beoordeel je hem daar opnieuw.
     expect(kept([{ merchantKey: 'WEBWINKEL', categoryId: 9, label: '' }])).toContain('WEBWINKEL')
     expect(kept([{ merchantKey: 'BELASTING', categoryId: 3, label: '' }])).toEqual(['WEBWINKEL'])
+  })
+})
+
+describe('vaste inkomsten en het budget ernaast', () => {
+  const category = (id: number, kind: Category['kind']): Category =>
+    ({ id, name: `Categorie ${id}`, icon: '📦', color: '#888888', kind, sort: id, budget: null, period: 'M', sys: '', description: '', nature: '' })
+  const item = (id: number, categoryId: number, merchantKey: string, amount: number, every: number, start = '2026-01'): Item =>
+    ({ id, categoryId, name: merchantKey || `Post ${id}`, amount, every, start, merchantKey })
+  let rev = 5000
+  const state = (txns: Txn[], items: Item[] = [], notFixed: NotFixed[] = []): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
+    categories: [category(1, 'EXPENSE'), category(2, 'INCOME')], rules: [], items, mixed: new Set(),
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed,
+  })
+  /** Wat er binnenkomt: dezelfde reeks, maar dan bijgeschreven in de inkomstencategorie. */
+  const income = (key: string, start: string, every: number, times: number, euros: number) =>
+    series(key, start, every, times, euros, '', 2).map((t) => ({ ...t, cents: -t.cents }))
+  const txns = [
+    ...series('HYPOTHEEK', '2025-12-27', 1, 12, 736.47),
+    ...series('KRANT', '2025-12-24', 3, 5, 183),
+    ...series('MUZIEK', '2025-10-05', 1, 8, 11),
+    ...income('WERKGEVER', '2025-12-24', 1, 12, 3200),
+    ...income('UITKERING', '2025-12-20', 3, 5, 450),
+    { ...pay('IEMAND', '2026-11-03', -25, '', 2) },
+  ]
+
+  it('herkent wat er met een vast ritme binnenkomt, los van de vaste lasten', () => {
+    const s = state(txns)
+    expect(recurringIncome(s).map((r) => [r.key, r.every, r.cents, r.categoryId])).toEqual([['WERKGEVER', 1, 320000, 2], ['UITKERING', 3, 45000, 2]])
+    expect(recurring(s).map((r) => r.key)).toEqual(['HYPOTHEEK', 'KRANT'])
+    expect(detect(txns, UNTIL, true).map((r) => r.key)).toEqual(['WERKGEVER', 'UITKERING'])
+  })
+
+  it('haalt een reeks ook bij de inkomsten weg als die geen vast bedrag is', () => {
+    const s = state(txns, [], [{ merchantKey: 'UITKERING', categoryId: 2, label: '' }])
+    expect(recurringIncome(s).map((r) => r.key)).toEqual(['WERKGEVER'])
+    expect(skippedRecurring(s).map((r) => r.key)).toEqual(['UITKERING'])
+  })
+
+  it('legt het budget naast wat er betaald wordt', () => {
+    const items = [
+      item(1, 1, 'HYPOTHEEK', 700, 1),   // na een prijswijziging nog steeds dezelfde reeks
+      item(2, 1, 'MUZIEK', 11, 1),       // opgezegd: sinds mei niet meer afgeschreven
+      item(3, 1, '', 3000, 0, '2027-07'), // zelf ingevuld, eenmalig
+      item(4, 2, 'WERKGEVER', 3200, 1),
+    ]
+    const s = state(txns, items)
+    const brief = (categoryId: number) => (fixedLines(s).get(categoryId) ?? [])
+      .map((l) => [l.item?.id ?? null, l.stream?.key ?? null, l.stopped, l.lastPaid ?? null])
+    expect(brief(1)).toEqual([[1, 'HYPOTHEEK', false, null], [2, null, true, '2026-05-05'], [3, null, false, null], [null, 'KRANT', false, null]])
+    expect(brief(2)).toEqual([[4, 'WERKGEVER', false, null], [null, 'UITKERING', false, null]])
+    expect([...budgetedStreams(s)].length).toBe(2)
+  })
+
+  it('koppelt een budgetbedrag niet aan een reeks met een ander ritme of een heel ander bedrag', () => {
+    const s = state(txns, [item(1, 1, 'KRANT', 183, 1), item(2, 1, 'HYPOTHEEK', 300, 1)])
+    expect((fixedLines(s).get(1) ?? []).filter((l) => l.item && l.stream)).toEqual([])
+    expect((fixedLines(s).get(1) ?? []).filter((l) => !l.item).map((l) => l.stream!.key)).toEqual(['HYPOTHEEK', 'KRANT'])
   })
 })

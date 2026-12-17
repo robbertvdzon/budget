@@ -1,6 +1,6 @@
 // Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
 // De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
-import { active, categoryMap, derived, type NotFixed, type State, type Txn } from './store'
+import { active, byMerchant, categoryMap, derived, type Item, type NotFixed, type State, type Txn } from './store'
 
 /** Om de hoeveel maanden een betaling terugkomt. */
 export type Every = 1 | 3 | 6 | 12
@@ -37,6 +37,11 @@ interface Stream {
   list: Occurrence[]
 }
 
+/** Hoe groot een betaling is, als positief getal: wat eraf ging, of bij inkomsten wat erbij kwam. */
+type Size = (t: Txn) => number
+const paid: Size = (t) => -t.cents
+const received: Size = (t) => t.cents
+
 const DAY = 86_400_000
 const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY)
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -60,7 +65,7 @@ const RHYTHMS: { every: Every; min: number; max: number; needs: number }[] = [
 const SLACK = 6
 
 /** Betalingen die hooguit drie dagen na elkaar vallen, tellen als één keer (twee polissen op dezelfde dag). */
-function occurrences(txns: Txn[]): Occurrence[] {
+function occurrences(txns: Txn[], size: Size): Occurrence[] {
   const sorted = [...txns].sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n)
   const result: Occurrence[] = []
   let previousDay = 0
@@ -68,9 +73,9 @@ function occurrences(txns: Txn[]): Occurrence[] {
     const day = dayNumber(t.date)
     const current = result.at(-1)
     if (current && day - previousDay <= 3) {
-      current.cents -= t.cents
+      current.cents += size(t)
       current.txns.push(t)
-    } else result.push({ date: t.date, cents: -t.cents, txns: [t] })
+    } else result.push({ date: t.date, cents: size(t), txns: [t] })
     previousDay = day
   }
   return result
@@ -130,12 +135,12 @@ function streamIn(list: Occurrence[], strict = false): { stream: Stream; off: Oc
 }
 
 /** Groepen van bijna gelijke bedragen: een abonnement dat een paar procent duurder wordt, blijft één groep. */
-function clusters(txns: Txn[]): Txn[][] {
-  const sorted = [...txns].sort((a, b) => b.cents - a.cents)
+function clusters(txns: Txn[], size: Size): Txn[][] {
+  const sorted = [...txns].sort((a, b) => size(a) - size(b))
   const result: Txn[][] = []
   let previous = 0
   for (const t of sorted) {
-    const value = -t.cents
+    const value = size(t)
     if (result.length > 0 && value <= previous * 1.12 + 50) result.at(-1)!.push(t)
     else result.push([t])
     previous = value
@@ -143,17 +148,17 @@ function clusters(txns: Txn[]): Txn[][] {
   return result
 }
 
-function streamsOf(txns: Txn[], until: number): Stream[] {
+function streamsOf(txns: Txn[], until: number, size: Size): Stream[] {
   const streams: Stream[] = []
-  const whole = occurrences(txns)
+  const whole = occurrences(txns, size)
   const single = whole.length === txns.length ? streamIn(whole) : null
   if (single) {
     // Eén betaling per keer en een vast ritme: één reeks, ook als het bedrag wisselt of gewijzigd is.
     streams.push(single.stream)
   } else {
     const rest: Txn[][] = []
-    for (const cluster of clusters(txns)) {
-      const found = streamIn(occurrences(cluster))
+    for (const cluster of clusters(txns, size)) {
+      const found = streamIn(occurrences(cluster, size))
       if (!found) rest.push(cluster)
       else {
         streams.push(found.stream)
@@ -164,7 +169,7 @@ function streamsOf(txns: Txn[], until: number): Stream[] {
     const loose: Txn[] = []
     rest.sort((a, b) => a.map((t) => t.date).sort()[0].localeCompare(b.map((t) => t.date).sort()[0]))
     for (const cluster of rest) {
-      const list = occurrences(cluster)
+      const list = occurrences(cluster, size)
       const first = dayNumber(list[0].date)
       let best: Stream | null = null
       let bestRatio = 1.5
@@ -184,7 +189,7 @@ function streamsOf(txns: Txn[], until: number): Stream[] {
     }
     // Wat overblijft kan een vaste last met een wisselend bedrag zijn (creditcard, afrekening per kwartaal).
     if (loose.length >= 4) {
-      const found = streamIn(occurrences(loose), true)
+      const found = streamIn(occurrences(loose, size), true)
       if (found && found.stream.every <= 3) streams.push(found.stream)
     }
   }
@@ -244,11 +249,13 @@ const byCard = (t: Txn) => /^\s*(BEA|GEA)\b/.test(t.desc)
 /**
  * Zoekt de terugkerende kosten in [txns] (uitgaven met een categorie). [until] is de laatste dag
  * waarover gegevens bestaan; een reeks waarvan de volgende betaling dan al lang had moeten komen, is gestopt.
+ * Met [incoming] zoekt hij in wat er binnenkwam: salaris, een uitkering, een toeslag.
  */
-export function detect(txns: Txn[], until: string): Recurring[] {
+export function detect(txns: Txn[], until: string, incoming = false): Recurring[] {
+  const size = incoming ? received : paid
   const groups = new Map<string, Txn[]>()
   for (const t of txns) {
-    if (t.cents >= 0 || t.cat === null || byCard(t)) continue
+    if (size(t) <= 0 || t.cat === null || (!incoming && byCard(t))) continue
     const id = `${t.key}|${t.cat}`
     const list = groups.get(id)
     if (list) list.push(t)
@@ -257,7 +264,7 @@ export function detect(txns: Txn[], until: string): Recurring[] {
   const result: Recurring[] = []
   const limit = dayNumber(until)
   for (const [id, list] of groups) {
-    const streams = streamsOf(list, limit)
+    const streams = streamsOf(list, limit, size)
     const names = labels(streams)
     streams.forEach((stream, index) => {
       const all = stream.list.flatMap((o) => o.txns)
@@ -303,8 +310,16 @@ const detected = derived((s: State) => {
 /** Alle terugkerende kosten van het huishouden, de duurste per maand eerst. */
 export const recurring = derived((s: State) => detected(s).filter((r) => !isSkipped(s.notFixed, r)))
 
-/** Wat de app als vaste last herkende, maar de gebruiker heeft weggehaald. */
-export const skippedRecurring = derived((s: State) => detected(s).filter((r) => isSkipped(s.notFixed, r)))
+/** Wat er met een vast ritme binnenkomt, ook wat volgens de gebruiker geen vaste inkomst is. */
+const detectedIncome = derived((s: State) => {
+  const categories = categoryMap(s)
+  const income = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === 'INCOME')
+  const until = income.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
+  return until ? detect(income, until, true) : []
+})
+
+/** Wat de app als vast bedrag herkende (een vaste last of iets wat vast binnenkomt), maar de gebruiker heeft weggehaald. */
+export const skippedRecurring = derived((s: State) => [...detected(s), ...detectedIncome(s)].filter((r) => isSkipped(s.notFixed, r)))
 
 /** Dezelfde lijst per categorie. */
 export const recurringByCategory = derived((s: State) => {
@@ -315,4 +330,86 @@ export const recurringByCategory = derived((s: State) => {
     else map.set(r.categoryId, [r])
   }
   return map
+})
+
+/** Wat er met een vast ritme binnenkomt (salaris, uitkering, toeslag), per inkomstencategorie. */
+export const recurringIncome = derived((s: State) => detectedIncome(s).filter((r) => !isSkipped(s.notFixed, r)))
+
+/** Alles wat met een vast ritme terugkomt: de vaste lasten en de vaste inkomsten. */
+export const allRecurring = derived((s: State) => [...recurring(s), ...recurringIncome(s)])
+
+// ---------------------------------------------------------------- betaald naast budget
+
+/** Eén regel van de lijst "Vast" in een categorie: wat er in het budget staat, wat er betaald wordt, of allebei. */
+export interface FixedLine {
+  /** Het vaste bedrag in het budget; ontbreekt bij wat de app herkent maar nog niet begroot is. */
+  item?: Item
+  /** De herkende reeks betalingen; ontbreekt als het bedrag zelf is ingevuld of de betalingen gestopt zijn. */
+  stream?: Recurring
+  /** De laatste betaling aan deze tegenpartij in deze categorie, als er geen lopende reeks (meer) is. */
+  lastPaid?: string
+  /** Er had allang weer een betaling moeten zijn: waarschijnlijk is dit opgezegd. */
+  stopped: boolean
+}
+
+/** Past dit herkende bedrag bij het bedrag in het budget? Binnen [slack] is het hetzelfde bedrag, eventueel na een prijswijziging. */
+const near = (item: Item, r: Recurring, slack: number) => Math.abs(item.amount * 100 - r.cents) <= Math.max(item.amount * 100, r.cents) * slack
+
+/**
+ * Legt per categorie de vaste bedragen in het budget naast wat de app in de betalingen herkent.
+ * Een reeks hoort bij een bedrag als tegenpartij, categorie en ritme gelijk zijn; bij meer reeksen
+ * van dezelfde tegenpartij wint het bedrag dat het dichtst in de buurt ligt.
+ */
+export const fixedLines = derived((s: State) => {
+  const streams = allRecurring(s)
+  const groupOf = (key: string, categoryId: number, every: number) => `${key}|${categoryId}|${every}`
+  const free = new Map<string, Recurring[]>()
+  for (const r of streams) {
+    const id = groupOf(r.key, r.categoryId, r.every)
+    free.set(id, [...(free.get(id) ?? []), r])
+  }
+  const matched = new Map<number, Recurring>()
+  // Eerst wat (bijna) hetzelfde bedrag heeft, daarna wat na een prijswijziging nog herkenbaar hetzelfde is.
+  for (const slack of [0.15, 0.4]) {
+    for (const item of s.items) {
+      if (!item.merchantKey || item.every === 0 || matched.has(item.id)) continue
+      const candidates = free.get(groupOf(item.merchantKey, item.categoryId, item.every)) ?? []
+      const best = candidates.filter((r) => near(item, r, slack)).sort((a, b) => Math.abs(a.cents - item.amount * 100) - Math.abs(b.cents - item.amount * 100))[0]
+      if (!best) continue
+      matched.set(item.id, best)
+      candidates.splice(candidates.indexOf(best), 1)
+    }
+  }
+  const categories = categoryMap(s)
+  const included = new Set(s.accounts.filter((a) => a.included).map((a) => a.id))
+  const until = active(s).reduce((latest, t) => (t.date > latest ? t.date : latest), '')
+  const byCategory = new Map<number, FixedLine[]>()
+  const add = (categoryId: number, line: FixedLine) => byCategory.set(categoryId, [...(byCategory.get(categoryId) ?? []), line])
+  const taken = new Set<string>()
+  for (const item of s.items) {
+    const stream = matched.get(item.id)
+    if (stream) {
+      taken.add(stream.id)
+      add(item.categoryId, { item, stream, stopped: false })
+      continue
+    }
+    let lastPaid: string | undefined
+    if (item.merchantKey) {
+      const income = categories.get(item.categoryId)?.kind === 'INCOME'
+      for (const t of byMerchant(s).get(item.merchantKey) ?? []) {
+        if (t.cat === item.categoryId && included.has(t.acc) && (income ? t.cents > 0 : t.cents < 0) && (!lastPaid || t.date > lastPaid)) lastPaid = t.date
+      }
+    }
+    const stopped = !!lastPaid && item.every > 0 && dayNumber(until) - dayNumber(lastPaid) > item.every * 31 + 12
+    add(item.categoryId, { item, lastPaid, stopped })
+  }
+  for (const r of streams) if (!taken.has(r.id)) add(r.categoryId, { stream: r, stopped: false })
+  return byCategory
+})
+
+/** De herkende reeksen die al bij een bedrag in het budget horen. */
+export const budgetedStreams = derived((s: State) => {
+  const ids = new Set<string>()
+  for (const lines of fixedLines(s).values()) for (const line of lines) if (line.item && line.stream) ids.add(line.stream.id)
+  return ids
 })

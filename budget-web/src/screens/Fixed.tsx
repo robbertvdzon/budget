@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { setNotFixed, useStore, type State } from '../store'
-import { inBudget, TakeOver } from './Items'
+import { setNotFixed, useStore } from '../store'
+import { dismissStream, inBudget, putInBudget, TakeOver } from './Items'
 import { everyText, perMonth, recurring, skipLabel, skippedRecurring, type Recurring } from '../recurring'
 import { day, euro, euroExact, plural, today } from '../format'
 import { CategoryBadge, Empty, Icon } from '../ui'
@@ -9,18 +9,13 @@ const fullName = (r: Recurring) => (r.label ? `${r.name} · ${r.label}` : r.name
 const amountText = (r: Recurring) => (r.varying ? `± ${euro(r.cents)}` : euroExact(r.cents))
 const reeks = (r: Recurring) => ({ merchantKey: r.key, categoryId: r.categoryId, label: skipLabel(r) })
 
-/** Een ritme kan toeval zijn (een bestelling die elke maand terugkomt): dan haal je de reeks hier weg. */
-function skip(s: State, r: Recurring) {
-  const budget = inBudget(s, r) ? ' Het bedrag staat nog wel in je budget.' : ''
-  void setNotFixed(reeks(r), true, `${fullName(r)} staat niet meer bij de vaste lasten.${budget}`)
-}
-const restore = (r: Recurring) => void setNotFixed(reeks(r), false, `${fullName(r)} staat weer bij de vaste lasten.`)
+const restore = (r: Recurring) => void setNotFixed(reeks(r), false, `${fullName(r)} telt weer als vast bedrag.`)
 
 /** Alle terugkerende kosten, per categorie. De app leidt ze af uit de betalingen; instellen hoeft niet. */
 export function Fixed() {
   const s = useStore()
   const [view, setView] = useState<'all' | 'rare'>('all')
-  const [takeOver, setTakeOver] = useState(false)
+  const [takeOver, setTakeOver] = useState<{ only?: string } | null>(null)
   const all = recurring(s)
   const skipped = skippedRecurring(s)
   const shown = view === 'rare' ? all.filter((r) => r.every > 1) : all
@@ -54,12 +49,12 @@ export function Fixed() {
             </div>
             <p className="muted small">
               De app herkent zelf wat elke maand, elk kwartaal, elk halfjaar of elk jaar terugkomt. Kosten per kwartaal of jaar zijn omgerekend naar een bedrag per maand.
-              Is iets geen vaste last, haal het dan weg met het kruisje.
+              Bij elke vaste last staat of hij in het budget staat. Is iets geen vaste last, haal het dan weg met het kruisje.
             </p>
           </section>
 
           {missing > 0 && (
-            <button className="button button-block" onClick={() => setTakeOver(true)}>
+            <button className="button button-block" onClick={() => setTakeOver({})}>
               Zet {missing === all.length ? 'ze' : `de ${missing} nieuwe`} in het budget
             </button>
           )}
@@ -85,7 +80,7 @@ export function Fixed() {
                 <span className="fixed-head-name">{category.name}</span>
                 <span className="fixed-head-sum">{euro(list.reduce((sum, r) => sum + perMonth(r), 0))} per maand</span>
               </a>
-              <div className="card list">{list.map((r) => <RecurringRow key={r.id} r={r} dismiss />)}</div>
+              <div className="card list">{list.map((r) => <RecurringRow key={r.id} r={r} dismiss onBudget={(only) => setTakeOver({ only })} />)}</div>
             </section>
           ))}
           <p className="muted small center">
@@ -111,18 +106,26 @@ export function Fixed() {
           </div>
         </section>
       )}
-      {takeOver && <TakeOver s={s} onClose={() => setTakeOver(false)} />}
+      {takeOver && <TakeOver s={s} only={takeOver.only} onClose={() => setTakeOver(null)} />}
     </div>
   )
 }
 
-/** Eén vaste last; een tik toont de betalingen waar hij uit is afgeleid. Met [dismiss] staat er een kruisje achter: "geen vaste last". */
-export function RecurringRow({ r, category = false, dismiss = false }: { r: Recurring; category?: boolean; dismiss?: boolean }) {
+/**
+ * Eén vaste last; een tik toont de betalingen waar hij uit is afgeleid. Met [dismiss] staat er een kruisje
+ * achter: "geen vaste last". Met [onBudget] staat erbij of hij in het budget staat, en anders een knop om
+ * hem erin te zetten; [onBudget] opent het venster als de app daar eerst iets bij moet vragen.
+ */
+export function RecurringRow({ r, category = false, dismiss = false, onBudget }: {
+  r: Recurring; category?: boolean; dismiss?: boolean; onBudget?: (streamId: string) => void
+}) {
   const s = useStore()
   const badge = category ? s.categories.find((c) => c.id === r.categoryId) : undefined
+  const budgeted = onBudget ? inBudget(s, r) : false
   const parts = [everyText(r.every)]
   if (r.varying) parts.push('wisselend bedrag')
   if (r.every > 1) parts.push(`weer rond ${day(r.next)}`)
+  if (budgeted) parts.push('in het budget')
   const row = (
     <a className={dismiss ? 'row-button row-grow' : 'row row-button'} href={`#/betalingen?t=${encodeURIComponent(r.key)}&c=${r.categoryId}`}>
       {badge && <CategoryBadge category={badge} />}
@@ -140,7 +143,12 @@ export function RecurringRow({ r, category = false, dismiss = false }: { r: Recu
   return (
     <div className="row fixed-row">
       {row}
-      <button className="icon-button" aria-label={`${fullName(r)} is geen vaste last`} title="Geen vaste last" onClick={() => skip(s, r)}>
+      {onBudget && !budgeted && (
+        <button className="button button-small" disabled={s.busy > 0} aria-label={`Zet ${fullName(r)} in het budget`} onClick={() => putInBudget(s, r, onBudget)}>
+          <span className="wide-only">Zet in het budget</span><span className="phone-only">+ Budget</span>
+        </button>
+      )}
+      <button className="icon-button" aria-label={`${fullName(r)} is geen vaste last`} title="Geen vaste last" onClick={() => dismissStream(s, r)}>
         <Icon name="x" size={16} />
       </button>
     </div>
