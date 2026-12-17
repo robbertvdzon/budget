@@ -63,8 +63,12 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   afgeschreven staat een waarschuwing met *Haal uit het budget*. Onderaan staat aan wie het geld
   de laatste twaalf maanden ging, de vijf duurste tegenpartijen eerst. Het voorstel voor het
   wisselende bedrag gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina van de
-  categorie. Het jaaroverzicht zet per maand naast elkaar wat er begroot en wat er uitgegeven
-  is; wat niet elke maand komt, wijzig je bij Budgetten.
+  categorie.
+- **Jaaroverzicht** (in het menu onder Budgetten) zet per maand naast elkaar wat er volgens het
+  budget binnenkomt en uitgaat, en zegt per maand en voor het hele jaar of dat uitkomt. De staven
+  zijn de begrote uitgaven, het streepje de begrote inkomsten; voor maanden die al begonnen zijn
+  staat erbij wat er in werkelijkheid is uitgegeven en binnengekomen. Ook de komende twee jaar
+  zijn te bekijken. Wat niet elke maand komt, wijzig je bij Budgetten.
 - **Inkomsten** hebben net zo'n budget als uitgaven: een vast bedrag per maand (salaris), een
   bedrag in een bepaalde maand (vakantiegeld), iets eenmaligs (een teruggave van de belasting) en
   een wisselend bedrag (omzet). Bovenaan Budgetten staat *Komen we uit?*: inkomsten min uitgaven

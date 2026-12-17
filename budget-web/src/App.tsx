@@ -110,15 +110,18 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const month = route.query.get('m') ?? today().slice(0, 7)
   const open = review(s).open
   const tabs = [
-    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' || section === 'jaar' },
+    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' },
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
     { href: '#/vast', icon: 'repeat', label: 'Vaste lasten', active: section === 'vast' },
   ]
   // Onderin een telefoon passen vijf knoppen; de rest staat daar achter "Meer". Op een breed scherm is er plaats voor alles.
-  const page = section === 'meer' ? route.path[1] ?? '' : ''
+  // Het jaaroverzicht hoort bij de budgetten, maar heeft zijn eigen adres.
+  const page = section === 'meer' ? route.path[1] ?? '' : section === 'jaar' ? 'jaar' : ''
+  const underMore = section === 'meer' || section === 'jaar'
   const more = [
     { href: '#/meer/budgetten', icon: 'target', label: 'Budgetten', page: 'budgetten' },
+    { href: '#/jaar', icon: 'calendar', label: 'Jaaroverzicht', page: 'jaar' },
     { href: '#/meer/categorieen', icon: 'tag', label: 'Categorieën', page: 'categorieen' },
     { href: '#/meer/regels', icon: 'rule', label: 'Regels', page: 'regels' },
     { href: '#/meer/meldingen', icon: 'bell', label: 'Meldingen', page: 'meldingen' },
@@ -155,7 +158,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
             </a>
           ))}
         </div>
-        <a href="#/meer" className={`nav-item nav-rest${section === 'meer' ? ' is-active' : ''}${page ? ' has-page' : ''}`} aria-current={section === 'meer' && !page ? 'page' : undefined}>
+        <a href="#/meer" className={`nav-item nav-rest${underMore ? ' is-active' : ''}${page ? ' has-page' : ''}`} aria-current={section === 'meer' && !page ? 'page' : undefined}>
           <span className="nav-icon"><Icon name="more" size={22} /></span>
           <span className="nav-rest-phone">Meer</span>
           <span className="nav-rest-wide">Bank en account</span>

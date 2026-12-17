@@ -2,20 +2,20 @@
 const whole = new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 0 })
 const exact = new Intl.NumberFormat('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-/** Afgerond op hele euro's, voor overzichten: "€ 1.240". */
+/** Afgerond op hele euro's, voor overzichten: "€ 1.240". De spatie breekt niet af: het teken blijft bij het bedrag. */
 export function euro(cents: number): string {
   const rounded = Math.round(cents / 100)
-  return `${rounded < 0 ? '−' : ''}€ ${whole.format(Math.abs(rounded))}`
+  return `${rounded < 0 ? '−' : ''}€\u00a0${whole.format(Math.abs(rounded))}`
 }
 
 /** Tot op de cent, voor losse betalingen: "€ 12,50". */
 export function euroExact(cents: number): string {
-  return `${cents < 0 ? '−' : ''}€ ${exact.format(Math.abs(cents) / 100)}`
+  return `${cents < 0 ? '−' : ''}€\u00a0${exact.format(Math.abs(cents) / 100)}`
 }
 
 /** Een betaling in een lijst: uitgaven zonder teken, bijschrijvingen met een plus. */
 export function amount(cents: number): string {
-  return cents > 0 ? `+ € ${exact.format(cents / 100)}` : `€ ${exact.format(-cents / 100)}`
+  return cents > 0 ? `+\u00a0€\u00a0${exact.format(cents / 100)}` : `€\u00a0${exact.format(-cents / 100)}`
 }
 
 const MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']

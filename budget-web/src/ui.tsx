@@ -101,6 +101,7 @@ const paths: Record<string, string> = {
   tag: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
   rule: 'M4 6h10M4 12h16M4 18h7M18 4v4M15 16v4',
   card: 'M3 6h18v12H3zM3 10h18',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
 }

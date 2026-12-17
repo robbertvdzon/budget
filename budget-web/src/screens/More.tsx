@@ -34,6 +34,7 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
   const budgets = s.categories.filter((c) => c.budget).length
   const items = [
     { href: '#/meer/budgetten', icon: 'target', title: 'Budgetten', sub: budgets ? `${budgets} ingesteld` : 'Nog geen budgetten' },
+    { href: '#/jaar', icon: 'calendar', title: 'Jaaroverzicht', sub: 'Inkomsten en uitgaven per maand: komen we uit?' },
     { href: '#/meer/categorieen', icon: 'tag', title: 'Categorieën', sub: `${s.categories.length} categorieën` },
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
