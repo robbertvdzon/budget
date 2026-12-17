@@ -1,16 +1,8 @@
 import { dueCents, type Category, type State } from '../store'
 import { parseEuro, today } from '../format'
 
-/** Wat er in het vak van een wisselend bedrag staat: de tekst zoals getypt, en of het per maand of per jaar is. */
+/** Het bedrag voor al het andere: de tekst zoals getypt, en of het per maand of per jaar is. */
 export type Entry = { text: string; per: 'M' | 'Y' }
-
-// Wie vanaf Budgetten naar een categorie of haar betalingen gaat en terugkomt, vindt het scherm zoals
-// het was: dezelfde categorieën open, en de bedragen die nog niet waren opgeslagen. Een plan klapt
-// dezelfde categorieën open als het budget, zodat je ze naast elkaar kunt leggen.
-export const unsaved = new Map<number, Entry>()
-export const opened = new Set<number>()
-/** Of de kaart "Komen we uit?" per maand of per jaar rekent; blijft zo tot je het omzet. */
-export const balance: { per: 'M' | 'Y' } = { per: 'M' }
 
 /** De komende twaalf maanden, te beginnen bij de lopende: daar gaat een budget over. */
 export function comingMonths(): string[] {

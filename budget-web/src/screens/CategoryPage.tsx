@@ -1,59 +1,199 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   assign, categoryMap, holdings, isFixed, itemsDue, monthBudget as monthBudgetOf, months, period, planMove, span, UNKNOWN, useStore, yearBudget,
-  type Category, type Holding, type Source,
+  type Category, type Holding, type Source, type State,
 } from '../store'
+import { chosenPlan, pastOf, rowOf, setLook, useLook } from '../outlook'
 import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
-import { budgetLevel, budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn } from '../ui'
+import { budgetLevel, budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
+import { CategoryBudget } from './CategoryBudget'
 import { CategoryEditor } from './CategoryEditor'
+import { CategoryPayments } from './CategoryPayments'
 import { itemWhen, putInBudget, TakeOver } from './Items'
+import { NewPlan } from './Plans'
 import { everyText, fixedLines, type FixedLine } from '../recurring'
 
 const how: Record<Source, string> = { R: 'jouw regel', S: 'door de app herkend', M: 'zelf gekozen', I: 'tussen eigen rekeningen', N: 'niet herkend' }
 /** Opengeklapt staan eerst alleen de laatste betalingen van een tegenpartij. */
 const SHORT = 6
 
+type Tab = 'overzicht' | 'budget' | 'betalingen'
+
 /**
- * De pagina van één categorie: waar ging het geld heen? Je kiest de laatste twaalf maanden of één
- * maand; de staven per maand zijn zelf de keuze van de maand. Daaronder de tegenpartijen van de
- * gekozen periode, de duurste bovenaan. Een tegenpartij klapt open voor de betalingen en om alles
- * van die tegenpartij naar een andere categorie te zetten. Zonder [month] gaat het om twaalf maanden.
+ * De pagina van één categorie, om die helemaal uit te pluizen. Bovenaan staan altijd de vier bedragen
+ * uit de tabel: uitgegeven, als je niets doet, budget en plan. Daaronder drie tabbladen: Overzicht
+ * (waar ging het geld heen, per maand en per tegenpartij), Budget en besparing (alles wat terugkomt,
+ * met het bedrag in het budget en in het plan) en Betalingen (alles wat erin zit, om te verplaatsen).
+ * Het tabblad, de maand en de tegenpartij staan in het adres, zodat "terug" en een koppeling werken.
  */
-export function CategoryDetail({ id, month: asked }: { id: number; month: string }) {
+export function CategoryPage({ id, route }: { id: number; route: Route }) {
   const s = useStore()
+  const look = useLook()
+  const [editing, setEditing] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const category = categoryMap(s).get(id)
+  const current = today().slice(0, 7)
+  const asked = route.query.get('m') ?? ''
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? (asked > current ? current : asked) : ''
+  const merchant = route.query.get('t') ?? ''
+  const wanted = route.query.get('v') ?? ''
+  const budgetable = !!category && category.kind !== 'EXCLUDED'
+  const tab: Tab = wanted === 'betalingen' ? 'betalingen' : wanted === 'budget' && budgetable ? 'budget' : 'overzicht'
+  /** Naar een ander tabblad of een andere keuze. Met [push] komt er een stap bij, zodat "terug" hier weer uitkomt. */
+  const to = (change: { v?: string; m?: string; t?: string }, push = false) => {
+    const query = new URLSearchParams(route.query)
+    for (const [name, value] of Object.entries(change)) {
+      if (value) query.set(name, value)
+      else query.delete(name)
+    }
+    const text = query.toString()
+    go(`#/categorie/${id}${text ? `?${text}` : ''}`, !push)
+  }
+  // Wissel je onderaan de pagina van tabblad, dan begint het nieuwe tabblad bovenaan.
+  const first = useRef(true)
+  useLayoutEffect(() => {
+    if (first.current) first.current = false
+    else if (tabsRef.current && tabsRef.current.getBoundingClientRect().top < 0) tabsRef.current.scrollIntoView()
+  }, [tab])
+  // Is de categorie hier net verwijderd, dan valt er niets meer te zien.
+  const seen = useRef(false)
+  useEffect(() => {
+    if (category) seen.current = true
+    else if (seen.current) go('#/categorieen', true)
+  }, [category])
+  if (!category) {
+    return (
+      <div className="page">
+        <PageHeader title="Categorie" backTo="#/categorieen" />
+        <Empty icon="🤷" title="Deze categorie bestaat niet meer" />
+      </div>
+    )
+  }
+
+  const expense = category.kind === 'EXPENSE'
+  const income = category.kind === 'INCOME'
+  const unsorted = category.sys === UNKNOWN
+  const fixed = isFixed(s, category)
+  const plan = expense ? chosenPlan(s, look) : undefined
+  const past = pastOf(s, look.past)
+  const row = rowOf(s, category, plan, past)
+  const pastText = past.key === 'last' ? 'de laatste 12 maanden' : past.key
+  const less = row.budget - row.plan
+  // Op een smal scherm heet het tabblad kortweg Budget, zodat de drie naast elkaar passen.
+  const tabs: { id: Tab; label: ReactNode }[] = [
+    { id: 'overzicht', label: 'Overzicht' },
+    ...(budgetable ? [{ id: 'budget' as const, label: income ? 'Budget' : <>Budget<span className="wide-only"> en besparing</span></> }] : []),
+    { id: 'betalingen', label: 'Betalingen' },
+  ]
+
+  return (
+    <div className={`page page-wide${tab === 'betalingen' ? ' has-footer' : ''}`}>
+      <PageHeader title={category.name} backTo="#/categorieen" wrap>
+        <button className="button" aria-label="Naam en toelichting wijzigen" onClick={() => setEditing(true)}>
+          <Icon name="edit" size={16} /><span className="wide-only"> Wijzig</span>
+        </button>
+      </PageHeader>
+      {(category.description || (expense && !unsorted)) && (
+        <p className="muted category-about">
+          {expense && !unsorted && <span className={`nature${fixed ? ' is-fixed' : ''}`}>{fixed ? 'Vaste lasten' : 'Wisselend'}</span>}
+          {category.description}
+        </p>
+      )}
+
+      {budgetable ? (
+        <div className={`kpis${expense ? '' : ' is-three'}`}>
+          <div className="card kpi">
+            <span className="kpi-label">{income ? 'Ontvangen' : 'Uitgegeven'}</span>
+            <strong>{euro(row.spent.average)}</strong>
+            <small>gemiddeld per maand · {euro(row.spent.total)} in {pastText}</small>
+          </div>
+          <div className="card kpi">
+            <span className="kpi-label">{income ? 'Als er niets verandert' : 'Als je niets doet'}</span>
+            <strong>{euro(row.idle)}</strong>
+            <small>per maand · {euro(row.idle * 12)} per jaar</small>
+          </div>
+          <div className="card kpi">
+            <span className="kpi-label">Budget</span>
+            <strong>{row.budget < 50 ? '–' : euro(row.budget)}</strong>
+            <small>{row.budget < 50 ? 'nog niets ingevuld' : `per maand · ${euro(row.budget * 12)} per jaar`}</small>
+          </div>
+          {expense && (
+            <div className="card kpi kpi-plan">
+              {plan ? (
+                <>
+                  <span className="kpi-label">
+                    {s.plans.length > 1 ? (
+                      <select value={plan.id} aria-label="Besparingsplan" onChange={(event) => setLook({ plan: Number(event.target.value) })}>
+                        {s.plans.map((p) => <option key={p.id} value={p.id}>Plan: {p.name}</option>)}
+                      </select>
+                    ) : `Plan: ${plan.name}`}
+                  </span>
+                  <strong>{row.plan < 50 ? '–' : euro(row.plan)}</strong>
+                  <small className={less >= 50 ? 'is-left' : less <= -50 ? 'state-warn' : ''}>
+                    {Math.abs(less) < 50 ? 'gelijk aan het budget' : `${euro(Math.abs(less))} per maand ${less > 0 ? 'minder' : 'meer'} dan het budget`}
+                  </small>
+                </>
+              ) : (
+                <>
+                  <span className="kpi-label">Plan</span>
+                  <button className="link" onClick={() => setNaming(true)}>+ Maak een besparingsplan</button>
+                  <small>een proef met je budget: wat stopt, wat kan lager?</small>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="muted small">Deze categorie telt niet mee in het budget: het zijn verschuivingen, zoals sparen en overboekingen tussen eigen rekeningen.</p>
+      )}
+
+      <div className="tabs" role="tablist" ref={tabsRef}>
+        {tabs.map((item) => (
+          <button key={item.id} role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-active' : ''}
+            onClick={() => tab !== item.id && to({ v: item.id === 'overzicht' ? '' : item.id, t: '' })}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overzicht' && <Summary s={s} category={category} month={month} onMonth={(ym) => to({ m: ym })} onBudget={() => to({ v: 'budget' })} onPayments={(key) => to({ v: 'betalingen', t: key }, true)} />}
+      {tab === 'budget' && <CategoryBudget s={s} category={category} plan={plan} onPayments={(key) => to({ v: 'betalingen', t: key, m: '' }, true)} onNewPlan={() => setNaming(true)} />}
+      {tab === 'betalingen' && <CategoryPayments s={s} category={category} month={month} merchant={merchant} onFilter={(change) => to(change)} />}
+
+      {editing && <CategoryEditor s={s} category={category} onClose={() => setEditing(false)} />}
+      {naming && <NewPlan s={s} onClose={() => setNaming(false)} />}
+    </div>
+  )
+}
+
+/**
+ * Het tabblad Overzicht: waar ging het geld heen? Je kiest de laatste twaalf maanden of één maand; de
+ * staven per maand zijn zelf de keuze van de maand. Daaronder de tegenpartijen van de gekozen periode,
+ * de duurste bovenaan. Een tegenpartij klapt open voor de laatste betalingen en om alles van die
+ * tegenpartij naar een andere categorie te zetten.
+ */
+function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
+  s: State; category: Category; month: string
+  onMonth: (ym: string) => void; onBudget: () => void; onPayments: (key: string) => void
+}) {
+  const id = category.id
   const [open, setOpen] = useState<string | null>(null)
   const [moving, setMoving] = useState<Holding | null>(null)
-  const [editing, setEditing] = useState(false)
   const [taking, setTaking] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(60)
-  const category = categoryMap(s).get(id)
   const current = today().slice(0, 7)
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? (asked > current ? current : asked) : ''
   // De staven tonen de laatste twaalf maanden; een oudere maand schuift het venster mee terug.
   const until = month && month < addMonths(current, -11) ? month : current
   const from = addMonths(until, -11)
   const view = span(s, id, until)
   // Bij inkomsten telt wat er binnenkwam. Wat niet meetelt in het budget (sparen, eigen rekeningen)
   // kan beide kanten op gaan: daar bepaalt het saldo van de twaalf maanden hoe je het leest.
-  const income = category?.kind === 'INCOME' || (category?.kind === 'EXCLUDED' && view.total < 0)
+  const income = category.kind === 'INCOME' || (category.kind === 'EXCLUDED' && view.total < 0)
   const rangeFrom = month || from
   const rangeTo = month || until
   const all = useMemo(() => holdings(s, id, { from: rangeFrom, to: rangeTo }, income), [s.rev, id, rangeFrom, rangeTo, income])
-  // Is de categorie hier net verwijderd, dan valt er niets meer te zien.
-  const seen = useRef(false)
-  useEffect(() => {
-    if (category) seen.current = true
-    else if (seen.current) go('#/meer/categorieen', true)
-  }, [category])
-  if (!category) {
-    return (
-      <div className="page">
-        <PageHeader title="Categorie" backTo="#/" />
-        <Empty icon="🤷" title="Deze categorie bestaat niet meer" />
-      </div>
-    )
-  }
 
   const sign = income ? -1 : 1
   const expense = category.kind === 'EXPENSE'
@@ -73,8 +213,8 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
   const spent = month ? (period(s, month).byCat.get(id)?.net ?? 0) * sign : view.total * sign
   const more = spent - average
   const verb = category.kind === 'EXCLUDED' ? (income ? 'Per saldo erbij' : 'Per saldo eraf') : income ? 'Ontvangen' : 'Uitgegeven'
-  const toMonth = (ym: string) => go(`#/categorie/${id}${ym ? `?m=${ym}` : ''}`, true)
-  const toBudget = () => go(`#/meer/budgetten?c=${id}`)
+  const toMonth = onMonth
+  const toBudget = onBudget
 
   // Het budget hoort bij de gekozen maand: het wisselende bedrag plus wat er die maand vast valt.
   const monthBudget = month ? monthBudgetOf(s, category, month) : 0
@@ -104,19 +244,7 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
   }
 
   return (
-    <div className="page">
-      <PageHeader title={category.name} backTo="#/" wrap>
-        <button className="button" aria-label="Naam en toelichting wijzigen" onClick={() => setEditing(true)}>
-          <Icon name="edit" size={16} /><span className="wide-only"> Wijzig</span>
-        </button>
-      </PageHeader>
-      {(category.description || (expense && !unsorted)) && (
-        <p className="muted category-about">
-          {expense && !unsorted && <span className={`nature${fixed ? ' is-fixed' : ''}`}>{fixed ? 'Vaste lasten' : 'Wisselend'}</span>}
-          {category.description}
-        </p>
-      )}
-
+    <>
       <div className="period">
         <div className="segmented" role="group" aria-label="Periode">
           <button className={month ? '' : 'is-active'} aria-pressed={!month} onClick={() => month && toMonth('')}>Laatste 12 maanden</button>
@@ -268,12 +396,12 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
                               {!l.item && l.stream && (
                                 <>Staat niet in het budget. <button className="link" disabled={s.busy > 0} onClick={() => putInBudget(s, l.stream!, setTaking)}>Zet in het budget</button></>
                               )}
-                              {l.item && !l.stream && <button className="link" onClick={() => go(`#/meer/budgetten?c=${category.id}`)}>Bekijk het budget</button>}
+                              {l.item && !l.stream && <button className="link" onClick={onBudget}>Bekijk het budget</button>}
                             </p>
                           ))}
                           <div className="review-links">
                             {!unsorted && <button className="button button-small" onClick={() => setMoving(h)}>Andere categorie…</button>}
-                            <button className="link" onClick={() => go(`#/betalingen?t=${encodeURIComponent(h.key)}&c=${category.id}`)}>Alle betalingen van {h.name}</button>
+                            <button className="link" onClick={() => onPayments(h.key)}>Alle betalingen van {h.name}</button>
                           </div>
                         </div>
                       )}
@@ -306,9 +434,8 @@ export function CategoryDetail({ id, month: asked }: { id: number; month: string
           }}
           onClose={() => setMoving(null)} />
       )}
-      {editing && <CategoryEditor s={s} category={category} onClose={() => setEditing(false)} />}
       {taking && <TakeOver s={s} only={taking} onClose={() => setTaking(null)} />}
-    </div>
+    </>
   )
 }
 

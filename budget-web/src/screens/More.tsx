@@ -2,22 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { session } from '../api'
 import {
   accountName, active, byMerchant, categoryMap, deleteRule, describeRule, importCards, isCard,
-  reorderCategories, ruleMatches, saveRule, saveSettings, showToast, syncNow, updateAccount, useStore,
+  ruleMatches, saveRule, saveSettings, showToast, syncNow, updateAccount, useStore,
   type CardImport, type Category, type Rule, type RuleDraft, type State,
 } from '../store'
 import { ago, count, euroExact, monthName, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
-import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
-import { Budgets } from './Budgets'
-import { CategoryEditor, kinds } from './CategoryEditor'
+import { CategoryBadge, CategoryPicker, Empty, Icon, PageHeader, Sheet } from '../ui'
+import { CategoryEditor } from './CategoryEditor'
 import { TxnRow } from './TxnRow'
 
-export function More({ page, sub, preview }: { page: string; sub: string; preview: boolean }) {
+export function More({ page, preview }: { page: string; preview: boolean }) {
   const s = useStore()
   switch (page) {
-    case 'budgetten': return <Budgets s={s} />
-    // Het oude adres van "wat zit erin": dat is nu de pagina van de categorie.
-    case 'categorieen': return sub ? <Redirect to={`#/categorie/${sub}`} /> : <Categories s={s} />
     case 'regels': return <Rules s={s} />
     case 'meldingen': return <Alerts s={s} />
     case 'rekeningen': return <Accounts s={s} />
@@ -25,24 +21,15 @@ export function More({ page, sub, preview }: { page: string; sub: string; previe
   }
 }
 
-function Redirect({ to }: { to: string }) {
-  useEffect(() => go(to, true), [to])
-  return null
-}
-
 function Menu({ s, preview }: { s: State; preview: boolean }) {
-  const budgets = s.categories.filter((c) => c.budget).length
   const items = [
-    { href: '#/meer/budgetten', icon: 'target', title: 'Budgetten', sub: budgets ? `${budgets} ingesteld` : 'Nog geen budgetten' },
-    { href: '#/jaar', icon: 'calendar', title: 'Jaaroverzicht', sub: 'Inkomsten en uitgaven per maand: komen we uit?' },
-    { href: '#/meer/categorieen', icon: 'tag', title: 'Categorieën', sub: `${s.categories.length} categorieën` },
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
     { href: '#/meer/rekeningen', icon: 'card', title: 'Rekeningen', sub: `${s.accounts.filter((a) => a.included).length} van ${s.accounts.length} tellen mee · creditcardafschrift inlezen` },
   ]
   return (
     <div className="page">
-      {/* Op een breed scherm staan de vijf onderdelen al in het menu; dan blijft hier alleen de bank en het account over. */}
+      {/* Op een breed scherm staan de onderdelen al in het menu; dan blijft hier alleen de bank en het account over. */}
       <header className="page-header"><h1><span className="phone-only">Meer</span><span className="wide-only">Bank en account</span></h1></header>
       <div className="card list phone-only">
         {items.map((item) => (
@@ -88,57 +75,6 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
           )}
         </div>
       </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------- categorieën
-
-function Categories({ s }: { s: State }) {
-  const [adding, setAdding] = useState(false)
-  const move = (c: Category, delta: number) => {
-    const same = s.categories.filter((x) => x.kind === c.kind)
-    const index = same.indexOf(c)
-    const other = same[index + delta]
-    if (!other) return
-    const ids = s.categories.map((x) => x.id)
-    const a = ids.indexOf(c.id)
-    const b = ids.indexOf(other.id)
-    ids[a] = other.id
-    ids[b] = c.id
-    reorderCategories(ids)
-  }
-  return (
-    <div className="page">
-      <PageHeader title="Categorieën" backTo="#/meer">
-        <button className="button button-primary" onClick={() => setAdding(true)}><Icon name="plus" size={16} /> Nieuw</button>
-      </PageHeader>
-      <p className="muted">Tik op een categorie om te zien waar het geld heen ging, iets te verplaatsen of de naam en toelichting te wijzigen.</p>
-      {kinds.map(({ kind, title, help }) => {
-        const list = s.categories.filter((c) => c.kind === kind)
-        return (
-          <section key={kind}>
-            <h2 className="section-title">{title}</h2>
-            <p className="muted small">{help}</p>
-            <div className="card list">
-              {list.map((c, index) => (
-                <div key={c.id} className="row">
-                  <button className="row-button row-grow" onClick={() => go(`#/categorie/${c.id}`)}>
-                    <CategoryBadge category={c} />
-                    <span className="row-main">
-                      <span className="row-title wrap">{c.name}</span>
-                      {c.description && <span className="row-sub">{c.description}</span>}
-                    </span>
-                  </button>
-                  <button className="icon-button" aria-label={`${c.name} omhoog`} disabled={index === 0} onClick={() => move(c, -1)}><span className="rot-up"><Icon name="left" size={16} /></span></button>
-                  <button className="icon-button" aria-label={`${c.name} omlaag`} disabled={index === list.length - 1} onClick={() => move(c, 1)}><span className="rot-down"><Icon name="left" size={16} /></span></button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )
-      })}
-      {adding && <CategoryEditor s={s} category={null} onClose={() => setAdding(false)} />}
     </div>
   )
 }

@@ -34,79 +34,69 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Eén categorie voor een hele rekening**: een regel met alleen een rekening vangt alles wat
   daar binnenkomt of afgaat, bijvoorbeeld de omzet op een zakelijke rekening. In te stellen bij
   Rekeningen. Overboekingen tussen eigen rekeningen en regels voor een bepaalde tegenpartij gaan voor.
-- **Toelichting**: elke categorie heeft een korte tekst die zegt waar hij voor is. Die staat bij
-  de budgetten, op het scherm van de categorie en bij het kiezen van een categorie, en is aan te passen.
-- **De pagina van een categorie** laat zien waar het geld heen ging. Overzicht, Categorieën,
-  Budgetten en Vaste lasten komen allemaal op dezelfde pagina uit. Je kiest *Laatste 12 maanden* of
-  *Eén maand*; de staven per maand zijn zelf de keuze van de maand, en de stippellijn is het
-  gemiddelde over de volle maanden (niet de lopende maand en niet de eerste, halve maand met
-  gegevens). Eronder staan de tegenpartijen van de gekozen periode, de duurste bovenaan. Een
-  tegenpartij klapt open voor de betalingen, hoe ze hier kwamen (eigen regel, herkend door de
-  app, zelf gekozen) en *Andere categorie…*. Dat verhuist alles wat er van die tegenpartij in de
-  categorie staat naar een andere: een eigen regel verhuist mee, een losse keuze blijft een
-  losse keuze, en wat de app zelf herkende krijgt een regel die de rest van die tegenpartij met
-  rust laat. Eén keer ongedaan maken zet alles terug. Bij één maand staat ook het budget van
-  die maand, met een link naar Budgetten. Komt een tegenpartij vast terug, dan staat erbij of
-  dat bedrag in het budget staat, met *Zet in het budget*.
-- **Vaste lasten** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke maand, elk
-  kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen niet mee. Soms is
-  een ritme toeval (een bestelling die elke maand terugkomt): het kruisje achter een vaste last
-  haalt hem weg, en onderaan het scherm staat wat is weggehaald, met *Terugzetten*. De keuze geldt
-  per tegenpartij, categorie en reeks. Bij elke vaste last staat of hij in het budget staat, en
-  anders een knop om hem erin te zetten. Op dezelfde manier herkent de app wat er vast binnenkomt
-  (salaris, een uitkering, een toeslag); dat staat bij de inkomsten op het scherm Budgetten.
+- **Toelichting**: elke categorie heeft een korte tekst die zegt waar hij voor is. Die staat op
+  de pagina van de categorie en bij het kiezen van een categorie, en is aan te passen.
+- **Categorieën** is één tabel met alle categorieën (`screens/Categories.tsx`, de rekenlaag staat
+  in `outlook.ts`). Per categorie staan vier bedragen naast elkaar, per maand of per jaar:
+  *Uitgegeven* (het gemiddelde over de volle maanden van de laatste twaalf maanden of van een
+  kalenderjaar; per jaar het totaal), *Als je niets doet* (wat terugkomt tegen de prijs van nu,
+  plus het gemiddelde van al het andere), *Budget* en het gekozen *besparingsplan* (beide het
+  gemiddelde over de komende twaalf maanden). De laatste kolom zegt wat het plan, of zonder plan
+  het budget, scheelt met niets doen. Onderaan staan de uitgaven samen en *Over of tekort*. Een
+  categorie zonder budget staat er als *geen* en telt in de besparing niet mee. Onder de tabel
+  staan het gekozen plan (doorvoeren, naam wijzigen, kopie, verwijderen) en de komende twaalf
+  maanden als staven, met een streep voor de inkomsten; een maand aanwijzen toont wat er dan
+  bij komt. Met *Volgorde* zet je de categorieën met pijlen in een andere volgorde, met
+  *+ Categorie* maak je er een bij. Op een telefoon blijven de kolommen budget en plan over.
+- **De pagina van een categorie** (`screens/CategoryPage.tsx`) is één hele pagina met bovenaan
+  dezelfde vier bedragen en daaronder drie tabbladen. Het tabblad, de maand en de tegenpartij
+  staan in het adres.
+  - *Overzicht*: waar ging het geld heen? Je kiest *Laatste 12 maanden* of *Eén maand*; de staven
+    per maand zijn zelf de keuze van de maand, en de stippellijn is het gemiddelde over de volle
+    maanden (niet de lopende maand en niet de eerste, halve maand met gegevens). Eronder staan de
+    tegenpartijen van de gekozen periode, de duurste bovenaan. Een tegenpartij klapt open voor de
+    laatste betalingen, hoe ze hier kwamen en *Andere categorie…*.
+  - *Budget en besparing*: één tabel met alles wat terugkomt, in twee groepen: *Terugkerend, elke
+    maand* en *Terugkerend, niet elke maand*. Wat niet elke maand komt, heeft een label met het
+    ritme (kwartaal, halfjaar, jaar, eenmalig), de maanden waarin het valt, het bedrag per keer
+    ("per jaar") en wat dat per maand is. Per regel staan wat er betaald wordt, wat dat per maand
+    is, een invulvak voor het budget en een invulvak voor het plan; een bedrag bewaart zodra je het
+    vak verlaat. In het plan vul je een lager bedrag in of kies je *stop*; een leeg vak volgt het
+    budget. Een reeks die de app herkent maar die nog niet in het budget staat, heeft *+ Neem
+    over* of *Geen vaste last*. Daaronder staat één regel *Al het andere* met de tegenpartijen
+    zonder vast ritme, een budget per maand of per jaar en een bedrag voor het plan; met
+    *+ Maak terugkerend* wordt zo'n tegenpartij een eigen regel (bij een paar losse betalingen
+    elk een eigen jaarbedrag in de maand waarin het werd betaald). De regels tellen op tot *Als je
+    niets doet*: elke betaling telt één keer, en een reeks die is opgehouden telt niet meer mee.
+    Waarschuwingen blijven: een prijs die is veranderd (*Zet het budget op …*), een bedrag dat
+    niet meer wordt afgeschreven (*Haal uit het budget*) en een jaarbedrag dat op *elke maand*
+    staat (*Zet op elk jaar in …*). Boven de tabel staan de komende twaalf maanden als de
+    maanden van elkaar verschillen. Onderaan staat wat *Gestopt* is en wat je als *Geen vaste
+    last* hebt weggehaald, met *Terugzetten*.
+  - *Betalingen*: alles wat in de categorie zit, met zoeken en een keuze voor maand en
+    tegenpartij. Vink betalingen aan en kies *Verplaats naar…*: alleen die betalingen, of
+    voortaan alles van die tegenpartij. Bij "altijd" verhuist een eigen regel mee, blijft een
+    losse keuze een losse keuze en krijgt de rest een regel die andere categorieën met rust
+    laat. Eén keer ongedaan maken zet alles terug.
+- **Terugkerende bedragen** leidt de app af uit de betalingen zelf: wat bij één tegenpartij elke
+  maand, elk kwartaal, elk halfjaar of elk jaar terugkomt (`recurring.ts`). Pinbetalingen tellen
+  niet mee. Op dezelfde manier herkent de app wat er vast binnenkomt (salaris, een uitkering, een
+  toeslag).
 - **Terug** in de browser of op de telefoon brengt je terug op dezelfde plek in de lijst; een
   nieuwe pagina begint bovenaan.
-- **Budget per maand** bestaat uit drie soorten bedragen: wat elke maand vast terugkomt (hypotheek,
+- **Budget per maand** bestaat uit drie soorten bedragen: wat elke maand terugkomt (hypotheek,
   abonnement), wat in een bepaalde maand valt (een jaarpremie, een kwartaalnota, een vakantie) en
-  een wisselend bedrag voor de rest. Alleen het wisselende bedrag vul je in; de vaste bedragen
-  hebben een ritme (eenmalig, elke maand, elk kwartaal, halfjaar of jaar) en een eerste maand, en
-  tellen mee in de maand waarin ze vallen. Het scherm Budgetten toont per categorie één regel,
-  met een bereik en een gemiddelde als de maanden verschillen, gerekend over de komende twaalf
-  maanden. Opengeklapt staan de vaste bedragen in twee groepen, *Vast, elke maand* en *Vast, niet
-  elke maand*, elk met twee kolommen (wat er in werkelijkheid betaald wordt en wat er in het
-  budget staat) en een eigen som per maand. Wat niet elke maand komt, heeft een label met het
-  ritme (kwartaal, halfjaar, jaar, eenmalig), de maanden waarin het valt en wat het per maand is.
-  Boven de lijst staat waar het gemiddelde uit bestaat: elke maand, periodiek en wisselend. Rekent
-  het budget met veel meer dan er aan een tegenpartij betaald is (een jaarbedrag dat op *elke
-  maand* staat), dan staat dat erbij, met *Zet op elk jaar in …* als één betaling bij het bedrag
-  past. Daaronder staat wat de app herkent
-  maar nog niet begroot is (*Zet in het budget*, of *Geen vaste last*). Het wisselende bedrag gaat
-  bij overnemen evenveel omlaag, zodat niets dubbel telt. Een bedrag dat na een prijswijziging
-  niet meer klopt, is met één tik gelijk te zetten; bij een bedrag dat niet meer wordt
-  afgeschreven staat een waarschuwing met *Haal uit het budget* (alleen als de betalingen eerst
-  in dat ritme kwamen; wie onregelmatig betaalt, is niet gestopt omdat het even stil is). Onder
-  het wisselende bedrag staat *Niet bij Vast*: de tegenpartijen van de categorie die niet in de
-  lijst Vast staan, met wat er gemiddeld per maand heen ging. Dat is het verschil tussen wat je
-  uitgaf en wat er vast begroot is. Met *Zet bij Vast* maak je er een vast bedrag van; het venster
-  is dan al ingevuld en het wisselende bedrag gaat evenveel omlaag. Het voorstel volgt de
-  betalingen: bij een paar losse betalingen wordt elke betaling een eigen bedrag dat elk jaar in
-  dezelfde maand terugkomt (de naam is per regel aan te passen, een regel is uit te vinken; wat aan de kassa is gepind staat
-  al uit), bij
-  betalingen in de meeste maanden is het één bedrag per maand; je kunt in het venster wisselen.
-  Zo'n jaarbedrag toont in de lijst Vast de betaling uit zijn eigen maand. Herkent de app later
-  één reeks in twee betalingen van dezelfde dag die elk apart begroot zijn, dan telt die als al
-  begroot. Bij categorieën die vooral
-  wisselen klapt die lijst pas uit als je erom vraagt. Onderaan staat aan wie het geld
-  de laatste twaalf maanden ging, de vijf duurste tegenpartijen eerst. Het voorstel voor het
-  wisselende bedrag gaat uit van hetzelfde gemiddelde als de stippellijn op de pagina van de
-  categorie.
-- **Jaaroverzicht** (in het menu onder Budgetten) zet per maand naast elkaar wat er volgens het
-  budget binnenkomt en uitgaat, en zegt per maand en voor het hele jaar of dat uitkomt. De staven
-  zijn de begrote uitgaven, het streepje de begrote inkomsten; voor maanden die al begonnen zijn
-  staat erbij wat er in werkelijkheid is uitgegeven en binnengekomen. Ook de komende twee jaar
-  zijn te bekijken. Wat niet elke maand komt, wijzig je bij Budgetten.
-- **Inkomsten** hebben net zo'n budget als uitgaven: een vast bedrag per maand (salaris), een
-  bedrag in een bepaalde maand (vakantiegeld), iets eenmaligs (een teruggave van de belasting) en
-  een wisselend bedrag (omzet). Bovenaan Budgetten staat *Komen we uit?*: inkomsten min uitgaven
-  over de komende twaalf maanden, per maand of per jaar. Meldingen gaan alleen over uitgaven.
-- **Bezuinigingsplannen** zijn varianten van het budget (bovenaan Budgetten, *+ Plan*). In een plan
-  zet je een vaste last op stoppen, tik je een bedrag aan om het te verlagen, of geef je een
-  categorie een lager wisselend bedrag; per categorie staat erbij hoeveel dat per maand scheelt
-  en bovenaan of je dan uitkomt. Het budget zelf verandert pas met *Doorvoeren*. Het
-  jaaroverzicht zet het budget en alle plannen naast elkaar, per maand en per jaar. Na het
-  doorvoeren houdt de app in de gaten waarmee gestopt is: schrijft de tegenpartij toch weer af,
-  dan komt er een melding, en in de categorie staat het onder *Gestopt*.
+  een bedrag voor al het andere. De terugkerende bedragen hebben een ritme (eenmalig, elke maand,
+  elk kwartaal, halfjaar of jaar) en een eerste maand, en tellen mee in de maand waarin ze vallen.
+- **Inkomsten** hebben net zo'n budget als uitgaven: een bedrag per maand (salaris), een bedrag in
+  een bepaalde maand (vakantiegeld), iets eenmaligs (een teruggave van de belasting) en een
+  bedrag voor al het andere (omzet). Meldingen gaan alleen over uitgaven.
+- **Besparingsplannen** zijn varianten van het budget (*+ Besparingsplan* boven de tabel). Je vult
+  een plan per categorie in, op het tabblad *Budget en besparing*. Het budget zelf verandert pas
+  met *Doorvoeren in het budget*. Daarna houdt de app in de gaten waarmee gestopt is: schrijft de
+  tegenpartij toch weer af, dan komt er een melding, en in de categorie staat het onder *Gestopt*.
+- **Oude adressen** (`#/vast`, `#/jaar`, `#/meer/budgetten`, `#/meer/categorieen`) komen uit op de
+  tabel of op de pagina van de categorie.
 - **Vast of wisselend**: een categorie telt als vaste lasten als wat er vast in het budget staat
   minstens zo groot is als het wisselende bedrag, of als je dat zelf zo instelt. Het overzicht
   houdt de twee uit elkaar: het grote getal is wat er in de wisselende budgetten nog te besteden

@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { deleteCategory, getState, saveCategory, showToast, UNKNOWN, type Category, type Kind, type State } from '../store'
+import { deleteCategory, getState, isFixed, saveCategory, showToast, UNKNOWN, type Category, type Kind, type State } from '../store'
 import { plural } from '../format'
 import { CategoryPicker, Icon, Sheet } from '../ui'
-import { NatureChoice, natureHelp } from './Budgets'
 
 export const kinds: { kind: Kind; title: string; help: string }[] = [
   { kind: 'EXPENSE', title: 'Uitgaven', help: 'Tellen mee in het budget.' },
@@ -108,6 +107,35 @@ export function CategoryEditor({ s, category, initialKind, onSaved, onClose }: {
         )}
         <button className="button button-primary" disabled={!name.trim()} onClick={save}>Opslaan</button>
       </div>
+    </Sheet>
+  )
+}
+
+/** De drie keuzes voor "vaste lasten of wisselend"; bij automatisch staat erbij wat de app er nu van maakt. */
+export function NatureChoice({ s, category, value, onChange }: { s: State; category: Category | null; value: Category['nature']; onChange: (value: Category['nature']) => void }) {
+  const derived = category && isFixed(s, { ...category, nature: '' }) ? 'vaste lasten' : 'wisselend'
+  return (
+    <>
+      <div className="segmented segmented-wide">
+        <button className={value === '' ? 'is-active' : ''} onClick={() => onChange('')}>Automatisch</button>
+        <button className={value === 'F' ? 'is-active' : ''} onClick={() => onChange('F')}>Vaste lasten</button>
+        <button className={value === 'V' ? 'is-active' : ''} onClick={() => onChange('V')}>Wisselend</button>
+      </div>
+      {category && <span className="field-help">Automatisch maakt hier nu <strong>{derived}</strong> van.</span>}
+    </>
+  )
+}
+export const natureHelp = 'Vaste lasten worden vanzelf afgeschreven: de app laat zien wat er al af is en waarschuwt alleen als het meer wordt dan begroot. '
+  + 'Bij wisselende uitgaven zie je wat je nog kunt besteden. Automatisch noemt een categorie vast als wat er vast in het budget staat minstens zo groot is als het wisselende bedrag.'
+
+export function NatureSheet({ s, category, onClose }: { s: State; category: Category; onClose: () => void }) {
+  return (
+    <Sheet title={`${category.name}: vast of wisselend?`} onClose={onClose}>
+      <NatureChoice s={s} category={category} value={category.nature} onChange={async (nature) => {
+        if (nature === category.nature) return onClose()
+        if (await saveCategory({ ...category, nature })) onClose()
+      }} />
+      <p className="muted small">{natureHelp}</p>
     </Sheet>
   )
 }

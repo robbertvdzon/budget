@@ -194,7 +194,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 60px; width: 100%; text-align: left; border: 0; background: none; }
 .list > .row + .row, .list > .row + a, .list > a + .row, .list > * + * { border-top: 1px solid var(--line); }
 .row-button:hover { background: var(--surface-2); }
-.row-grow { flex: 1; display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; padding: 0; min-width: 0; }
+
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title.wrap { white-space: normal; }
@@ -341,19 +341,12 @@ button.bulk-row:hover { background: var(--surface-2); }
 .chart-legends .chart-legend { margin-left: 0; }
 
 /* ---------------------------------------------------------------- kerncijfers en vaste lasten */
-.stats { display: flex; gap: 10px 22px; flex-wrap: wrap; }
-.stat { display: flex; flex-direction: column; min-width: 0; }
-.stat-value { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stat-label { font-size: 13px; color: var(--text-2); }
+
 .fixed-head { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 0 2px; }
 .fixed-head-name { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fixed-head-sum { font-size: 14px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fixed-amount { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+
 .fixed-label { font-weight: 500; color: var(--text-2); }
 /* Een vaste last met een kruisje erachter ("geen vaste last"): het kruisje staat dicht tegen de rand. */
-.fixed-row { padding-right: 4px; gap: 4px; }
-.fixed-row .row-grow { align-self: stretch; }
-.fixed-row .icon-button { width: 40px; height: 40px; }
 
 /* ---------------------------------------------------------------- posten in het budget en het jaaroverzicht */
 .select { height: 46px; width: 100%; min-width: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; font-size: 16px; color: var(--text); }
@@ -365,45 +358,14 @@ button.bulk-row:hover { background: var(--surface-2); }
 .plan-bar { position: absolute; left: 10%; right: 10%; bottom: 0; border-radius: 4px 4px 0 0; background: var(--bar-rest); }
 .spent-bar { position: absolute; left: 34%; right: 34%; bottom: 0; border-radius: 3px 3px 0 0; background: var(--meter-ok); }
 .plan-col.is-selected { background: var(--surface-2); }
+.plan-bar.is-high { background: var(--meter-ok); }
 .legend-box { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
 .legend-box.is-plan { background: var(--bar-rest); }
 .legend-box.is-spent { background: var(--meter-ok); }
 /* ---- jaaroverzicht: inkomsten naast uitgaven ---- */
 .in-tick { position: absolute; left: 4%; right: 4%; height: 3px; margin-bottom: -1.5px; background: var(--text); border-radius: 2px; box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none; }
 .in-key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; background: var(--text); vertical-align: middle; }
-.cmp { padding: 6px 0 4px; }
-.cmp-title { padding: 10px 14px 0; }
-.cmp-note { padding: 6px 14px 0; }
-.cmp-head, .cmp-row { display: grid; grid-template-columns: 1fr 96px 112px; gap: 8px; align-items: center; padding: 10px 14px; }
-.cmp-head { font-size: 12px; font-weight: 600; color: var(--text-2); padding-bottom: 6px; }
-.cmp-head span:not(:first-child) { text-align: right; }
-.cmp-row { border: 0; border-top: 1px solid var(--line); background: none; text-align: left; width: 100%; font: inherit; color: inherit; }
-.cmp-row.is-active { background: var(--accent-soft); }
-.cmp-name { display: flex; flex-direction: column; font-weight: 650; min-width: 0; }
-.cmp-name small { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
-.cmp-num { display: inline-flex; justify-content: flex-end; align-items: center; gap: 4px; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 14.5px; text-align: right; }
-.cmp-stats { padding: 10px 14px; border-top: 1px solid var(--line); }
-.mo-row { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
-.mo-row:first-child { border-top: 0; }
-a.mo-row[href]:hover { background: var(--surface-2); }
-.mo-name { font-weight: 700; text-transform: capitalize; }
-.mo-row.is-current .mo-name { color: var(--accent-strong); }
-.mo-main { flex: 1 1 100%; order: 2; display: flex; flex-direction: column; gap: 1px; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.mo-main small { font-size: 12.5px; }
-.mo-state { flex: none; display: inline-flex; gap: 4px; align-items: center; font-size: 13.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
-@media (min-width: 560px) {
-  .cmp-head, .cmp-row { grid-template-columns: 1fr 160px 170px; padding-left: 18px; padding-right: 18px; }
-  .cmp-title, .cmp-note, .cmp-stats { padding-left: 18px; padding-right: 18px; }
-  .cmp-num { font-size: 16px; }
-  .mo-row { flex-wrap: nowrap; padding: 12px 18px; }
-  .mo-name { flex: none; width: 100px; }
-  .mo-main { order: 0; flex: 1 1 auto; }
-}
-.year-row { align-items: flex-start; }
-.year-row.is-current .year-month { color: var(--accent-strong); }
-.year-month { flex: none; width: 36px; padding-top: 1px; font-weight: 700; color: var(--text-2); }
-.year-more { font-size: 13.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
-.year-row .row-title { white-space: normal; }
+
 .txn-value.is-over { color: var(--over-text); }
 
 /* ---------------------------------------------------------------- toelichting, vast of wisselend, en wat er betaald is */
@@ -411,7 +373,7 @@ a.mo-row[href]:hover { background: var(--surface-2); }
 .nature.is-fixed { background: var(--accent-soft); color: var(--accent-strong); }
 button.nature:hover { filter: brightness(0.96); }
 .category-about { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14.5px; margin-top: -6px; }
-.footer-total { display: flex; flex-direction: column; min-width: 0; }
+
 .field textarea { border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 10px 12px; font: inherit; font-size: 16px; font-weight: 500; color: var(--text); width: 100%; resize: vertical; }
 .field textarea:focus { border-color: var(--accent); outline: none; }
 .field-help { font-size: 13px; font-weight: 500; color: var(--text-2); line-height: 1.35; }
@@ -518,57 +480,24 @@ button.choice:hover { background: var(--surface-2); border-color: var(--accent);
 .choice-form input { height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 0 12px; }
 .preview-list { border: 1px solid var(--line); border-radius: 12px; }
 
-/* ---------------------------------------------------------------- budgetten instellen */
-.budget-cat { display: flex; flex-direction: column; scroll-margin-top: 12px; }
-.budget-toggle { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; border: 0; background: none; text-align: left; }
-.budget-toggle:hover { background: var(--surface-2); }
-.budget-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.budget-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-weight: 600; overflow-wrap: break-word; line-height: 1.2; }
-.budget-dirty { font-size: 12.5px; font-weight: 500; color: var(--warn-text); }
-.budget-amount { display: flex; flex-direction: column; font-size: 14.5px; font-variant-numeric: tabular-nums; }
-.budget-amount small { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
-.budget-chevron { flex: none; display: flex; color: var(--text-3); transition: transform 0.15s; }
-.budget-cat.is-open .budget-chevron { transform: rotate(180deg); }
+/* ---------------------------------------------------------------- budget per categorie */
 /* De komende twaalf maanden in het klein: alleen bij categorieën waar de maanden verschillen. */
 .mini-bars { display: none; align-items: flex-end; gap: 2px; height: 22px; flex: none; }
 .mini-bars i { display: block; width: 4px; min-height: 1px; border-radius: 1px; background: var(--bar-rest); }
 .mini-bars i.is-high { background: var(--meter-ok); }
-.budget-open { display: flex; flex-direction: column; gap: 14px; padding: 2px 14px 16px; }
-.budget-group { display: flex; flex-direction: column; gap: 2px; }
-.budget-group h3 { display: flex; justify-content: space-between; gap: 12px; margin: 0; padding-bottom: 5px; border-bottom: 1px solid var(--line); font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.budget-group > p { padding-top: 6px; }
-.budget-line { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; width: 100%; border: 0; background: none; padding: 6px 0; text-align: left; font-size: 14.5px; }
-.budget-line:hover { text-decoration: underline; }
-.budget-line > span:last-child { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .budget-add { align-self: flex-start; font-size: 13.5px; padding: 5px 0; }
-.budget-var { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 8px 0 2px; }
-.budget-var > .muted { flex: 1 1 150px; }
-.budget-var .money-input { width: 104px; flex: none; }
-/* ---- vaste bedragen: betaald naast budget ---- */
-.fx-cols { display: flex; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.fx-cols span, .fx-num { width: 64px; text-align: right; flex: none; }
-.fx-row { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
-.fx-main { display: flex; flex-wrap: wrap; gap: 1px 8px; align-items: baseline; width: 100%; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; }
-button.fx-main:hover .fx-name, a.fx-main:hover .fx-name { text-decoration: underline; }
-.fx-name { flex: 1; min-width: 0; }
-.fx-main small { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 12.5px; color: var(--text-2); font-weight: 500; }
-/* Vast: het ritme van een bedrag dat niet elke maand komt, en wat het per maand is */
+
+.fx-num { width: 64px; text-align: right; flex: none; }
+/* Het ritme van een bedrag dat niet elke maand komt */
 .fx-chip { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-strong); font-size: 11.5px; font-weight: 650; line-height: 18px; vertical-align: 1px; white-space: nowrap; }
-.fx-per { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.budget-group h3.fx-next { margin-top: 16px; }
-.fx-actions small.state-warn { align-items: flex-start; }
-.fx-actions small.state-warn svg { flex: none; margin-top: 2px; }
+
 .fx-num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .fx-num.is-none { color: var(--text-3); font-weight: 500; }
-.fx-actions { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
-.fx-actions small { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; font-weight: 600; }
-.fx-actions .link, .fx-add .link { font-size: 13.5px; }
+
 .link.is-quiet { color: var(--text-2); font-weight: 500; }
-.fx-sub { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0 2px; font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
-.fx-sub .link { text-transform: none; letter-spacing: 0; font-size: 13.5px; white-space: nowrap; }
-.fx-total { font-weight: 700; border-bottom: 0; }
-/* Wat in een categorie niet bij Vast staat: naam, bedrag per maand en de knop om het vast te maken. */
-.loose-head span:last-child { text-transform: none; letter-spacing: 0; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--text); }
+
+/* Een tegenpartij in "al het andere": naam, bedrag per maand en de knop om het terugkerend te maken. */
 .loose-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 14px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
 .loose-row .link { font-size: 13.5px; white-space: nowrap; }
 .loose-name { overflow-wrap: anywhere; }
@@ -577,61 +506,25 @@ button.fx-main:hover .fx-name, a.fx-main:hover .fx-name { text-decoration: under
   .loose-row { grid-template-columns: minmax(0, 1fr) auto; }
   .loose-row .link { grid-column: 1 / -1; }
 }
-.fx-add { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 5px 0; }
+
 /* ---- creditcardafschriften inlezen ---- */
 .import-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .import-results li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
 .import-results li > svg { flex: none; margin-top: 3px; color: var(--good-text); }
 .import-results li.state-over > svg { color: inherit; }
-/* ---- bezuinigingsplannen ---- */
-.variants { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--surface-2); overflow-x: auto; scrollbar-width: none; }
-.variants::-webkit-scrollbar { display: none; }
-.variants a { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border-radius: 9px; font-weight: 600; color: var(--text-2); white-space: nowrap; text-decoration: none; }
-.variants a.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+/* ---- besparingsplannen ---- */
 .plan-label { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12.5px; font-weight: 650; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
-.was { text-decoration: line-through; color: var(--text-3); font-weight: 500; }
-.budget-amount small.less { color: var(--good-text); font-weight: 650; }
-.budget-amount small.more { color: var(--warn-text); font-weight: 650; }
-.px-cols { display: flex; gap: 10px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.px-cols span:first-child { width: 88px; text-align: right; }
-.px-cols span:last-child { width: 56px; text-align: center; }
-.px-row { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
-.px-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.px-name small { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
-.px-amount { flex: none; width: 88px; min-height: 36px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
-.px-amount:not(:disabled) { cursor: pointer; }
-.px-amount:not(:disabled):hover > span { text-decoration: underline; }
-.px-amount .was { font-size: 12.5px; }
-.px-row .switch { margin: 0 4px; }
-.px-row .switch:disabled { opacity: 0.6; cursor: default; }
-.px-row.is-stopped .px-name > span, .px-row.is-stopped .px-amount > span { text-decoration: line-through; color: var(--text-3); }
-.px-help { padding-top: 6px; }
-button.cmp-row { cursor: pointer; }
-button.cmp-row:not(.is-active):hover { background: var(--surface-2); }
+
 /* ---- komen we uit ---- */
-.split { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-.split > span:last-child { text-transform: none; letter-spacing: 0; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+
 .is-short { color: var(--over-text); }
 .is-left { color: var(--good-text); }
-.balance { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
-.balance-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.balance-body { display: flex; flex-direction: column; gap: 10px; }
-.balance-number { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 30px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.balance-number small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--text-2); padding-top: 8px; }
-.balance-lines { display: flex; flex-direction: column; gap: 6px; }
+
 @media (min-width: 560px) {
-  .variants { align-self: flex-start; max-width: 100%; }
-  .variants a { flex: none; padding: 0 20px; }
-  .px-cols span:first-child, .px-amount { width: 120px; }
-  .px-row { padding: 9px 0; }
-  .balance { padding: 18px 22px; }
-  .balance-body { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
-  .balance-lines { flex: 0 1 300px; }
-  .fx-cols span, .fx-num { width: 96px; }
-  .fx-row { padding: 9px 0; }
+  .fx-num { width: 96px; }
 }
-.budget-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; font-size: 13.5px; }
+
 .strip { display: flex; flex-direction: column; gap: 6px; }
 .strip-plot { height: 64px; display: flex; gap: 3px; align-items: stretch; border-bottom: 1px solid var(--line); }
 .strip-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; border: 0; background: none; padding: 0; }
@@ -643,17 +536,146 @@ button.cmp-row:not(.is-active):hover { background: var(--surface-2); }
 .strip-readout strong { color: var(--text); }
 @media (min-width: 560px) {
   .mini-bars { display: flex; }
-  .budget-open { padding-left: 58px; }
-  .budget-main { flex-direction: row; align-items: center; gap: 12px; }
-  .budget-name { flex: 1; }
-  .budget-amount { flex: none; align-items: flex-end; text-align: right; font-size: inherit; font-weight: 600; }
-  .budget-amount .muted { font-weight: 500; }
 }
+/* ---------------------------------------------------------------- de tabel met alle categorieën */
+.page-wide { max-width: 1120px; }
+.ct-tools { gap: 10px 18px; }
+.ct-pick { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2); min-width: 0; }
+.ct-pick select { height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; max-width: 220px; color: var(--text); }
+.ct { --cols: 2; --col: 74px; padding: 0; overflow: hidden; font-size: 15px; }
+.ct-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--cols), var(--col)); gap: 0 8px; align-items: center; min-height: 52px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.ct-row:last-child { border-bottom: 0; }
+a.ct-link:hover { background: var(--surface-2); }
+.ct-name { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; }
+.ct-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.2; overflow-wrap: break-word; hyphens: auto; }
+.ct-title small { font-size: 12.5px; font-weight: 600; }
+.ct-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-none { color: var(--text-3); font-weight: 500; }
+.ct-bare { font-size: 13px; font-weight: 600; }
+.ct-head { min-height: 0; padding-top: 14px; padding-bottom: 6px; align-items: end; background: var(--surface-2); font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+.ct-head .ct-name { text-transform: uppercase; letter-spacing: 0.05em; color: var(--text); }
+.ct-head .ct-num { white-space: normal; line-height: 1.2; overflow-wrap: anywhere; }
+.ct-head small { display: block; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.ct-total { font-weight: 700; }
+.ct-balance { background: var(--surface-2); font-size: 16px; }
+.ct .c-budget, .ct .c-plan { font-weight: 650; }
+.ct-head .c-budget, .ct-head .c-plan { font-weight: 700; }
+.ct .c-plan.is-changed { color: var(--accent-strong); }
+.ct-wide { display: none; grid-column: 3 / -1; font-size: 13px; white-space: normal; }
+.ct .c-idle, .ct .c-save, .ct.has-plan .c-spent { display: none; }
+.ct.is-ordering .ct-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.ct .mini-bars { margin-left: auto; }
+@media (min-width: 700px) {
+  .ct { --cols: 3; --col: 104px; font-size: inherit; }
+  .ct.has-plan { --cols: 4; --col: 100px; }
+  .ct-row { gap: 0 12px; padding: 8px 16px; }
+  .ct .c-idle, .ct.has-plan .c-spent, .ct-wide { display: block; }
+}
+@media (min-width: 1100px) {
+  .ct { --cols: 4; --col: 116px; }
+  .ct.has-plan { --cols: 5; --col: 110px; }
+  .ct .c-save { display: block; }
+}
+.plan-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.plan-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 17px; }
+
+/* ---------------------------------------------------------------- de pagina van één categorie */
+.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 14px; }
+.kpi-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); overflow-wrap: anywhere; }
+.kpi strong { font-size: 24px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.kpi small { font-size: 12.5px; color: var(--text-2); }
+.kpi small.is-left { color: var(--good-text); font-weight: 600; }
+.kpi small.state-warn { color: var(--warn-text); font-weight: 600; }
+.kpi .link { padding: 5px 0; }
+.kpi-label select { max-width: 100%; border: 0; background: none; padding: 0; font: inherit; text-transform: uppercase; letter-spacing: inherit; color: var(--accent-strong); cursor: pointer; }
+@media (min-width: 900px) {
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpis.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; scroll-margin-top: 8px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; font-weight: 650; color: var(--text-2); white-space: nowrap; }
+.tabs button:hover { color: var(--text); }
+.tabs button.is-active { color: var(--text); border-bottom-color: var(--accent); }
+
+/* ---- tabblad Budget en besparing: één tabel met alles wat terugkomt ---- */
+.bt { padding: 0; overflow: hidden; }
+.bt-row { display: grid; grid-template-columns: minmax(0, 1fr) 1fr; gap: 8px 14px; align-items: start; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bt-row:last-child { border-bottom: 0; }
+.bt-name { grid-column: 1 / -1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bt-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; font-weight: 600; overflow-wrap: anywhere; }
+.bt-name small { font-size: 12.5px; color: var(--text-2); }
+.bt-name small .link { font-size: 12.5px; }
+.bt-edit { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-align: left; overflow-wrap: anywhere; }
+.bt-edit:hover { text-decoration: underline; }
+.bt-num, .bt-cell { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-variant-numeric: tabular-nums; }
+.bt-num small, .bt-cell small { font-size: 12px; color: var(--text-2); }
+.bt-cell small.is-left { color: var(--good-text); font-weight: 600; }
+.bt-cell small.state-warn { color: var(--warn-text); font-weight: 600; }
+.bt-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
+.bt-head { padding-top: 14px; padding-bottom: 6px; background: var(--surface-2); font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+.bt-head .bt-name { text-transform: uppercase; letter-spacing: 0.05em; color: var(--text); }
+.bt-head > :not(.bt-name) { display: none; }
+.bt-total { font-weight: 700; }
+.bt-total .bt-paid { display: none; }
+.bt-total.is-grand { background: var(--surface-2); font-size: 16px; }
+.bt-notes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.bt-notes small { display: inline-flex; gap: 4px; align-items: flex-start; font-size: 12.5px; font-weight: 600; }
+.bt-notes small.muted { font-weight: 500; }
+.bt-notes small svg { flex: none; margin-top: 2px; }
+.bt-notes .link, .bt-add .link, .bt-cell > .link, .bt-hint { font-size: 13.5px; }
+.bt-cell > .link { min-height: 36px; }
+.bt-add { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bt-field { display: inline-flex; align-items: center; gap: 10px; }
+.bt-stop { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 650; }
+.bt-stop .link, .bt-field .link { font-size: 13.5px; }
+.money-small { width: 108px; height: 36px; border-radius: 10px; padding: 0 8px; }
+.money-small input { font-size: 15px; }
+.money-small input::placeholder { color: var(--text-3); font-weight: 500; }
+.bt-per { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.bt-parties { grid-column: 1 / -1; display: flex; flex-direction: column; margin-top: 2px; padding-top: 2px; border-top: 1px dashed var(--line); }
+.bt-parties .loose-row:last-of-type { border-bottom: 0; }
+.loose-name { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; }
+@media (min-width: 700px) {
+  .bt-row { grid-template-columns: minmax(0, 1fr) 100px 92px 132px; padding: 10px 16px; gap: 6px 16px; }
+  .bt.has-plan .bt-row { grid-template-columns: minmax(0, 1fr) 100px 92px 132px 168px; }
+  .bt-name { grid-column: auto; }
+  .bt-num, .bt-cell { align-items: flex-end; text-align: right; }
+  .bt-num { padding-top: 8px; }
+  .bt-label { display: none; }
+  .bt-head { align-items: end; }
+  .bt-head > :not(.bt-name) { display: flex; padding-top: 0; }
+  .bt-total .bt-paid { display: flex; }
+  .bt-total .bt-num, .bt-total .bt-cell { padding-top: 0; }
+  .bt-add { padding: 10px 16px; }
+}
+
+/* ---- tabblad Betalingen: aanvinken en verplaatsen ---- */
+.pay-head { display: flex; justify-content: space-between; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.pay-all { display: inline-flex; align-items: center; gap: 12px; min-height: 36px; padding-left: 14px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.pay-all input, .pay-check input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+.pay-list { padding: 0; overflow: hidden; }
+.pay-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+.pay-row:last-child { border-bottom: 0; }
+.pay-row.is-chosen { background: var(--accent-soft); }
+.pay-check { display: flex; align-items: center; padding: 0 6px 0 14px; cursor: pointer; }
+.pay-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 9px 14px 9px 8px; border: 0; background: none; text-align: left; font: inherit; color: inherit; }
+.pay-row:not(.is-chosen) .pay-main:hover { background: var(--surface-2); }
+.pay-date { flex: none; width: 92px; font-size: 13px; color: var(--text-2); }
+.pay-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.select-bar { justify-content: flex-end; }
+.select-count { margin-right: auto; font-size: 14.5px; }
+@media (max-width: 479px) {
+  .pay-date { width: 66px; font-size: 12.5px; }
+}
+
 .footer-bar {
   position: fixed; z-index: 15; left: 0; right: 0; bottom: calc(var(--nav-height) + env(safe-area-inset-bottom)); display: flex; align-items: center;
   justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--line);
 }
 @media (min-width: 900px) { .footer-bar { left: 232px; bottom: 0; padding: 12px max(16px, calc((100vw - 232px - 720px) / 2 + 16px)); } }
+@media (min-width: 900px) { .select-bar { padding: 12px max(16px, calc((100vw - 232px - 1120px) / 2 + 16px)); } }
 
 /* ---------------------------------------------------------------- melding onderin */
 .toast {

@@ -3,16 +3,15 @@ import { api, session } from './api'
 import { today } from './format'
 import { keepPushFresh } from './push'
 import { getState, load, refreshIfChanged, review, useStore } from './store'
-import { Icon, landingPlace, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
-import { CategoryDetail } from './screens/CategoryDetail'
-import { Fixed } from './screens/Fixed'
+import { go, Icon, landingPlace, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
+import { Categories } from './screens/Categories'
+import { CategoryPage } from './screens/CategoryPage'
 import { Login } from './screens/Login'
 import { More } from './screens/More'
 import { Overview } from './screens/Overview'
 import { Review } from './screens/Review'
 import { Transactions } from './screens/Transactions'
 import { TxnSheet } from './screens/TxnSheet'
-import { Year } from './screens/Year'
 
 type Phase = { name: 'starting' } | { name: 'login'; clientId: string; error?: string } | { name: 'app'; preview: boolean } | { name: 'down'; message: string }
 
@@ -103,6 +102,14 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   useEffect(() => {
     showTxn(null)
   }, [pathKey])
+  // Oude adressen (een bladwijzer, een melding van vroeger) komen uit waar de inhoud nu staat.
+  const budgetOf = route.query.get('c')
+  const old = section === 'vast' || section === 'jaar' ? '#/categorieen'
+    : section === 'meer' && route.path[1] === 'budgetten' ? (budgetOf ? `#/categorie/${budgetOf}?v=budget` : '#/categorieen')
+    : section === 'meer' && route.path[1] === 'categorieen' ? (route.path[2] ? `#/categorie/${route.path[2]}` : '#/categorieen') : ''
+  useEffect(() => {
+    if (old) go(old, true)
+  }, [old])
 
   if (s.status === 'loading') return <Splash text="Betalingen worden geladen…" />
   if (s.status === 'error') return <Splash text={s.error} retry={retry} />
@@ -110,19 +117,15 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const month = route.query.get('m') ?? today().slice(0, 7)
   const open = review(s).open
   const tabs = [
-    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' || section === 'categorie' },
+    { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' },
+    { href: '#/categorieen', icon: 'target', label: 'Categorieën', active: section === 'categorieen' || section === 'categorie' },
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
-    { href: '#/vast', icon: 'repeat', label: 'Vaste lasten', active: section === 'vast' },
   ]
   // Onderin een telefoon passen vijf knoppen; de rest staat daar achter "Meer". Op een breed scherm is er plaats voor alles.
-  // Het jaaroverzicht hoort bij de budgetten, maar heeft zijn eigen adres.
-  const page = section === 'meer' ? route.path[1] ?? '' : section === 'jaar' ? 'jaar' : ''
-  const underMore = section === 'meer' || section === 'jaar'
+  const page = section === 'meer' ? route.path[1] ?? '' : ''
+  const underMore = section === 'meer'
   const more = [
-    { href: '#/meer/budgetten', icon: 'target', label: 'Budgetten', page: 'budgetten' },
-    { href: '#/jaar', icon: 'calendar', label: 'Jaaroverzicht', page: 'jaar' },
-    { href: '#/meer/categorieen', icon: 'tag', label: 'Categorieën', page: 'categorieen' },
     { href: '#/meer/regels', icon: 'rule', label: 'Regels', page: 'regels' },
     { href: '#/meer/meldingen', icon: 'bell', label: 'Meldingen', page: 'meldingen' },
     { href: '#/meer/rekeningen', icon: 'card', label: 'Rekeningen', page: 'rekeningen' },
@@ -130,11 +133,12 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   let screen
   if (section === 'nakijken') screen = <Review />
   else if (section === 'betalingen') screen = <Transactions route={route} />
+  else if (section === 'categorieen') screen = <Categories />
   // Zonder maand in het adres toont de categorie de laatste twaalf maanden.
-  else if (section === 'categorie') screen = <CategoryDetail key={route.path[1]} id={Number(route.path[1])} month={route.query.get('m') ?? ''} />
-  else if (section === 'vast') screen = <Fixed />
-  else if (section === 'jaar') screen = <Year year={route.query.get('j') ?? today().slice(0, 4)} />
-  else if (section === 'meer') screen = <More page={route.path[1] ?? ''} sub={route.path[2] ?? ''} preview={preview} />
+  else if (section === 'categorie') screen = <CategoryPage key={route.path[1]} id={Number(route.path[1])} route={route} />
+  // Vaste lasten, Budgetten en het Jaaroverzicht zijn opgegaan in de tabel met categorieën en de pagina per categorie.
+  else if (old) screen = null
+  else if (section === 'meer') screen = <More page={route.path[1] ?? ''} preview={preview} />
   else screen = <Overview month={month} />
 
   return (

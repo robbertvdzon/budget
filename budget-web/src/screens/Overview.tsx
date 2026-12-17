@@ -105,7 +105,7 @@ export function Overview({ month }: { month: string }) {
             <div className="hero-label">Uitgegeven in {monthName(month, false)}</div>
             <div className="hero-number">{euro(totalOut)}</div>
             <p className="muted">Je hebt nog geen budgetten. Stel per categorie in wat je per maand wilt uitgeven; de app houdt het daarna voor je bij.</p>
-            <button className="button button-primary" onClick={() => go('#/meer/budgetten')}>Budgetten instellen</button>
+            <button className="button button-primary" onClick={() => go('#/categorieen')}>Budgetten instellen</button>
           </>
         )}
       </section>
@@ -123,16 +123,16 @@ export function Overview({ month }: { month: string }) {
         </button>
       )}
 
-      <a className="card notice-card" href={`#/jaar?j=${month.slice(0, 4)}`}>
+      <a className="card notice-card" href="#/categorieen">
         <span className="notice-icon" aria-hidden="true">🗓️</span>
         <span className="row-main">
           <span className="row-title">
-            {monthly.length > 0 ? `Begroot in ${monthName(month, false)}: ${euro(totalBudget)}` : `Jaaroverzicht ${month.slice(0, 4)}`}
+            {monthly.length > 0 ? `Begroot in ${monthName(month, false)}: ${euro(totalBudget)}` : 'Budget per categorie'}
           </span>
           <span className="row-sub">
-            {monthly.length === 0 ? 'Welke maanden duurder zijn, met vakanties en kosten per kwartaal of jaar.'
-              : extraTotal > 0 ? `Daarvan ${euro(extraTotal)} voor wat niet elke maand komt: ${extras.map((item) => item.name).join(', ')}. Bekijk het hele jaar.`
-                : 'Een gewone maand: niets dat per kwartaal of per jaar komt. Bekijk het hele jaar.'}
+            {monthly.length === 0 ? 'Per categorie naast elkaar: wat je uitgaf, wat het blijft kosten en wat je ervoor uittrekt.'
+              : extraTotal > 0 ? `Daarvan ${euro(extraTotal)} voor wat niet elke maand komt: ${extras.map((item) => item.name).join(', ')}. Bekijk alle categorieën.`
+                : 'Een gewone maand: niets dat per kwartaal of per jaar komt. Bekijk alle categorieën.'}
           </span>
         </span>
         <Icon name="right" size={18} />

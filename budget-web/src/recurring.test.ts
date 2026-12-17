@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { budgetedStreams, detect, fixedLines, isSkipped, looseByCategory, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring, unbudgeted, watched } from './recurring'
+import { budgetedStreams, detect, endedRecurring, fixedLines, isSkipped, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring, unbudgeted, watched } from './recurring'
 import type { Category, Item, NotFixed, State, Txn } from './store'
 
 let next = 1
@@ -137,7 +137,7 @@ describe('vaste inkomsten en het budget ernaast', () => {
     { ...pay('IEMAND', '2026-11-03', -25, '', 2) },
   ]
 
-  describe('wat niet bij Vast staat', () => {
+  describe('bedragen zonder eigen reeks', () => {
     beforeAll(() => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date(2026, 11, 13))
@@ -151,26 +151,14 @@ describe('vaste inkomsten en het budget ernaast', () => {
       pay('WEBHOST', '2026-03-10', 110),
       pay('WINKEL', '2026-04-01', 20), pay('WINKEL', '2026-04-09', -20), pay('KLEINIGHEID', '2026-05-02', 4),
     ]
-    const brief = (s: State, categoryId: number) => (looseByCategory(s).get(categoryId) ?? []).map((l) => [l.key, Math.round(l.perMonth), l.count])
 
-    it('geeft per tegenpartij het gemiddelde per volle maand, de duurste bovenaan', () => {
-      const s = state([...txns, ...extra])
-      // Januari t/m november 2026 zijn de elf volle maanden. Muziek liep tot mei en is dus geen vaste last meer.
-      expect(brief(s, 1)).toEqual([['SPORTSCHOOL', 2182, 6], ['WEBHOST', 1000, 1], ['MUZIEK', 500, 5]])
-      expect(looseByCategory(s).get(1)![0].last).toBe('2026-06-08')
-      // De betalingen zelf gaan mee, oudste eerst. Eén rekening in elf maanden lijkt een jaarbedrag, zes keer pinnen niet.
-      const [gym, host] = looseByCategory(s).get(1)!
-      expect([host.total, host.yearly, host.payments]).toEqual([11000, true, [{ date: '2026-03-10', cents: 11000, detail: '', card: false }]])
-      expect([gym.total, gym.yearly, gym.payments.length, gym.payments[0].date, gym.payments[0].card]).toEqual([24000, false, 6, '2026-01-08', true])
-      // Bij inkomsten gaat het om wat er binnenkwam.
-      expect(brief(s, 2)).toEqual([['IEMAND', 227, 1]])
+    it('geeft apart de reeksen die zijn opgehouden', () => {
+      // Muziek liep tot mei: geen vaste last meer, wel een reeks die ooit liep.
+      expect(endedRecurring(state(txns)).map((r) => [r.key, r.every, r.count])).toEqual([['MUZIEK', 1, 8]])
+      expect(endedRecurring(state(txns, [], [{ merchantKey: 'MUZIEK', categoryId: 1, label: '' }]))).toEqual([])
     })
 
-    it('laat weg wat in het budget staat, ook als je het zelf hebt ingevuld, en waarmee gestopt is', () => {
-      const typed: Item = { id: 8, categoryId: 1, name: 'Webhost pakket', amount: 10, every: 1, start: '2026-01', merchantKey: '' }
-      const s = { ...state([...txns, ...extra], [item(7, 1, 'SPORTSCHOOL', 40, 1), typed]),
-        stopped: [{ id: 1, merchantKey: 'MUZIEK', categoryId: 1, name: 'Muziek', amount: 11, stoppedAt: '2026-06-01' }] }
-      expect(brief(s, 1)).toEqual([])
+    it('legt bedragen in het budget naast de betalingen die erbij horen', () => {
       // Wie onregelmatig betaalt, is niet gestopt omdat het even stil is; wie in een vast ritme betaalde wel.
       const uneven = [pay('WEBHOST', '2026-02-03', 90), pay('WEBHOST', '2026-07-20', 60), pay('WEBHOST', '2026-10-01', 80)]
       const lines = fixedLines(state([...txns, ...uneven], [item(5, 1, 'WEBHOST', 20, 1), item(6, 1, 'MUZIEK', 11, 1)])).get(1)!
@@ -197,8 +185,6 @@ describe('vaste inkomsten en het budget ernaast', () => {
       expect(wrong.find((l) => l.item?.id === 12)!.mismatch).toBeUndefined()
       // Staat het al op eens per jaar, dan klopt het.
       expect(fixedLines(state([...txns, ...club], [item(11, 1, 'WEGENWACHT', 137, 12, '2026-01')])).get(1)!.find((l) => l.item?.id === 11)!.mismatch).toBeUndefined()
-      // Hetzelfde bedrag in een andere categorie zegt niets over deze.
-      expect(brief({ ...state([...txns, ...extra], [item(7, 2, 'SPORTSCHOOL', 40, 1)]) }, 1).map((row) => row[0])).toContain('SPORTSCHOOL')
     })
   })
 

@@ -207,7 +207,7 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
 export const makeYearly = (item: Item, ym: string) =>
   saveItems([{ ...item, every: 12, start: ym }], [], `${item.name} staat nu op elk jaar in ${monthName(ym, false)}.`)
 
-/** Staat deze herkende vaste last al in het budget? Dezelfde koppeling als de lijst "Vast" bij een categorie. */
+/** Staat deze herkende vaste last al in het budget? Dezelfde koppeling als de tabel bij een categorie. */
 export const inBudget = (s: State, r: Recurring): boolean => budgetedStreams(s).has(r.id)
 
 /** De herkende vaste last als bedrag in het budget: de eerste maand waarin hij voorkwam bepaalt in welke maanden hij valt. */
@@ -226,7 +226,7 @@ export function dismissStream(s: State, r: Recurring) {
   const income = categoryMap(s).get(r.categoryId)?.kind === 'INCOME'
   const budget = inBudget(s, r) ? ' Het bedrag staat nog wel in je budget.' : ''
   void setNotFixed({ merchantKey: r.key, categoryId: r.categoryId, label: skipLabel(r) }, true,
-    `${streamName(r)} ${income ? 'telt niet meer als vaste inkomst' : 'staat niet meer bij de vaste lasten'}.${budget}`)
+    `${streamName(r)} ${income ? 'telt niet meer als vaste inkomst' : 'telt niet meer als vaste last'}.${budget}`)
 }
 
 /**

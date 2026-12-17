@@ -1,7 +1,6 @@
 // Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
 // De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
-import { active, byMerchant, categoryMap, derived, fullMonths, type Item, type NotFixed, type State, type Stopped, type Txn } from './store'
-import { today } from './format'
+import { active, byMerchant, categoryMap, derived, type Item, type NotFixed, type State, type Stopped, type Txn } from './store'
 
 /** Om de hoeveel maanden een betaling terugkomt. */
 export type Every = 1 | 3 | 6 | 12
@@ -149,7 +148,7 @@ function clusters(txns: Txn[], size: Size): Txn[][] {
   return result
 }
 
-function streamsOf(txns: Txn[], until: number, size: Size): Stream[] {
+function streamsOf(txns: Txn[], until: number, size: Size, ended = false): Stream[] {
   const streams: Stream[] = []
   const whole = occurrences(txns, size)
   const single = whole.length === txns.length ? streamIn(whole) : null
@@ -194,8 +193,8 @@ function streamsOf(txns: Txn[], until: number, size: Size): Stream[] {
       if (found && found.stream.every <= 3) streams.push(found.stream)
     }
   }
-  // Een reeks die gestopt is (opgezegd abonnement) telt niet meer mee.
-  return streams.filter((stream) => until - dayNumber(stream.list.at(-1)!.date) <= stream.every * 31 + 12)
+  // Een reeks die gestopt is (opgezegd abonnement) telt niet meer mee; met [ended] gaat het juist om die.
+  return streams.filter((stream) => (until - dayNumber(stream.list.at(-1)!.date) <= stream.every * 31 + 12) !== ended)
 }
 
 /** Het bedrag per keer: het laatste bedrag, of bij een telkens ander bedrag het gemiddelde van de laatste keren. */
@@ -245,14 +244,15 @@ function labels(streams: Stream[]): string[] {
 }
 
 /** Pinbetalingen en geldopnames zijn bezoekjes (kapper, sportschool aan de balie), geen vaste last. */
-const byCard = (t: Txn) => /^\s*(BEA|GEA)\b/.test(t.desc)
+export const byCard = (t: Txn) => /^\s*(BEA|GEA)\b/.test(t.desc)
 
 /**
  * Zoekt de terugkerende kosten in [txns] (uitgaven met een categorie). [until] is de laatste dag
  * waarover gegevens bestaan; een reeks waarvan de volgende betaling dan al lang had moeten komen, is gestopt.
- * Met [incoming] zoekt hij in wat er binnenkwam: salaris, een uitkering, een toeslag.
+ * Met [incoming] zoekt hij in wat er binnenkwam: salaris, een uitkering, een toeslag. Met [ended] geeft
+ * hij juist de reeksen die zijn opgehouden.
  */
-export function detect(txns: Txn[], until: string, incoming = false): Recurring[] {
+export function detect(txns: Txn[], until: string, incoming = false, ended = false): Recurring[] {
   const size = incoming ? received : paid
   const groups = new Map<string, Txn[]>()
   for (const t of txns) {
@@ -265,7 +265,7 @@ export function detect(txns: Txn[], until: string, incoming = false): Recurring[
   const result: Recurring[] = []
   const limit = dayNumber(until)
   for (const [id, list] of groups) {
-    const streams = streamsOf(list, limit, size)
+    const streams = streamsOf(list, limit, size, ended)
     const names = labels(streams)
     streams.forEach((stream, index) => {
       const all = stream.list.flatMap((o) => o.txns)
@@ -300,24 +300,22 @@ export const skipLabel = (r: Recurring) => r.label.slice(0, 120)
 export const isSkipped = (list: NotFixed[], r: Recurring) =>
   list.some((n) => n.merchantKey === r.key && n.categoryId === r.categoryId && (n.label === '' || n.label === skipLabel(r)))
 
-/** Alles wat de app als terugkerend herkent, ook wat volgens de gebruiker geen vaste last is. */
-const detected = derived((s: State) => {
+/** De reeksen in de uitgaven of in de inkomsten; met [ended] de reeksen die zijn opgehouden. */
+function found(s: State, kind: 'EXPENSE' | 'INCOME', ended = false): Recurring[] {
   const categories = categoryMap(s)
-  const expenses = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === 'EXPENSE')
-  const until = expenses.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
-  return until ? detect(expenses, until) : []
-})
+  const list = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === kind)
+  const until = list.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
+  return until ? detect(list, until, kind === 'INCOME', ended) : []
+}
+
+/** Alles wat de app als terugkerend herkent, ook wat volgens de gebruiker geen vaste last is. */
+const detected = derived((s: State) => found(s, 'EXPENSE'))
 
 /** Alle terugkerende kosten van het huishouden, de duurste per maand eerst. */
 export const recurring = derived((s: State) => detected(s).filter((r) => !isSkipped(s.notFixed, r)))
 
 /** Wat er met een vast ritme binnenkomt, ook wat volgens de gebruiker geen vaste inkomst is. */
-const detectedIncome = derived((s: State) => {
-  const categories = categoryMap(s)
-  const income = active(s).filter((t) => t.src !== 'I' && t.cat !== null && categories.get(t.cat)?.kind === 'INCOME')
-  const until = income.reduce((latest, t) => (t.date > latest ? t.date : latest), '')
-  return until ? detect(income, until, true) : []
-})
+const detectedIncome = derived((s: State) => found(s, 'INCOME'))
 
 /** Wat de app als vast bedrag herkende (een vaste last of iets wat vast binnenkomt), maar de gebruiker heeft weggehaald. */
 export const skippedRecurring = derived((s: State) => [...detected(s), ...detectedIncome(s)].filter((r) => isSkipped(s.notFixed, r)))
@@ -338,6 +336,13 @@ export const recurringIncome = derived((s: State) => detectedIncome(s).filter((r
 
 /** Alles wat met een vast ritme terugkomt: de vaste lasten en de vaste inkomsten. */
 export const allRecurring = derived((s: State) => [...recurring(s), ...recurringIncome(s)])
+
+/**
+ * Reeksen die zijn opgehouden: een opgezegd abonnement, een aanslag die niet meer komt. Die betalingen
+ * komen niet terug, dus ze horen niet bij wat een categorie blijft kosten. Wat de gebruiker "geen vaste
+ * last" noemde, is een gewone uitgave en staat hier niet bij.
+ */
+export const endedRecurring = derived((s: State) => [...found(s, 'EXPENSE', true), ...found(s, 'INCOME', true)].filter((r) => !isSkipped(s.notFixed, r)))
 
 // ---------------------------------------------------------------- betaald naast budget
 
@@ -481,80 +486,6 @@ export const budgetedStreams = derived((s: State) => {
     }
   }
   return ids
-})
-
-// ---------------------------------------------------------------- niet bij Vast
-
-/** Een tegenpartij waar in een categorie wel geld heen ging, maar die niet in de lijst "Vast" staat. */
-export interface Loose {
-  key: string
-  name: string
-  /** Gemiddeld per volle maand, in centen. */
-  perMonth: number
-  /** Het aantal betalingen in die maanden. */
-  count: number
-  last: string
-  /** Wat er in die maanden per saldo heen ging, in centen. */
-  total: number
-  /** De betalingen zelf, oudste eerst, als positief bedrag in centen; wat is teruggestort staat er niet bij. */
-  payments: LoosePayment[]
-  /** Zo weinig betalingen dat het eerder losse jaarbedragen zijn dan iets van elke maand. */
-  yearly: boolean
-}
-/** [card]: aan de kassa gepind; dat is zelden een vaste last. */
-export interface LoosePayment { date: string; cents: number; detail: string; card: boolean }
-
-const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-
-/**
- * Per categorie de tegenpartijen die niet in de lijst "Vast" staan, met wat er gemiddeld per volle maand
- * heen ging (bij inkomsten: vandaan kwam); de duurste bovenaan. Dat is het deel van de uitgaven dat je
- * in die lijst niet terugziet. Een tegenpartij staat bij "Vast" als er een bedrag voor in het budget
- * staat, als de app er een vaste last in herkent of als ermee gestopt is. Het gemiddelde gaat over
- * dezelfde volle maanden als het gemiddelde van de categorie.
- */
-export const looseByCategory = derived((s: State) => {
-  const result = new Map<number, Loose[]>()
-  const full = new Set(fullMonths(s, today().slice(0, 7)))
-  if (full.size === 0) return result
-  const listed = new Set<string>()
-  // Een bedrag dat je zelf hebt ingevuld hoort niet bij een tegenpartij; dan gaat het op de naam.
-  const typed = new Map<number, string[]>()
-  for (const item of s.items) {
-    if (item.merchantKey) listed.add(`${item.merchantKey}|${item.categoryId}`)
-    else if (plain(item.name).length >= 4) typed.set(item.categoryId, [...(typed.get(item.categoryId) ?? []), plain(item.name)])
-  }
-  for (const r of allRecurring(s)) listed.add(`${r.key}|${r.categoryId}`)
-  for (const row of s.stopped) listed.add(`${row.merchantKey}|${row.categoryId}`)
-  const categories = categoryMap(s)
-  const groups = new Map<string, Txn[]>()
-  for (const t of active(s)) {
-    if (t.cat === null || !full.has(t.ym)) continue
-    const id = `${t.key}|${t.cat}`
-    if (listed.has(id)) continue
-    const list = groups.get(id)
-    if (list) list.push(t)
-    else groups.set(id, [t])
-  }
-  for (const list of groups.values()) {
-    const categoryId = list[0].cat!
-    const sign = categories.get(categoryId)?.kind === 'INCOME' ? 1 : -1
-    const total = list.reduce((sum, t) => sum + sign * t.cents, 0)
-    // Wat per maand op nog geen halve euro uitkomt (of per saldo is terugbetaald), laat de lijst weg.
-    if (total / full.size < 50) continue
-    const name = list.reduce((latest, t) => (t.date > latest.date ? t : latest)).name
-    const bare = plain(name)
-    if (bare.length >= 4 && (typed.get(categoryId) ?? []).some((own) => own.includes(bare) || bare.includes(own))) continue
-    const payments = list.filter((t) => sign * t.cents > 0).sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n)
-      .map((t) => ({ date: t.date, cents: sign * t.cents, detail: t.detail, card: byCard(t) }))
-    const row: Loose = {
-      key: list[0].key, name, perMonth: total / full.size, count: list.length, last: list.reduce((latest, t) => (t.date > latest ? t.date : latest), ''),
-      total, payments, yearly: payments.length <= Math.max(1, Math.floor(full.size / 2)),
-    }
-    result.set(categoryId, [...(result.get(categoryId) ?? []), row])
-  }
-  for (const list of result.values()) list.sort((a, b) => b.perMonth - a.perMonth || a.name.localeCompare(b.name, 'nl'))
-  return result
 })
 
 // ---------------------------------------------------------------- gestopt na een bezuinigingsplan
