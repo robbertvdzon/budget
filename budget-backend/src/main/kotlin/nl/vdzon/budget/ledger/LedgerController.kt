@@ -24,6 +24,7 @@ data class UndoRequest(val token: String = "")
 data class OrderRequest(val ids: List<Long> = emptyList())
 data class BudgetsRequest(val budgets: List<BudgetInput> = emptyList())
 data class ItemsRequest(val items: List<ItemInput> = emptyList(), val budgets: List<BudgetInput> = emptyList())
+data class PlanChangesRequest(val items: List<PlanItemInput> = emptyList(), val categories: List<PlanCategoryInput> = emptyList())
 data class AccountRequest(val label: String = "", val included: Boolean = true)
 data class ReadRequest(val upTo: Long = 0)
 data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", val auth: String = "", val device: String = "")
@@ -107,6 +108,31 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     @DeleteMapping("/items/{id}")
     fun deleteItem(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
         user(h); return private(ledger.deleteItem(id))
+    }
+
+    @PostMapping("/plans")
+    fun savePlan(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: PlanInput): ResponseEntity<Mutation> {
+        user(h); return private(ledger.savePlan(request))
+    }
+
+    @DeleteMapping("/plans/{id}")
+    fun deletePlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.deletePlan(id))
+    }
+
+    @PostMapping("/plans/{id}/changes")
+    fun changePlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long, @RequestBody request: PlanChangesRequest): ResponseEntity<Mutation> {
+        user(h); return private(ledger.changePlan(id, request.items, request.categories))
+    }
+
+    @PostMapping("/plans/{id}/apply")
+    fun applyPlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.applyPlan(id))
+    }
+
+    @DeleteMapping("/stopped/{id}")
+    fun unwatch(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.unwatch(id))
     }
 
     @PostMapping("/accounts/{id}")

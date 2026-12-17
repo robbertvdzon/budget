@@ -10,7 +10,9 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.UUID
 
 data class AssignItem(val merchantKey: String? = null, val txns: List<Long>? = null, val categoryId: Long? = null)
@@ -25,6 +27,12 @@ data class CategoryInput(val id: Long? = null, val name: String = "", val icon: 
 data class BudgetInput(val id: Long = 0, val budget: BigDecimal? = null, val period: String = "M")
 data class ItemInput(val id: Long? = null, val categoryId: Long = 0, val name: String = "", val amount: BigDecimal = BigDecimal.ZERO,
     val every: Int = 0, val start: String = "", val merchantKey: String = "")
+/** Een nieuw plan (leeg, of een kopie van [copyOf]) of met [id] een andere naam voor een bestaand plan. */
+data class PlanInput(val id: Long? = null, val name: String = "", val copyOf: Long? = null)
+/** Wat een plan met een vast bedrag doet: 0 is stoppen, een bedrag is verlagen, niets is weer zoals in het budget. */
+data class PlanItemInput(val itemId: Long = 0, val amount: BigDecimal? = null)
+/** Het wisselende bedrag van een categorie in een plan; zonder bedrag geldt weer wat in het budget staat. */
+data class PlanCategoryInput(val categoryId: Long = 0, val budget: BigDecimal? = null, val period: String = "M")
 
 /** Antwoord op elke wijziging: de gewijzigde betalingen plus alle kleine lijsten opnieuw. */
 data class Mutation(val version: Long, val rows: List<List<Any?>>, val meta: Map<String, Any?>, val undo: String?)
@@ -159,6 +167,9 @@ class LedgerService(
             "items" to repo.items(),
             "mixed" to repo.mixed().sorted(),
             "notFixed" to repo.notFixed(),
+            "plans" to repo.plans().map { mapOf("id" to it.id, "name" to it.name, "items" to it.items, "categories" to it.categories) },
+            "stopped" to repo.stopped().map { mapOf("id" to it.id, "merchantKey" to it.merchantKey, "categoryId" to it.categoryId, "name" to it.name,
+                "amount" to it.amount, "stoppedAt" to it.stoppedAt.toString()) },
             "settings" to mapOf(
                 "warnAt" to (settings["warnAt"]?.toIntOrNull() ?: 80),
                 "notifyOver" to (settings["notifyOver"] != "false"),
@@ -358,6 +369,8 @@ class LedgerService(
                 description = description ?: before.description,
                 nature = (input.nature ?: before.nature).takeIf { kind == Knowledge.EXPENSE }.orEmpty()))
         }
+        // Een plan gaat over uitgaven; is dit geen uitgavencategorie meer, dan vervalt wat de plannen erover zeiden.
+        repo.cleanPlans()
     }
 
     /** Verwijdert een categorie; regels en eigen keuzes gaan mee naar [moveTo], of vervallen. */
@@ -377,7 +390,9 @@ class LedgerService(
         val same = moveTo?.takeIf { to -> target.kind != Knowledge.EXCLUDED && all.any { it.id == to && it.kind == target.kind } }
         repo.moveItems(id, same)
         repo.moveNotFixed(id, same?.takeIf { target.kind == Knowledge.EXPENSE })
+        repo.stopped().filter { it.categoryId == id }.forEach { repo.deleteStopped(it.id) }
         repo.deleteCategory(id)
+        repo.cleanPlans()
     }
 
     fun reorderCategories(ids: List<Long>): Mutation = mutate(undoable = false) {
@@ -419,6 +434,11 @@ class LedgerService(
             if (input.id == null) {
                 val id = repo.insertItem(item)
                 undo += { repo.deleteItem(id) }
+                // Staat het weer in het budget, dan hoeft de app niet meer te bewaken dat ermee gestopt is.
+                if (item.merchantKey.isNotEmpty()) repo.stopped().filter { it.merchantKey == item.merchantKey && it.categoryId == item.categoryId }.forEach { row ->
+                    repo.deleteStopped(row.id)
+                    undo += { repo.insertStopped(row) }
+                }
             } else {
                 val before = existing[input.id] ?: throw IllegalArgumentException("Deze post bestaat niet meer")
                 repo.updateItem(item)
@@ -430,8 +450,101 @@ class LedgerService(
 
     fun deleteItem(id: Long): Mutation = mutate { undo ->
         val before = repo.items().firstOrNull { it.id == id } ?: return@mutate
-        repo.deleteItem(id)
-        undo += { repo.insertItem(before) }
+        removeItem(before, undo)
+    }
+
+    /** Haalt een vast bedrag uit het budget, en uit de plannen die er iets over zeiden. */
+    private fun removeItem(item: BudgetItem, undo: MutableList<() -> Unit>) {
+        val inPlans = repo.plans().mapNotNull { plan -> plan.items.firstOrNull { it.itemId == item.id }?.let { plan.id to it.amount } }
+        repo.deleteItem(item.id)
+        inPlans.forEach { (planId, _) -> repo.putPlanItem(planId, item.id, null) }
+        undo += {
+            repo.insertItem(item)
+            inPlans.forEach { (planId, amount) -> repo.putPlanItem(planId, item.id, amount) }
+        }
+    }
+
+    // ---- bezuinigingsplannen
+
+    fun savePlan(input: PlanInput): Mutation = mutate(undoable = false) {
+        val name = input.name.trim().replace(Regex("\\s+"), " ")
+        require(name.isNotEmpty() && name.length <= 40) { "Geef het plan een naam" }
+        val all = repo.plans()
+        require(all.none { it.id != input.id && it.name.equals(name, ignoreCase = true) }) { "Er is al een plan met deze naam" }
+        if (input.id != null) {
+            require(all.any { it.id == input.id }) { "Dit plan bestaat niet meer" }
+            repo.renamePlan(input.id, name)
+        } else {
+            require(all.size < 8) { "Meer dan acht plannen kan niet; verwijder er eerst een" }
+            val source = input.copyOf?.let { id -> all.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Dit plan bestaat niet meer") }
+            repo.insertPlan(Plan(0, name, Instant.now(), source?.items.orEmpty(), source?.categories.orEmpty()))
+        }
+    }
+
+    fun deletePlan(id: Long): Mutation = mutate { undo ->
+        val plan = repo.plans().firstOrNull { it.id == id } ?: return@mutate
+        repo.deletePlan(id)
+        undo += { repo.insertPlan(plan) }
+    }
+
+    /** Wat een plan anders doet dan het budget: vaste bedragen stoppen of verlagen, en een ander wisselend bedrag per categorie. */
+    fun changePlan(id: Long, items: List<PlanItemInput>, categories: List<PlanCategoryInput>): Mutation = mutate(undoable = false) {
+        require(repo.plans().any { it.id == id }) { "Dit plan bestaat niet meer" }
+        require(items.size <= 200 && categories.size <= 100) { "Te veel wijzigingen in één keer" }
+        val expense = repo.categories().filter { it.kind == Knowledge.EXPENSE }.map { it.id }.toSet()
+        val known = repo.items().associateBy { it.id }
+        items.forEach { change ->
+            val item = known[change.itemId] ?: throw IllegalArgumentException("Dit bedrag staat niet meer in het budget")
+            require(item.categoryId in expense) { "Een plan gaat alleen over uitgaven" }
+            require(change.amount == null || (change.amount.signum() >= 0 && change.amount < BigDecimal(10_000_000))) { "Vul een bedrag in" }
+            // Hetzelfde bedrag als in het budget is geen wijziging.
+            repo.putPlanItem(id, item.id, change.amount?.setScale(2, RoundingMode.HALF_UP)?.takeIf { it.compareTo(item.amount) != 0 })
+        }
+        categories.forEach { change ->
+            require(change.categoryId in expense) { "Een plan gaat alleen over uitgaven" }
+            require(change.period in setOf("M", "Y")) { "Onbekende periode" }
+            require(change.budget == null || (change.budget.signum() >= 0 && change.budget < BigDecimal(10_000_000))) { "Een budget kan niet negatief zijn" }
+            repo.putPlanCategory(id, change.categoryId, change.budget?.setScale(2, RoundingMode.HALF_UP), change.period)
+        }
+    }
+
+    /**
+     * Voert een plan door: het budget wordt wat het plan zegt, en het plan zelf verdwijnt. Waarmee
+     * gestopt wordt en wat van een tegenpartij komt, houdt de app daarna in de gaten: wordt er toch
+     * weer afgeschreven, dan volgt een melding.
+     */
+    fun applyPlan(id: Long, today: LocalDate = LocalDate.now(zone)): Mutation = mutate { undo ->
+        val plan = repo.plans().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Dit plan bestaat niet meer")
+        val items = repo.items().associateBy { it.id }
+        val categories = repo.categories().associateBy { it.id }
+        plan.items.forEach { change ->
+            val item = items[change.itemId] ?: return@forEach
+            if (change.amount.signum() > 0) {
+                repo.updateItem(item.copy(amount = change.amount))
+                undo += { repo.updateItem(item) }
+                return@forEach
+            }
+            removeItem(item, undo)
+            val watched = repo.stopped().any { it.merchantKey == item.merchantKey && it.categoryId == item.categoryId }
+            if (item.merchantKey.isNotEmpty() && item.every > 0 && !watched) {
+                val row = repo.insertStopped(Stopped(0, item.merchantKey, item.categoryId, item.name, item.amount, today))
+                undo += { repo.deleteStopped(row) }
+            }
+        }
+        plan.categories.forEach { change ->
+            val c = categories[change.categoryId] ?: return@forEach
+            repo.updateCategory(c.copy(budget = change.budget.takeIf { it.signum() > 0 }, period = change.period))
+            undo += { repo.updateCategory(repo.categories().first { it.id == c.id }.copy(budget = c.budget, period = c.period)) }
+        }
+        repo.deletePlan(id)
+        undo += { repo.insertPlan(plan) }
+    }
+
+    /** Niet langer bewaken of een gestopte vaste last toch weer wordt afgeschreven. */
+    fun unwatch(id: Long): Mutation = mutate { undo ->
+        val row = repo.stopped().firstOrNull { it.id == id } ?: return@mutate
+        repo.deleteStopped(id)
+        undo += { repo.insertStopped(row) }
     }
 
     fun updateAccount(shortId: String, label: String, included: Boolean): Mutation = mutate(undoable = false) {
@@ -448,6 +561,7 @@ class LedgerService(
     fun markRead(user: String, upTo: Long) = synchronized(lock) { repo.putSetting("read:$user", upTo.toString()) }
 
     companion object {
+        private val zone: ZoneId = ZoneId.of("Europe/Amsterdam")
         /** Ophogen als [Merchants] anders gaat normaliseren; bestaande betalingen worden dan opnieuw benoemd. */
         const val MERCHANT_VERSION = "2"
     }

@@ -393,4 +393,95 @@ class BudgetApiTest {
         merged.rows().forEach { (key, category, label) -> post("/not-fixed", body(key, category, label, skip = false)) }
         assertEquals(0, get("/ledger").path("notFixed").size())
     }
+
+    @Test @Order(30)
+    fun `een bezuinigingsplan verandert het budget pas bij doorvoeren, en de app bewaakt waarmee gestopt is`() {
+        val ledger = get("/ledger")
+        val abonnementen = ledger.category("ABONNEMENT")
+        val month = java.time.YearMonth.now()
+        fun status(path: String, body: Any) = rest.exchange("/api/v1$path", HttpMethod.POST,
+            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
+        fun JsonNode.item(name: String) = path("items").firstOrNull { it.path("name").asText() == name }
+        fun JsonNode.budget() = path("categories").first { it.path("id").asLong() == abonnementen }.path("budget")
+        fun JsonNode.plan(name: String) = path("plans").first { it.path("name").asText() == name }
+
+        val saved = post("/items", mapOf(
+            "items" to listOf(
+                mapOf("categoryId" to abonnementen, "name" to "Proefkrant", "amount" to 38, "every" to 1, "start" to month.toString(), "merchantKey" to "PROEFKRANT"),
+                mapOf("categoryId" to abonnementen, "name" to "Proefmobiel", "amount" to 34, "every" to 1, "start" to month.toString())),
+            "budgets" to listOf(mapOf("id" to abonnementen, "budget" to 48, "period" to "M")))).path("meta")
+        val krant = saved.item("Proefkrant")!!.path("id").asLong()
+        val mobiel = saved.item("Proefmobiel")!!.path("id").asLong()
+
+        // Een plan zegt alleen wat er anders wordt; het budget blijft zoals het is.
+        val plan = post("/plans", mapOf("name" to " Voorzichtig ")).path("meta").plan("Voorzichtig").path("id").asLong()
+        assertEquals(400, status("/plans", mapOf("name" to "voorzichtig")))
+        assertEquals(400, status("/plans", mapOf("name" to "")))
+        val changed = post("/plans/$plan/changes", mapOf(
+            "items" to listOf(mapOf("itemId" to krant, "amount" to 0), mapOf("itemId" to mobiel, "amount" to 25)),
+            "categories" to listOf(mapOf("categoryId" to abonnementen, "budget" to 40, "period" to "M")))).path("meta")
+        assertEquals(48, changed.budget().asInt())
+        assertEquals(38, changed.item("Proefkrant")!!.path("amount").asInt())
+        assertEquals(listOf(0, 25), changed.plan("Voorzichtig").path("items").map { it.path("amount").asInt() })
+        assertEquals(40, changed.plan("Voorzichtig").path("categories").single().path("budget").asInt())
+        // Hetzelfde bedrag als in het budget is geen wijziging; een plan gaat alleen over uitgaven.
+        val same = post("/plans/$plan/changes", mapOf("items" to listOf(mapOf("itemId" to mobiel, "amount" to 34)))).path("meta")
+        assertEquals(1, same.plan("Voorzichtig").path("items").size())
+        post("/plans/$plan/changes", mapOf("items" to listOf(mapOf("itemId" to mobiel, "amount" to 25))))
+        assertEquals(400, status("/plans/$plan/changes", mapOf("categories" to listOf(mapOf("categoryId" to ledger.category("SALARIS"), "budget" to 10, "period" to "M")))))
+        assertEquals(400, status("/plans/999999/changes", mapOf("items" to emptyList<Any>())))
+
+        // Een kopie is een tweede plan met dezelfde wijzigingen, en krijgt een andere naam.
+        val copy = post("/plans", mapOf("name" to "Stevig", "copyOf" to plan)).path("meta").plan("Stevig")
+        assertEquals(2, copy.path("items").size())
+        val renamed = post("/plans", mapOf("id" to copy.path("id").asLong(), "name" to "Stevig plan")).path("meta")
+        assertEquals(listOf("Voorzichtig", "Stevig plan"), renamed.path("plans").map { it.path("name").asText() })
+
+        // Doorvoeren: het budget wordt wat het plan zegt, het plan verdwijnt, en de app bewaakt waarmee gestopt is.
+        val applied = post("/plans/$plan/apply", emptyMap<String, String>())
+        val after = applied.path("meta")
+        assertEquals(null, after.item("Proefkrant"))
+        assertEquals(25, after.item("Proefmobiel")!!.path("amount").asInt())
+        assertEquals(40, after.budget().asInt())
+        assertEquals(listOf("Stevig plan"), after.path("plans").map { it.path("name").asText() })
+        assertEquals(listOf(mobiel), after.plan("Stevig plan").path("items").map { it.path("itemId").asLong() })
+        assertEquals(listOf("PROEFKRANT"), after.path("stopped").map { it.path("merchantKey").asText() })
+
+        // Ongedaan maken zet het budget, het plan en de andere plannen terug.
+        val undone = post("/undo", mapOf("token" to applied.path("undo").asText())).path("meta")
+        assertEquals(38, undone.item("Proefkrant")!!.path("amount").asInt())
+        assertEquals(34, undone.item("Proefmobiel")!!.path("amount").asInt())
+        assertEquals(48, undone.budget().asInt())
+        assertEquals(listOf(2, 2), undone.path("plans").map { it.path("items").size() })
+        assertEquals(0, undone.path("stopped").size())
+
+        // Na het doorvoeren schrijft de krant toch weer af: dat geeft precies één melding per afschrijving.
+        val watched = post("/plans/$plan/apply", emptyMap<String, String>()).path("meta").path("stopped").single()
+        val account = repo.accounts().first { it.included }.id
+        val tomorrow = LocalDate.now().plusDays(1)
+        repo.insertTxn(nl.vdzon.budget.ledger.Txn("proefkrant-1", 0, account, tomorrow, java.math.BigDecimal("-38.00"), "Proefkrant", "", "Abonnement", "PROEFKRANT",
+            "Proefkrant", "Abonnement", "", null, null, "", null), java.time.Instant.now())
+        post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "PROEFKRANT", "categoryId" to abonnementen))))
+        fun warnings() = repo.notifications().count { it.kind == "STOPPED" && it.title.contains("Proefkrant") }
+        alerts.evaluate(notify = false, today = tomorrow)
+        assertEquals(0, warnings())
+        alerts.evaluate(notify = true, added = 1, today = tomorrow)
+        alerts.evaluate(notify = true, added = 1, today = tomorrow)
+        assertEquals(1, warnings())
+
+        // Zet je het terug in het budget, dan stopt het bewaken; los stoppen met bewaken kan ook.
+        val back = post("/items", mapOf("items" to listOf(
+            mapOf("categoryId" to abonnementen, "name" to "Proefkrant", "amount" to 38, "every" to 1, "start" to month.toString(), "merchantKey" to "PROEFKRANT"))))
+        assertEquals(0, back.path("meta").path("stopped").size())
+        val again = post("/undo", mapOf("token" to back.path("undo").asText())).path("meta").path("stopped").single()
+        assertEquals(watched.path("id").asLong(), again.path("id").asLong())
+        val gone = rest.exchange("/api/v1/stopped/${again.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java)
+        assertEquals(0, mapper.readTree(gone.body).path("meta").path("stopped").size())
+
+        // Een plan verwijderen kan ongedaan worden gemaakt.
+        val rest1 = get("/ledger").plan("Stevig plan").path("id").asLong()
+        val removed = rest.exchange("/api/v1/plans/$rest1", HttpMethod.DELETE, null, String::class.java)
+        assertEquals(0, mapper.readTree(removed.body).path("meta").path("plans").size())
+        assertEquals(1, post("/undo", mapOf("token" to mapper.readTree(removed.body).path("undo").asText())).path("meta").path("plans").size())
+    }
 }

@@ -110,6 +110,19 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
             } else repo.clearAlert(month.toString(), 0, 100)
         }
 
+        // Waarmee gestopt is bij het doorvoeren van een bezuinigingsplan: wordt er toch weer afgeschreven, dan is dat nieuws.
+        // Alleen bij nieuwe boekingen: zonder [notify] blijft de afschrijving staan tot de volgende keer.
+        if (notify) repo.stopped().forEach { row ->
+            val since = row.notifiedOn ?: row.stoppedAt
+            val again = transactions.filter { it.merchantKey == row.merchantKey && it.categoryId == row.categoryId && it.amount.signum() < 0 && it.booked > since }
+            val last = again.maxByOrNull { it.booked } ?: return@forEach
+            repo.markStopped(row.id, last.booked)
+            val key = java.net.URLEncoder.encode(row.merchantKey, Charsets.UTF_8).replace("+", "%20")
+            messages += Message("STOPPED", "Toch weer afgeschreven: ${row.name}",
+                "Je wilde hiermee stoppen, maar op ${last.booked.dayOfMonth} ${months[last.booked.monthValue - 1]} is er ${euro(-last.amount)} afgeschreven.",
+                "#/betalingen?t=$key&c=${row.categoryId}")
+        }
+
         if (notify && added > 0 && settings["notifyReview"] != "false") {
             // Alleen wat de app niet herkent; wat hij zelf indeelt, hoeft niemand na te lopen.
             val open = transactions.count { it.booked >= today.minusDays(60) && it.source == Classifier.NONE }

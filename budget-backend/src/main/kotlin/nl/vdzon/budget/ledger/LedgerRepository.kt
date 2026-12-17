@@ -70,6 +70,16 @@ data class BudgetItem(val id: Long, val categoryId: Long, val name: String, val 
  */
 data class NotFixed(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "")
 
+/** Wat een bezuinigingsplan aan een vast bedrag verandert: [amount] 0 is stoppen, anders het lagere bedrag per keer. */
+data class PlanItem(val itemId: Long = 0, val amount: BigDecimal = BigDecimal.ZERO)
+/** Het wisselende bedrag van een categorie in een plan. */
+data class PlanCategory(val categoryId: Long = 0, val budget: BigDecimal = BigDecimal.ZERO, val period: String = "M")
+/** Een bezuinigingsplan: een variant van het budget, die pas iets verandert als hij wordt doorgevoerd. */
+data class Plan(val id: Long, val name: String, val createdAt: Instant, val items: List<PlanItem>, val categories: List<PlanCategory>)
+/** Een vaste last waarmee gestopt is; komt er na [stoppedAt] toch weer een afschrijving, dan meldt de app dat. */
+data class Stopped(val id: Long, val merchantKey: String, val categoryId: Long, val name: String, val amount: BigDecimal,
+    val stoppedAt: LocalDate, val notifiedOn: LocalDate? = null)
+
 data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val userEmail: String, val device: String)
 data class Notification(val id: Long, val createdAt: Instant, val kind: String, val title: String, val body: String, val link: String)
 
@@ -173,6 +183,74 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     fun moveItems(from: Long, to: Long?) =
         if (to == null) jdbc.update("delete from budget_item where category_id = ?", from)
         else jdbc.update("update budget_item set category_id = ? where category_id = ?", to, from)
+
+    // ---- bezuinigingsplannen
+    fun plans(): List<Plan> {
+        val items = jdbc.query("select * from plan_item order by plan_id, item_id") { rs, _ -> rs.getLong("plan_id") to PlanItem(rs.getLong("item_id"), rs.getBigDecimal("amount")) }
+            .groupBy({ it.first }, { it.second })
+        val categories = jdbc.query("select * from plan_category order by plan_id, category_id") { rs, _ ->
+            rs.getLong("plan_id") to PlanCategory(rs.getLong("category_id"), rs.getBigDecimal("budget"), rs.getString("period"))
+        }.groupBy({ it.first }, { it.second })
+        return jdbc.query("select * from plan order by created_at, id") { rs, _ ->
+            val id = rs.getLong("id")
+            Plan(id, rs.getString("name"), rs.getTimestamp("created_at").toInstant(), items[id].orEmpty(), categories[id].orEmpty())
+        }
+    }
+    /** Bewaart een plan met alles wat erin staat; met [Plan.id] 0 krijgt het een nieuw nummer, anders komt het met zijn oude nummer terug. */
+    fun insertPlan(p: Plan): Long {
+        val id = if (p.id != 0L) p.id.also { jdbc.update("insert into plan (id, name, created_at) values (?, ?, ?)", it, p.name, Timestamp.from(p.createdAt)) }
+        else GeneratedKeyHolder().also { keys ->
+            jdbc.update({ con ->
+                con.prepareStatement("insert into plan (name, created_at) values (?, ?)", arrayOf("id")).apply { setString(1, p.name); setTimestamp(2, Timestamp.from(p.createdAt)) }
+            }, keys)
+        }.key!!.toLong()
+        p.items.forEach { putPlanItem(id, it.itemId, it.amount) }
+        p.categories.forEach { putPlanCategory(id, it.categoryId, it.budget, it.period) }
+        return id
+    }
+    fun renamePlan(id: Long, name: String) = jdbc.update("update plan set name = ? where id = ?", name, id)
+    fun deletePlan(id: Long) {
+        jdbc.update("delete from plan_item where plan_id = ?", id)
+        jdbc.update("delete from plan_category where plan_id = ?", id)
+        jdbc.update("delete from plan where id = ?", id)
+    }
+    /** Zet wat het plan met een vast bedrag doet; zonder [amount] geldt weer het bedrag uit het budget. */
+    fun putPlanItem(planId: Long, itemId: Long, amount: BigDecimal?) {
+        jdbc.update("delete from plan_item where plan_id = ? and item_id = ?", planId, itemId)
+        if (amount != null) jdbc.update("insert into plan_item (plan_id, item_id, amount) values (?, ?, ?)", planId, itemId, amount)
+    }
+    fun putPlanCategory(planId: Long, categoryId: Long, budget: BigDecimal?, period: String) {
+        jdbc.update("delete from plan_category where plan_id = ? and category_id = ?", planId, categoryId)
+        if (budget != null) jdbc.update("insert into plan_category (plan_id, category_id, budget, period) values (?, ?, ?, ?)", planId, categoryId, budget, period)
+    }
+    /** Ruimt op wat in een plan naar iets verwijst dat niet meer bestaat: een vast bedrag dat weg is, een categorie die geen uitgaven meer heeft. */
+    fun cleanPlans() {
+        jdbc.update("delete from plan_item where item_id not in (select id from budget_item)")
+        jdbc.update("delete from plan_category where category_id not in (select id from category where kind = 'EXPENSE')")
+    }
+
+    // ---- gestopte vaste lasten
+    fun stopped(): List<Stopped> = jdbc.query("select * from stopped order by stopped_at, id") { rs, _ ->
+        Stopped(rs.getLong("id"), rs.getString("merchant_key"), rs.getLong("category_id"), rs.getString("name"), rs.getBigDecimal("amount"),
+            rs.getDate("stopped_at").toLocalDate(), rs.getDate("notified_on")?.toLocalDate())
+    }
+    /** Met [Stopped.id] 0 krijgt de regel een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
+    fun insertStopped(row: Stopped): Long {
+        if (row.id != 0L) {
+            jdbc.update("insert into stopped (id, merchant_key, category_id, name, amount, stopped_at, notified_on) values (?, ?, ?, ?, ?, ?, ?)",
+                row.id, row.merchantKey, row.categoryId, row.name, row.amount, Date.valueOf(row.stoppedAt), row.notifiedOn?.let(Date::valueOf))
+            return row.id
+        }
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into stopped (merchant_key, category_id, name, amount, stopped_at) values (?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setString(1, row.merchantKey); setLong(2, row.categoryId); setString(3, row.name); setBigDecimal(4, row.amount); setDate(5, Date.valueOf(row.stoppedAt))
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun deleteStopped(id: Long) = jdbc.update("delete from stopped where id = ?", id)
+    fun markStopped(id: Long, notifiedOn: LocalDate) = jdbc.update("update stopped set notified_on = ? where id = ?", Date.valueOf(notifiedOn), id)
 
     // ---- geen vaste last
     fun notFixed(): List<NotFixed> = jdbc.query("select * from not_fixed order by merchant_key, category_id, label") { rs, _ ->
