@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { categoryMap, itemsDue, months, period, planned, useStore, type Item, type State } from '../store'
+import { categoryMap, itemsDue, months, period, planned, plannedOut, planView, useStore, type Item, type State } from '../store'
 import { euro, monthName, monthShort, today } from '../format'
-import { Empty, go, Icon, PageHeader } from '../ui'
+import { Empty, go, Icon, PageHeader, useRoute } from '../ui'
+import { planSummary, Variants } from './Plans'
 
 interface MonthPlan {
   ym: string
@@ -50,7 +51,8 @@ const stateOf = (left: number) => (left < 0 ? { text: `${euro(-left)} tekort`, t
  * Het hele jaar naast elkaar: wat er per maand binnenkomt en uitgaat volgens het budget, en of dat
  * uitkomt. Bedragen die niet elke maand terugkomen (kwartaalnota, jaarpremie, vakantie, vakantiegeld)
  * maken zichtbaar welke maanden krap zijn. Voor maanden die al begonnen zijn staat erbij wat er in
- * werkelijkheid is uitgegeven.
+ * werkelijkheid is uitgegeven. Zijn er bezuinigingsplannen, dan staan die naast het budget; de
+ * gekozen regel (`?p=` in het adres) bepaalt wat de staven en de maanden eronder laten zien.
  */
 export function Year({ year }: { year: string }) {
   const s = useStore()
@@ -60,8 +62,17 @@ export function Year({ year }: { year: string }) {
   const firstYear = (months(s).at(-1) ?? current).slice(0, 4)
   // Een budget maak je vooruit: ook de komende twee jaar zijn te bekijken.
   const lastYear = Number(thisYear) + 2
-  const variants: Variant[] = [{ id: 0, name: 'Budget', note: 'zoals het nu is', view: s }]
-  const chosen = variants[0]
+  const planId = Number(useRoute().query.get('p')) || 0
+  const yearMonths = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+  const budgetOut = plannedOut(s, yearMonths)
+  const variants: Variant[] = [{ id: 0, name: 'Budget', note: 'zoals het nu is', view: s }, ...s.plans.map((plan) => {
+    const view = planView(s, plan)
+    const less = Math.round((budgetOut - plannedOut(view, yearMonths)) / 12)
+    return { id: plan.id, name: plan.name, view, note: less === 0 ? 'verandert nog niets' : `${euro(Math.abs(less))} ${less > 0 ? 'minder' : 'meer'} per maand` }
+  })]
+  const chosen = variants.find((v) => v.id === planId) ?? variants[0]
+  const chosenPlan = s.plans.find((plan) => plan.id === chosen.id)
+  const hrefOf = (y: number | string, id: number) => `#/jaar?j=${y}${id ? `&p=${id}` : ''}`
   const data = monthsOf(s, chosen.view, year)
   const yearOut = total(data, (d) => d.out)
   const yearIn = total(data, (d) => d.in)
@@ -72,7 +83,7 @@ export function Year({ year }: { year: string }) {
   const shown = data.find((d) => d.ym === (hover ?? (year === thisYear ? current : `${year}-01`)))!
   const past = (ym: string) => ym <= current
   const anyPast = data.some((d) => past(d.ym))
-  const toYear = (y: number) => go(`#/jaar?j=${y}`, true)
+  const toYear = (y: number) => go(hrefOf(y, chosen.id), true)
   const top = [...data].sort((a, b) => b.out - a.out)[0]
   const categories = categoryMap(s)
   const extraText = (d: MonthPlan) => d.extra.map((item) => {
@@ -103,9 +114,12 @@ export function Year({ year }: { year: string }) {
           <section className="card cmp">
             <div className="hero-label cmp-title">Komen we uit in {year}?</div>
             {yearIn === 0 ? (
-              <p className="muted small cmp-note">
-                Er staan voor {year} nog geen inkomsten in het budget. Vul bij Budgetten in wat er binnenkomt; dan zie je hier per maand of het uitkomt.
-              </p>
+              <>
+                <p className="muted small cmp-note">
+                  Er staan voor {year} nog geen inkomsten in het budget. Vul bij Budgetten in wat er binnenkomt; dan zie je hier per maand of het uitkomt.
+                </p>
+                {variants.length > 1 && <div className="cmp-note"><Variants s={s} current={chosen.id} href={(id) => hrefOf(year, id)} /></div>}
+              </>
             ) : (
               <>
                 <div className="cmp-head"><span /><span>per maand</span><span>per jaar</span></div>
@@ -114,12 +128,19 @@ export function Year({ year }: { year: string }) {
                   const left = total(rows, (d) => d.in) - total(rows, (d) => d.out)
                   const state = stateOf(left)
                   const perMonth = stateOf(left / 12)
-                  return (
-                    <div key={v.id} className={`cmp-row${v === chosen && variants.length > 1 ? ' is-active' : ''}`}>
+                  const cells = (
+                    <>
                       <span className="cmp-name">{v.name}<small>{v.note}</small></span>
                       <span className={`cmp-num ${state.tone}`}>{perMonth.text}</span>
                       <span className={`cmp-num ${state.tone}`}><Icon name={state.icon} size={15} /> {state.text}</span>
-                    </div>
+                    </>
+                  )
+                  // Met plannen ernaast kies je met een tik welke regel de staven en de maanden eronder laten zien.
+                  return variants.length === 1 ? <div key={v.id} className="cmp-row">{cells}</div> : (
+                    <button key={v.id} className={`cmp-row${v === chosen ? ' is-active' : ''}`} aria-pressed={v === chosen}
+                      onClick={() => go(hrefOf(year, v.id), true)}>
+                      {cells}
+                    </button>
                   )
                 })}
               </>
@@ -149,7 +170,7 @@ export function Year({ year }: { year: string }) {
           </section>
 
           <section>
-            <h2 className="section-title">Per maand</h2>
+            <h2 className="section-title">Per maand{chosenPlan && `, met ${chosenPlan.name}`}</h2>
             <div className="card">
               <div className="chart">
                 <div className="chart-readout">
@@ -193,7 +214,7 @@ export function Year({ year }: { year: string }) {
           </section>
 
           <section>
-            <h2 className="section-title">Maand voor maand</h2>
+            <h2 className="section-title">Maand voor maand{chosenPlan && `, met ${chosenPlan.name}`}</h2>
             <div className="card list">
               {data.map((d) => {
                 const state = stateOf(d.in - d.out)
@@ -220,10 +241,11 @@ export function Year({ year }: { year: string }) {
 
       <section>
         <p className="muted small">
-          Wat niet elke maand komt, zoals een vakantie, een jaarpremie of vakantiegeld, zet je bij Budgetten in de categorie waar het bij hoort.
+          {chosenPlan ? `${chosenPlan.name}: ${planSummary(s, chosenPlan) || 'verandert nog niets'}. Je budget zelf verandert pas als je het plan doorvoert.`
+            : 'Wat niet elke maand komt, zoals een vakantie, een jaarpremie of vakantiegeld, zet je bij Budgetten in de categorie waar het bij hoort.'}
         </p>
         <div className="button-row button-row-left">
-          <button className="button" onClick={() => go('#/meer/budgetten')}>Naar Budgetten</button>
+          <button className="button" onClick={() => go(`#/meer/budgetten${chosenPlan ? `?p=${chosenPlan.id}` : ''}`)}>{chosenPlan ? 'Naar het plan' : 'Naar Budgetten'}</button>
         </div>
       </section>
     </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { categoryMap, deleteItem, pickable, saveItems, setNotFixed, type BudgetChange, type Item, type ItemDraft, type State } from '../store'
-import { allRecurring, budgetedStreams, everyText, perMonth, skipLabel, type Recurring } from '../recurring'
+import { allRecurring, budgetedStreams, everyText, perMonth, skipLabel, stoppedOf, type Recurring } from '../recurring'
 import { euro, euroExact, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Icon, Sheet } from '../ui'
 
@@ -146,7 +146,8 @@ export const followPrice = (item: Item, r: Recurring) =>
  * gaat het om één reeks.
  */
 export function TakeOver({ s, categoryId, only, onClose }: { s: State; categoryId?: number; only?: string; onClose: () => void }) {
-  const fresh = allRecurring(s).filter((r) => (only ? r.id === only : categoryId === undefined || r.categoryId === categoryId) && !inBudget(s, r))
+  // Waarmee bewust gestopt is, komt alleen terug als je er zelf om vraagt (met [only]).
+  const fresh = allRecurring(s).filter((r) => (only ? r.id === only : (categoryId === undefined || r.categoryId === categoryId) && !stoppedOf(s, r)) && !inBudget(s, r))
   const kinds = new Set(fresh.map((r) => categoryMap(s).get(r.categoryId)?.kind))
   const [one, many] = kinds.size > 1 ? ['vast bedrag', 'vaste bedragen'] : kinds.has('INCOME') ? ['vaste inkomst', 'vaste inkomsten'] : ['vaste last', 'vaste lasten']
   const [picked, setPicked] = useState(() => new Set(fresh.map((r) => r.id)))

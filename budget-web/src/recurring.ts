@@ -1,6 +1,6 @@
 // Terugkerende kosten: betalingen aan één tegenpartij die met een vast ritme terugkomen.
 // De app leidt ze af uit de betalingen zelf; er hoeft niets voor ingesteld te worden.
-import { active, byMerchant, categoryMap, derived, type Item, type NotFixed, type State, type Txn } from './store'
+import { active, byMerchant, categoryMap, derived, type Item, type NotFixed, type State, type Stopped, type Txn } from './store'
 
 /** Om de hoeveel maanden een betaling terugkomt. */
 export type Every = 1 | 3 | 6 | 12
@@ -412,4 +412,37 @@ export const budgetedStreams = derived((s: State) => {
   const ids = new Set<string>()
   for (const lines of fixedLines(s).values()) for (const line of lines) if (line.item && line.stream) ids.add(line.stream.id)
   return ids
+})
+
+// ---------------------------------------------------------------- gestopt na een bezuinigingsplan
+
+/** De gestopte vaste last waar deze reeks bij hoort, als ermee gestopt is bij het doorvoeren van een plan. */
+export const stoppedOf = (s: State, r: Pick<Recurring, 'key' | 'categoryId'>): Stopped | undefined =>
+  s.stopped.find((row) => row.merchantKey === r.key && row.categoryId === r.categoryId)
+
+/** Wat de app herkent, nog niet in het budget staat en waar ook niet bewust mee gestopt is: dat kan nog in het budget. */
+export const unbudgeted = derived((s: State) => allRecurring(s).filter((r) => !budgetedStreams(s).has(r.id) && !stoppedOf(s, r)))
+
+/** Een gestopte vaste last met wat er sindsdien toch nog is afgeschreven. */
+export interface Watched {
+  row: Stopped
+  /** De laatste afschrijving na de dag van stoppen; ontbreekt als het stil is gebleven. */
+  again?: Txn
+  /** De reeks die de app nog herkent, om het bedrag terug in het budget te kunnen zetten. */
+  stream?: Recurring
+}
+/** Per categorie de vaste lasten waarmee gestopt is, met of er daarna toch weer is afgeschreven. */
+export const watched = derived((s: State) => {
+  const included = new Set(s.accounts.filter((a) => a.included).map((a) => a.id))
+  const streams = allRecurring(s)
+  const byCategory = new Map<number, Watched[]>()
+  for (const row of s.stopped) {
+    let again: Txn | undefined
+    for (const t of byMerchant(s).get(row.merchantKey) ?? []) {
+      if (t.cat === row.categoryId && included.has(t.acc) && t.cents < 0 && t.date > row.stoppedAt && (!again || t.date > again.date)) again = t
+    }
+    const stream = streams.find((r) => r.key === row.merchantKey && r.categoryId === row.categoryId)
+    byCategory.set(row.categoryId, [...(byCategory.get(row.categoryId) ?? []), { row, again, stream }])
+  }
+  return byCategory
 })

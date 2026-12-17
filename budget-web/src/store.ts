@@ -71,6 +71,27 @@ export interface Item {
   merchantKey: string
 }
 export type ItemDraft = Omit<Item, 'id'> & { id?: number }
+/**
+ * Een bezuinigingsplan: een variant van het budget. Het zegt alleen wat er anders wordt: welke vaste
+ * bedragen stoppen of lager worden, en welk wisselend bedrag een categorie krijgt. Het budget zelf
+ * verandert pas als het plan wordt doorgevoerd.
+ */
+export interface SavingPlan {
+  id: number
+  name: string
+  /** Per vast bedrag: 0 = stoppen, anders het lagere bedrag per keer, in euro's. */
+  items: { itemId: number; amount: number }[]
+  categories: { categoryId: number; budget: number; period: 'M' | 'Y' }[]
+}
+/** Een vaste last waarmee gestopt is bij het doorvoeren van een plan; de app meldt het als er toch weer wordt afgeschreven. */
+export interface Stopped {
+  id: number
+  merchantKey: string
+  categoryId: number
+  name: string
+  amount: number
+  stoppedAt: string
+}
 export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number; account?: string }
 export interface Account {
   id: string
@@ -117,6 +138,8 @@ export interface State {
   mixed: Set<string>
   /** Wat de app als vaste last herkende, maar het volgens de gebruiker niet is. */
   notFixed: NotFixed[]
+  plans: SavingPlan[]
+  stopped: Stopped[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -144,6 +167,8 @@ interface Meta {
   items?: Item[]
   mixed: string[]
   notFixed?: NotFixed[]
+  plans?: SavingPlan[]
+  stopped?: Stopped[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -174,7 +199,7 @@ function parse(row: Row): Txn {
 let state: State = {
   status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], items: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<State>) {
@@ -193,7 +218,7 @@ export function useStore(): State {
 function metaPatch(meta: Meta): Partial<State> {
   return {
     accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules, items: meta.items ?? [],
-    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], plans: meta.plans ?? [], stopped: meta.stopped ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
 
@@ -310,6 +335,20 @@ export type BudgetChange = { id: number; budget: number | null; period: 'M' | 'Y
 export const saveItems = (items: ItemDraft[], budgets: BudgetChange[] = [], message = 'Opgeslagen.') =>
   change('/items', { items, budgets }, message)
 export const deleteItem = (id: number) => change(`/items/${id}`, undefined, 'Uit het budget gehaald.', 'DELETE')
+/** Maakt een plan (leeg, of een kopie van [copyOf]) of geeft een bestaand plan een andere naam. Geeft het plan terug, of `null` als het mislukte. */
+export async function savePlan(input: { id?: number; name: string; copyOf?: number }, message?: string): Promise<SavingPlan | null> {
+  const done = await change('/plans', input, message)
+  const name = input.name.trim().replace(/\s+/g, ' ').toLowerCase()
+  return done ? state.plans.find((p) => (input.id ? p.id === input.id : p.name.toLowerCase() === name)) ?? null : null
+}
+export const deletePlan = (plan: SavingPlan) => change(`/plans/${plan.id}`, undefined, `Plan ${plan.name} verwijderd.`, 'DELETE')
+export type PlanItemChange = { itemId: number; amount: number | null }
+export type PlanBudgetChange = { categoryId: number; budget: number | null; period: 'M' | 'Y' }
+/** Wat een plan anders doet dan het budget; zonder bedrag geldt weer wat in het budget staat. */
+export const changePlan = (id: number, items: PlanItemChange[], categories: PlanBudgetChange[] = [], message?: string) =>
+  change(`/plans/${id}/changes`, { items, categories }, message)
+export const applyPlan = (plan: SavingPlan) => change(`/plans/${plan.id}/apply`, {}, `Plan ${plan.name} doorgevoerd in het budget.`)
+export const unwatch = (id: number) => change(`/stopped/${id}`, undefined, 'De app volgt dit niet meer.', 'DELETE')
 export const updateAccount = (id: string, label: string, included: boolean) => change(`/accounts/${id}`, { label, included })
 export const saveSettings = (values: Partial<Settings>) => change('/settings', values)
 
@@ -533,6 +572,59 @@ export function isFixed(s: State, c: Category): boolean {
 export function planned(s: State, c: Category, ym: string): number {
   if (c.kind === 'EXCLUDED') return 0
   return Math.round(((c.budget ?? 0) * 100) / (c.period === 'Y' ? 12 : 1)) + dueCents(s, c.id, ym)
+}
+
+// ---------------------------------------------------------------- bezuinigingsplannen
+
+let viewsOf = -1
+const views = new Map<number, State>()
+/**
+ * Het budget zoals het met een plan zou zijn: gestopte vaste bedragen weg, verlaagde lager, en per
+ * categorie het wisselende bedrag van het plan. Alles wat over het budget rekent ([planned],
+ * [dueCents], [postsPerMonth]) werkt er gewoon op; de betalingen zijn die van [s].
+ */
+export function planView(s: State, plan: SavingPlan): State {
+  if (viewsOf !== s.rev) {
+    views.clear()
+    viewsOf = s.rev
+  }
+  let view = views.get(plan.id)
+  if (!view) {
+    const amounts = new Map(plan.items.map((i) => [i.itemId, i.amount]))
+    const budgets = new Map(plan.categories.map((c) => [c.categoryId, c]))
+    const items = s.items.flatMap((item) => {
+      const amount = amounts.get(item.id)
+      return amount === undefined ? [item] : amount <= 0 ? [] : [{ ...item, amount }]
+    })
+    const categories = s.categories.map((c) => {
+      const own = budgets.get(c.id)
+      return own ? { ...c, budget: own.budget > 0 ? own.budget : null, period: own.period } : c
+    })
+    // Een eigen nummer, zodat afgeleide lijsten van het plan niet door die van het budget heen lopen.
+    view = { ...s, items, categories, rev: s.rev + 1 / (plan.id + 1) }
+    views.set(plan.id, view)
+  }
+  return view
+}
+
+/** Wat er in [months] samen aan uitgaven begroot is, in centen. */
+export function plannedOut(s: State, months: string[]): number {
+  let total = 0
+  for (const c of s.categories) if (c.kind === 'EXPENSE') for (const ym of months) total += planned(s, c, ym)
+  return total
+}
+
+/** Wat een plan verandert, in aantallen: hoeveel vaste bedragen stoppen, hoeveel lager worden en hoeveel categorieën een ander wisselend bedrag krijgen. */
+export function planCounts(s: State, plan: SavingPlan) {
+  // Wat inmiddels uit het budget is, of er nu net zo in staat als in het plan, is geen verandering meer.
+  const amounts = new Map(s.items.map((item) => [item.id, item.amount]))
+  const items = plan.items.filter((i) => amounts.has(i.itemId) && amounts.get(i.itemId) !== i.amount)
+  const own = categoryMap(s)
+  const categories = plan.categories.filter((c) => {
+    const category = own.get(c.categoryId)
+    return !!category && ((category.budget ?? 0) !== c.budget || (c.budget > 0 && category.period !== c.period))
+  })
+  return { stopped: items.filter((i) => i.amount <= 0).length, lowered: items.filter((i) => i.amount > 0).length, categories: categories.length }
 }
 
 // ---------------------------------------------------------------- zoeken en regels

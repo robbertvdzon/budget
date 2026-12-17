@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { setNotFixed, useStore } from '../store'
 import { dismissStream, inBudget, putInBudget, TakeOver } from './Items'
-import { everyText, perMonth, recurring, skipLabel, skippedRecurring, type Recurring } from '../recurring'
+import { everyText, perMonth, recurring, skipLabel, skippedRecurring, stoppedOf, type Recurring } from '../recurring'
 import { day, euro, euroExact, plural, today } from '../format'
 import { CategoryBadge, Empty, Icon } from '../ui'
 
@@ -21,7 +21,7 @@ export function Fixed() {
   const shown = view === 'rare' ? all.filter((r) => r.every > 1) : all
   const total = all.reduce((sum, r) => sum + perMonth(r), 0)
   const rare = all.filter((r) => r.every > 1)
-  const missing = all.filter((r) => !inBudget(s, r)).length
+  const missing = all.filter((r) => !inBudget(s, r) && !stoppedOf(s, r)).length
   // Wat niet elke maand komt, verrast het meest: laat zien wat er de komende weken aankomt.
   const now = today()
   const soonLimit = new Date(Date.now() + 45 * 86_400_000).toISOString().slice(0, 10)
@@ -125,7 +125,10 @@ export function RecurringRow({ r, category = false, dismiss = false, onBudget }:
   const parts = [everyText(r.every)]
   if (r.varying) parts.push('wisselend bedrag')
   if (r.every > 1) parts.push(`weer rond ${day(r.next)}`)
+  // Waarmee bij een bezuinigingsplan gestopt is, hoort niet meer in het budget; de reeks staat er tot de betalingen ophouden.
+  const stopped = onBudget ? stoppedOf(s, r) : undefined
   if (budgeted) parts.push('in het budget')
+  if (stopped) parts.push(`gestopt op ${day(stopped.stoppedAt)}`)
   const row = (
     <a className={dismiss ? 'row-button row-grow' : 'row row-button'} href={`#/betalingen?t=${encodeURIComponent(r.key)}&c=${r.categoryId}`}>
       {badge && <CategoryBadge category={badge} />}
@@ -143,7 +146,7 @@ export function RecurringRow({ r, category = false, dismiss = false, onBudget }:
   return (
     <div className="row fixed-row">
       {row}
-      {onBudget && !budgeted && (
+      {onBudget && !budgeted && !stopped && (
         <button className="button button-small" disabled={s.busy > 0} aria-label={`Zet ${fullName(r)} in het budget`} onClick={() => putInBudget(s, r, onBudget)}>
           <span className="wide-only">Zet in het budget</span><span className="phone-only">+ Budget</span>
         </button>

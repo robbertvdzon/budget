@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetedStreams, detect, fixedLines, isSkipped, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring } from './recurring'
+import { budgetedStreams, detect, fixedLines, isSkipped, perMonth, plusMonths, recurring, recurringIncome, skippedRecurring, unbudgeted, watched } from './recurring'
 import type { Category, Item, NotFixed, State, Txn } from './store'
 
 let next = 1
@@ -123,7 +123,7 @@ describe('vaste inkomsten en het budget ernaast', () => {
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [category(1, 'EXPENSE'), category(2, 'INCOME')], rules: [], items, mixed: new Set(),
     settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed, plans: [], stopped: [],
   })
   /** Wat er binnenkomt: dezelfde reeks, maar dan bijgeschreven in de inkomstencategorie. */
   const income = (key: string, start: string, every: number, times: number, euros: number) =>
@@ -169,5 +169,15 @@ describe('vaste inkomsten en het budget ernaast', () => {
     const s = state(txns, [item(1, 1, 'KRANT', 183, 1), item(2, 1, 'HYPOTHEEK', 300, 1)])
     expect((fixedLines(s).get(1) ?? []).filter((l) => l.item && l.stream)).toEqual([])
     expect((fixedLines(s).get(1) ?? []).filter((l) => !l.item).map((l) => l.stream!.key)).toEqual(['HYPOTHEEK', 'KRANT'])
+  })
+
+  it('houdt bij waarmee gestopt is en of er daarna toch weer is afgeschreven', () => {
+    const stop = (id: number, merchantKey: string, stoppedAt: string) => ({ id, merchantKey, categoryId: 1, name: merchantKey, amount: 10, stoppedAt })
+    const s = { ...state(txns), stopped: [stop(1, 'KRANT', '2026-10-01'), stop(2, 'HYPOTHEEK', '2026-12-01')] }
+    // Waarmee gestopt is, hoeft niet meer in het budget.
+    expect(unbudgeted(s).map((r) => r.key)).toEqual(['WERKGEVER', 'UITKERING'])
+    const rows = (watched(s).get(1) ?? []).map((w) => [w.row.merchantKey, w.again?.date ?? null, w.stream?.key ?? null])
+    // De krant schreef op 24 december nog af, na de dag van stoppen; de hypotheek voor het laatst op 27 november.
+    expect(rows).toEqual([['KRANT', '2026-12-24', 'KRANT'], ['HYPOTHEEK', null, 'HYPOTHEEK']])
   })
 })

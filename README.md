@@ -73,6 +73,13 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   bedrag in een bepaalde maand (vakantiegeld), iets eenmaligs (een teruggave van de belasting) en
   een wisselend bedrag (omzet). Bovenaan Budgetten staat *Komen we uit?*: inkomsten min uitgaven
   over de komende twaalf maanden, per maand of per jaar. Meldingen gaan alleen over uitgaven.
+- **Bezuinigingsplannen** zijn varianten van het budget (bovenaan Budgetten, *+ Plan*). In een plan
+  zet je een vaste last op stoppen, tik je een bedrag aan om het te verlagen, of geef je een
+  categorie een lager wisselend bedrag; per categorie staat erbij hoeveel dat per maand scheelt
+  en bovenaan of je dan uitkomt. Het budget zelf verandert pas met *Doorvoeren*. Het
+  jaaroverzicht zet het budget en alle plannen naast elkaar, per maand en per jaar. Na het
+  doorvoeren houdt de app in de gaten waarmee gestopt is: schrijft de tegenpartij toch weer af,
+  dan komt er een melding, en in de categorie staat het onder *Gestopt*.
 - **Vast of wisselend**: een categorie telt als vaste lasten als wat er vast in het budget staat
   minstens zo groot is als het wisselende bedrag, of als je dat zelf zo instelt. Het overzicht
   houdt de twee uit elkaar: het grote getal is wat er in de wisselende budgetten nog te besteden
@@ -81,6 +88,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   waarschuwingsgrens (standaard 80%), bij overschrijding, en als de app een aantal betalingen
   niet kan indelen. Bij vaste lasten is "bijna op" geen nieuws; daar komt alleen een bericht als
   het meer wordt dan begroot. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
+  Ook een afschrijving van iets waarmee je via een bezuinigingsplan gestopt bent, geeft een bericht.
   Een melding over een budget opent de categorie op de maand waar ze over gaat.
 
 ## Opbouw

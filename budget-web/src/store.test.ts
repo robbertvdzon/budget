@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { averages, deriveRules, describeRule, fullMonths, holdings, isFixed, itemDue, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
+import { averages, deriveRules, describeRule, fullMonths, holdings, isFixed, itemDue, monthBudget, plan, planCounts, planMove, planned, plannedOut, planView, postsPerMonth, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -56,7 +56,7 @@ describe('indelen: alleen wat de app niet herkent', () => {
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories, rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null): Txn => ({ ...txn(detail, cents, key), name: key, src, cat })
 
@@ -109,7 +109,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
     ],
     categories: [], rules, items: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
 
@@ -220,7 +220,7 @@ describe('posten in het budget', () => {
   let rev = 500
   const state = (categories: Category[], items: Item[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], items, mixed: new Set(),
-    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
   })
 
   it('weet in welke maanden een post valt', () => {
@@ -257,6 +257,33 @@ describe('posten in het budget', () => {
     expect([yearBudget(s, trips, '2026'), yearBudget(s, trips, '2027'), monthBudget(s, trips, '2026-07')]).toEqual([320000, 170000, 0])
     expect([planned(s, trips, '2026-06'), planned(s, trips, '2026-07')]).toEqual([10000, 210000])
   })
+
+  it('rekent een bezuinigingsplan door zonder het budget te veranderen', () => {
+    const subscriptions = category(1, 48, 'M')
+    const groceries = category(2, 700, 'M')
+    const items = [item(1, 1, 38, 1, '2026-01'), item(2, 1, 34, 1, '2026-01'), item(3, 1, 183, 3, '2026-02')]
+    const s = state([subscriptions, groceries], items)
+    const year = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)
+    // Stoppen met het eerste bedrag, het tweede verlagen, en op boodschappen 50 euro minder.
+    const saving = { id: 7, name: 'Voorzichtig', items: [{ itemId: 1, amount: 0 }, { itemId: 2, amount: 25 }], categories: [{ categoryId: 2, budget: 650, period: 'M' as const }] }
+    const view = planView(s, saving)
+    expect(planned(view, view.categories[0], '2026-01')).toBe(4800 + 2500)
+    expect(planned(view, view.categories[0], '2026-02')).toBe(4800 + 2500 + 18300)
+    expect(planned(view, view.categories[1], '2026-01')).toBe(65000)
+    expect(plannedOut(s, year) - plannedOut(view, year)).toBe((3800 + 900 + 5000) * 12)
+    expect(postsPerMonth(view, 1)).toBe(2500 + 6100)
+    // Het budget zelf is niet veranderd, en een tweede plan loopt er niet doorheen.
+    expect(planned(s, subscriptions, '2026-01')).toBe(4800 + 3800 + 3400)
+    const other = planView(s, { id: 8, name: 'Stevig', items: [{ itemId: 3, amount: 0 }], categories: [{ categoryId: 1, budget: 0, period: 'M' as const }] })
+    expect(planned(other, other.categories[0], '2026-02')).toBe(3800 + 3400)
+    expect(planned(view, view.categories[0], '2026-02')).toBe(4800 + 2500 + 18300)
+    expect(planView(s, saving)).toBe(view)
+    // Een bedrag dat inmiddels uit het budget is, telt niet meer mee in wat het plan verandert.
+    expect(planCounts(s, { ...saving, items: [...saving.items, { itemId: 99, amount: 0 }] })).toEqual({ stopped: 1, lowered: 1, categories: 1 })
+    // Net zo min als wat er in het budget inmiddels net zo staat als in het plan.
+    const same = { ...saving, items: [{ itemId: 3, amount: 183 }], categories: [{ categoryId: 1, budget: 48, period: 'M' as const }] }
+    expect(planCounts(s, same)).toEqual({ stopped: 0, lowered: 0, categories: 0 })
+  })
 })
 
 describe('twaalf maanden van een categorie', () => {
@@ -274,7 +301,7 @@ describe('twaalf maanden van een categorie', () => {
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [], rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
   })
   const s = state([
     at('2025-11-21', -5000), at('2025-12-05', -9900), at('2026-01-10', -30000), at('2026-06-10', -3000), at('2026-06-20', 500),
