@@ -63,8 +63,14 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   hebben een ritme (eenmalig, elke maand, elk kwartaal, halfjaar of jaar) en een eerste maand, en
   tellen mee in de maand waarin ze vallen. Het scherm Budgetten toont per categorie één regel,
   met een bereik en een gemiddelde als de maanden verschillen, gerekend over de komende twaalf
-  maanden. Opengeklapt staan de vaste bedragen in één lijst met twee kolommen: wat er in
-  werkelijkheid betaald wordt en wat er in het budget staat. Daaronder staat wat de app herkent
+  maanden. Opengeklapt staan de vaste bedragen in twee groepen, *Vast, elke maand* en *Vast, niet
+  elke maand*, elk met twee kolommen (wat er in werkelijkheid betaald wordt en wat er in het
+  budget staat) en een eigen som per maand. Wat niet elke maand komt, heeft een label met het
+  ritme (kwartaal, halfjaar, jaar, eenmalig), de maanden waarin het valt en wat het per maand is.
+  Boven de lijst staat waar het gemiddelde uit bestaat: elke maand, periodiek en wisselend. Rekent
+  het budget met veel meer dan er aan een tegenpartij betaald is (een jaarbedrag dat op *elke
+  maand* staat), dan staat dat erbij, met *Zet op elk jaar in …* als één betaling bij het bedrag
+  past. Daaronder staat wat de app herkent
   maar nog niet begroot is (*Zet in het budget*, of *Geen vaste last*). Het wisselende bedrag gaat
   bij overnemen evenveel omlaag, zodat niets dubbel telt. Een bedrag dat na een prijswijziging
   niet meer klopt, is met één tik gelijk te zetten; bij een bedrag dat niet meer wordt

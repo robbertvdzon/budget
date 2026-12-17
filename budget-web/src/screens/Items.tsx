@@ -23,6 +23,16 @@ export function itemWhen(item: Pick<Item, 'every' | 'start'>): string {
   return `${everyText(item.every)} (${months.map((m) => monthShort(monthOf(m))).join(', ')})`
 }
 
+/** Het ritme van een bedrag dat niet elke maand komt, als kort label. */
+export const rhythmLabel = (every: number) => (every === 0 ? 'eenmalig' : every === 3 ? 'kwartaal' : every === 6 ? 'halfjaar' : 'jaar')
+/** In welke maanden een bedrag valt dat niet elke maand komt: "mrt, jun, sep, dec", "januari" of "juli 2027". */
+export function itemMonths(item: Pick<Item, 'every' | 'start'>): string {
+  if (item.every === 0) return monthName(item.start)
+  const first = Number(item.start.slice(5, 7)) - 1
+  if (item.every === 12) return monthName(monthOf(first), false)
+  return Array.from({ length: 12 / item.every }, (_, i) => (first + i * item.every) % 12).sort((a, b) => a - b).map((m) => monthShort(monthOf(m))).join(', ')
+}
+
 /** Een tegenpartij uit de betalingen waarvoor een nieuw vast bedrag wordt gemaakt: het venster is er al mee ingevuld. */
 export interface Preset {
   merchantKey: string
@@ -192,6 +202,10 @@ export function ItemEditor({ s, item, categoryId, month, every: initialEvery = 0
     </Sheet>
   )
 }
+
+/** Een bedrag dat te vaak in het budget stond, komt voortaan eens per jaar, in de maand waarin het werd betaald. */
+export const makeYearly = (item: Item, ym: string) =>
+  saveItems([{ ...item, every: 12, start: ym }], [], `${item.name} staat nu op elk jaar in ${monthName(ym, false)}.`)
 
 /** Staat deze herkende vaste last al in het budget? Dezelfde koppeling als de lijst "Vast" bij een categorie. */
 export const inBudget = (s: State, r: Recurring): boolean => budgetedStreams(s).has(r.id)

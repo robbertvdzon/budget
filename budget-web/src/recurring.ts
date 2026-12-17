@@ -355,7 +355,15 @@ export interface FixedLine {
   together?: Recurring
   /** Zonder eigen reeks: de laatste betaling in een maand waarin dit bedrag valt, het dichtst bij het bedrag (centen, positief). */
   paid?: { date: string; cents: number }
+  /** Het budget rekent met veel meer dan er betaald is: waarschijnlijk klopt het ritme niet. */
+  mismatch?: Mismatch
 }
+/**
+ * Wat er sinds [since] betaald is tegenover waar het budget over die tijd mee rekent, in centen.
+ * [whole]: het gaat over de laatste twaalf maanden. [yearly]: de maand van de ene betaling die bij
+ * het bedrag past; dan is het vrijwel zeker een jaarbedrag in die maand.
+ */
+export interface Mismatch { paid: number; expected: number; since: string; whole: boolean; yearly?: string }
 
 /** Past dit herkende bedrag bij het bedrag in het budget? Binnen [slack] is het hetzelfde bedrag, eventueel na een prijswijziging. */
 const near = (item: Item, r: Recurring, slack: number) => Math.abs(item.amount * 100 - r.cents) <= Math.max(item.amount * 100, r.cents) * slack
@@ -421,6 +429,7 @@ export const fixedLines = derived((s: State) => {
     let lastPaid: string | undefined
     let stopped = false
     let paid: FixedLine['paid']
+    let mismatch: Mismatch | undefined
     if (item.merchantKey) {
       const income = categories.get(item.categoryId)?.kind === 'INCOME'
       const own = (byMerchant(s).get(item.merchantKey) ?? []).filter((t) => t.cat === item.categoryId && included.has(t.acc) && (income ? t.cents > 0 : t.cents < 0))
@@ -438,10 +447,25 @@ export const fixedLines = derived((s: State) => {
         const best = mine.filter((t) => t.ym === latest).sort((a, b) => off(a) - off(b))[0]
         if (best) paid = { date: best.date, cents: Math.abs(best.cents) }
       }
+      // Een jaarbedrag dat op "elke maand" staat, telt twaalf keer mee. Dat valt op doordat er over
+      // dezelfde tijd veel minder betaald is dan waar het budget mee rekent.
+      if (item.every > 0 && own.length > 0 && !stopped) {
+        const first = own.reduce((date, t) => (t.date < date ? t.date : date), own[0].date)
+        const yearAgo = plusMonths(until, -12)
+        const since = first > yearAgo ? first : yearAgo
+        const times = 1 + Math.floor((dayNumber(until) - dayNumber(since)) / (item.every * 30.5))
+        const expected = Math.round(times * item.amount * 100)
+        const recent = own.filter((t) => t.date >= since)
+        const sum = recent.reduce((total, t) => total + Math.abs(t.cents), 0)
+        if (times >= 3 && sum < expected * 0.5) {
+          const close = recent.filter((t) => Math.abs(Math.abs(t.cents) - item.amount * 100) <= item.amount * 15)
+          mismatch = { paid: sum, expected, since, whole: since === yearAgo, yearly: close.length === 1 ? close[0].ym : undefined }
+        }
+      }
     }
     const shared = together.get(item.id)
     if (shared) taken.add(shared.id)
-    add(item.categoryId, shared ? { item, lastPaid, stopped: false, together: shared, paid } : { item, lastPaid, stopped, paid })
+    add(item.categoryId, shared ? { item, lastPaid, stopped: false, together: shared, paid } : { item, lastPaid, stopped, paid, mismatch })
   }
   for (const r of streams) if (!taken.has(r.id)) add(r.categoryId, { stream: r, stopped: false })
   return byCategory

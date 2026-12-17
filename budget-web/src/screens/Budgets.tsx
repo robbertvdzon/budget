@@ -4,7 +4,7 @@ import {
   type Category, type Item, type State,
 } from '../store'
 import { everyText, fixedLines, looseByCategory, perMonth, stoppedOf, unbudgeted, watched, type FixedLine, type Loose } from '../recurring'
-import { dismissStream, followPrice, ItemEditor, itemWhen, putInBudget, TakeOver, type Preset } from './Items'
+import { dismissStream, followPrice, ItemEditor, itemMonths, makeYearly, putInBudget, rhythmLabel, TakeOver, type Preset } from './Items'
 import { addMonths, count, day, euro, monthName, monthShort, monthSpan, parseEuro, plural, roundUp, today } from '../format'
 import { CategoryBadge, Icon, landingPlace, PageHeader, Sheet, useRoute } from '../ui'
 import { balance, comingMonths, entryOf, opened, planOf, unsaved, type Entry } from './budgetParts'
@@ -291,11 +291,27 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
       payments: each ? l.payments : undefined, perPayment: l.yearly,
     })
   }
+  // Waar het gemiddelde per maand uit bestaat: wat elke maand vast komt, wat in sommige maanden valt en het wisselende bedrag.
+  const build = [
+    { cents: items.filter((item) => item.every === 1).reduce((sum, item) => sum + spread(item, ahead), 0), label: 'elke maand' },
+    { cents: items.filter((item) => item.every !== 1).reduce((sum, item) => sum + spread(item, ahead), 0), label: 'periodiek' },
+    { cents: plan.yearly ? plan.variable / 12 : plan.variable, label: 'wisselend' },
+  ].filter((part) => part.cents >= 50)
+  // Als opsomming, niet als som: elk deel is afgerond zoals het eronder staat, en samen kan dat een euro schelen.
+  const even = build.every((part) => part.label !== 'periodiek') && !plan.yearly
+  const pieces = build.map((part) => `${euro(part.cents)} ${part.label}`)
+  const summary = build.length > 1 && (
+    <>
+      <strong>{even ? '' : 'Gemiddeld '}{euro(plan.total / 12)}</strong> per maand: {pieces.slice(0, -1).join(', ')} en {pieces.at(-1)}.
+    </>
+  )
+  const strip = !plan.yearly && plan.min !== plan.max
   return (
     <div className="budget-open">
       {category.description && <p className="muted small">{category.description}</p>}
-      {!plan.yearly && plan.min !== plan.max && <MonthStrip s={s} categoryId={category.id} ahead={ahead} values={plan.values} typical={plan.typical} />}
-      {!unknown && <FixedList s={s} categoryId={category.id} income={income} items={items} lines={lines} ahead={ahead} onEdit={onEdit} onTakeOver={onTakeOver} />}
+      {strip && <MonthStrip s={s} categoryId={category.id} ahead={ahead} values={plan.values} typical={plan.typical} summary={summary} />}
+      {!strip && summary && <p className="strip-readout">{summary}</p>}
+      {!unknown && <FixedList s={s} categoryId={category.id} income={income} lines={lines} ahead={ahead} onEdit={onEdit} onTakeOver={onTakeOver} />}
       <section className="budget-group">
         <h3><span>Wisselend</span></h3>
         <div className="budget-var">
@@ -389,42 +405,65 @@ function BudgetOpen({ s, category, entry, ahead, plan, items, lines, usualSpent,
 }
 
 const centsOf = (item: Item) => Math.round(item.amount * 100)
+/** Wat een vast bedrag de komende twaalf maanden gemiddeld per maand kost, in centen; iets eenmaligs telt mee als het in die maanden valt. */
+const spread = (item: Item, ahead: string[]) => (centsOf(item) * ahead.filter((ym) => itemDue(item, ym)).length) / 12
 
 /**
  * De vaste bedragen van een categorie in één lijst, met twee kolommen: wat er in werkelijkheid betaald
  * wordt en wat er in het budget staat. Zo zie je wat nog niet begroot is (overnemen met één tik) en
  * wat wel begroot is maar niet meer wordt afgeschreven.
  */
-function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeOver }: {
-  s: State; categoryId: number; income: boolean; items: Item[]; lines: FixedLine[]; ahead: string[]
+function FixedList({ s, categoryId, income, lines, ahead, onEdit, onTakeOver }: {
+  s: State; categoryId: number; income: boolean; lines: FixedLine[]; ahead: string[]
   onEdit: (item: Item | undefined, every: number) => void
   onTakeOver: (only?: string) => void
 }) {
   const perMonthOf = (line: FixedLine) => (line.item ? centsOf(line.item) / line.item.every : perMonth(line.stream!))
   const regular = lines.filter((l) => l.item && l.item.every > 0).sort((a, b) => perMonthOf(b) - perMonthOf(a))
   const once = lines.filter((l) => l.item?.every === 0).sort((a, b) => a.item!.start.localeCompare(b.item!.start))
+  // Twee groepen, elk met een eigen som: wat elke maand komt, en wat in sommige maanden valt.
+  const monthly = regular.filter((l) => l.item!.every === 1)
+  const periodic = [...regular.filter((l) => l.item!.every > 1), ...once]
   // Waarmee bij het doorvoeren van een plan gestopt is, staat apart: dat hoort niet meer in het budget.
   const fresh = lines.filter((l) => !l.item && !stoppedOf(s, l.stream!)).sort((a, b) => perMonthOf(b) - perMonthOf(a))
   const gone = watched(s).get(categoryId) ?? []
-  const paidTotal = lines.reduce((sum, l) => sum + (l.stream ? perMonth(l.stream) : l.item && l.paid ? l.paid.cents / l.item.every : 0), 0)
-  // In het budget: alles wat de komende twaalf maanden valt, uitgesmeerd per maand; iets eenmaligs telt dus mee.
-  const budgetTotal = items.reduce((sum, item) => sum + centsOf(item) * ahead.filter((ym) => itemDue(item, ym)).length, 0) / 12
   const paidWord = income ? 'ontvangen' : 'betaald'
   const thisYear = today().slice(0, 4)
+  const cols = <span className="fx-cols"><span>{paidWord}</span><span>budget</span></span>
+  // De som van een groep, per maand: wat er betaald wordt en wat er de komende twaalf maanden in het budget valt.
+  const total = (label: string, list: FixedLine[]) => {
+    const paid = list.reduce((sum, l) => sum + (l.stream ? perMonth(l.stream) : l.item && l.item.every > 0 && l.paid ? l.paid.cents / l.item.every : 0), 0)
+    return (
+      <div className="fx-row fx-total">
+        <span className="fx-main">
+          <span className="fx-name">{label}</span>
+          <span className="fx-num">{paid > 0 ? euro(paid) : '–'}</span>
+          <span className="fx-num">{euro(list.reduce((sum, l) => sum + spread(l.item!, ahead), 0))}</span>
+        </span>
+      </div>
+    )
+  }
 
   const line = (l: FixedLine) => {
     const { item, stream } = l
     const last = stream?.last ?? l.paid?.date ?? l.lastPaid
-    const parts = [item ? itemWhen(item) : everyText(stream!.every)]
-    if (stream && !item) parts.push(`${count(stream.count)} keer`)
+    // Bij een bedrag in het budget zegt de groep al of het elke maand komt; wat niet elke maand komt, toont zijn maanden.
+    const parts = item ? (item.every === 1 ? [] : [itemMonths(item)]) : [everyText(stream!.every), `${count(stream!.count)} keer`]
     if (last && !l.stopped) parts.push(`laatst ${day(last)}`)
+    const perMonthToo = item && item.every !== 1 ? spread(item, ahead) : 0
     const changed = item && stream && !stream.varying && Math.abs(stream.cents - centsOf(item)) >= Math.max(100, centsOf(item) * 0.02)
+    const wrong = item && !l.stopped ? l.mismatch : undefined
     const body = (
       <>
-        <span className="fx-name">{item ? item.name : <>{stream!.name}{stream!.label && <span className="fixed-label"> · {stream!.label}</span>}</>}</span>
+        <span className="fx-name">
+          {item ? <>{item.name}{item.every !== 1 && <span className="fx-chip">{rhythmLabel(item.every)}</span>}</>
+            : <>{stream!.name}{stream!.label && <span className="fixed-label"> · {stream!.label}</span>}</>}
+        </span>
         <span className={`fx-num${stream || l.paid ? '' : ' is-none'}`}>{stream ? `${stream.varying ? '± ' : ''}${euro(stream.cents)}` : l.paid ? euro(l.paid.cents) : '–'}</span>
         <span className={`fx-num${item ? '' : ' is-none'}`}>{item ? euro(centsOf(item)) : '–'}</span>
-        <small>{parts.join(' · ')}</small>
+        {(parts.length > 0 || perMonthToo > 0) && (
+          <small><span>{parts.join(' · ')}</span>{perMonthToo > 0 && <span className="fx-per">{euro(perMonthToo)} per maand</span>}</small>
+        )}
       </>
     )
     return (
@@ -444,6 +483,20 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
             <button className="link" disabled={s.busy > 0} onClick={() => void followPrice(item, stream)}>Zet het budget op {euro(stream.cents)}</button>
           </span>
         )}
+        {wrong && item && (
+          <span className="fx-actions">
+            <small className="state-warn">
+              <Icon name="warn" size={14} />
+              <span>
+                {wrong.whole ? 'In de laatste 12 maanden' : `Sinds ${monthName(wrong.since.slice(0, 7), wrong.since.slice(0, 4) !== thisYear)}`}
+                {income ? ` kwam hier ${euro(wrong.paid)} binnen` : ` ging hier ${euro(wrong.paid)} heen`}; het budget rekent over die tijd met {euro(wrong.expected)}.
+              </span>
+            </small>
+            {wrong.yearly
+              ? <button className="link" disabled={s.busy > 0} onClick={() => void makeYearly(item, wrong.yearly!)}>Zet op elk jaar in {monthName(wrong.yearly, false)}</button>
+              : <button className="link" onClick={() => onEdit(item, item.every)}>Pas het ritme aan</button>}
+          </span>
+        )}
         {!item && stream && (
           <span className="fx-actions">
             <button className="link" disabled={s.busy > 0} onClick={() => putInBudget(s, stream, onTakeOver)}>+ Zet in het budget</button>
@@ -456,16 +509,19 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
 
   return (
     <section className="budget-group">
-      <h3><span>Vast</span>{lines.length > 0 && <span className="fx-cols"><span>{paidWord}</span><span>budget</span></span>}</h3>
+      {monthly.length === 0 && periodic.length === 0 && <h3><span>Vast</span>{lines.length > 0 && cols}</h3>}
       {lines.length === 0 && gone.length === 0 && (
         <p className="muted small">
           {income ? 'Bijvoorbeeld salaris, vakantiegeld in mei of een teruggave van de belasting. Je kiest zelf de maand.'
             : 'Bijvoorbeeld de huur, een jaarpremie of een vakantie. Je kiest zelf de maand.'}
         </p>
       )}
-      {regular.map(line)}
-      {once.length > 0 && <div className="fx-sub"><span>Eenmalig</span></div>}
-      {once.map(line)}
+      {monthly.length > 0 && <h3><span>Vast, elke maand</span>{cols}</h3>}
+      {monthly.map(line)}
+      {monthly.length > 0 && monthly.length + periodic.length > 1 && total('Samen, per maand', monthly)}
+      {periodic.length > 0 && <h3 className={monthly.length > 0 ? 'fx-next' : undefined}><span>Vast, niet elke maand</span>{cols}</h3>}
+      {periodic.map(line)}
+      {periodic.length > 0 && monthly.length + periodic.length > 1 && total('Samen, gemiddeld per maand', periodic)}
       {fresh.length > 0 && (
         <div className="fx-sub">
           <span>Nog niet in het budget</span>
@@ -489,15 +545,6 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
           </span>
         </div>
       ))}
-      {lines.length > 1 && (
-        <div className="fx-row fx-total">
-          <span className="fx-main">
-            <span className="fx-name">Samen, per maand</span>
-            <span className="fx-num">{paidTotal > 0 ? euro(paidTotal) : '–'}</span>
-            <span className="fx-num">{euro(budgetTotal)}</span>
-          </span>
-        </div>
-      )}
       <div className="fx-add">
         <button className="link" onClick={() => onEdit(undefined, 1)}>+ Vast bedrag</button>
         <button className="link" onClick={() => onEdit(undefined, 0)}>+ Eenmalig bedrag</button>
@@ -510,7 +557,11 @@ function FixedList({ s, categoryId, income, items, lines, ahead, onEdit, onTakeO
  * De komende twaalf maanden van één categorie. Eén reeks, dus één kleur; een maand die duurder is
  * dan een gewone maand is voller gekleurd. Aanwijzen of aantikken toont het bedrag en wat er dan valt.
  */
-function MonthStrip({ s, categoryId, ahead, values, typical }: { s: State; categoryId: number; ahead: string[]; values: number[]; typical: number }) {
+function MonthStrip({ s, categoryId, ahead, values, typical, summary }: {
+  s: State; categoryId: number; ahead: string[]; values: number[]; typical: number
+  /** Waar het gemiddelde per maand uit bestaat; staat er zolang er geen maand is aangewezen. */
+  summary?: ReactNode
+}) {
   const [shown, setShown] = useState<string | null>(null)
   const scale = Math.max(...values, 1)
   const index = shown ? ahead.indexOf(shown) : -1
@@ -519,6 +570,8 @@ function MonthStrip({ s, categoryId, ahead, values, typical }: { s: State; categ
   if (shown && index >= 0) {
     const names = itemsDue(s, categoryId, shown).filter((item) => item.every !== 1).map((item) => item.name)
     readout = <><strong>{euro(values[index])}</strong> in {monthName(shown)}{names.length > 0 && ` · met ${names.join(', ')}`}</>
+  } else if (summary) {
+    readout = summary
   } else {
     const names = odd.map((m) => (odd.length <= 3 ? monthName(m.ym, false) : monthShort(m.ym)))
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} en ${names.at(-1)}` : names[0]

@@ -188,6 +188,15 @@ describe('vaste inkomsten en het budget ernaast', () => {
       expect(unbudgeted(split).map((r) => r.key)).not.toContain('KLUIS')
       // Staat er maar één van de twee in het budget, dan blijft de reeks van het totaal zichtbaar.
       expect(unbudgeted(state([...txns, ...kluis], [item(9, 1, 'KLUIS', 146, 12, '2026-11')])).map((r) => r.key)).toContain('KLUIS')
+      // Een jaarbedrag dat op "elke maand" staat: er is veel minder betaald dan waar het budget mee rekent.
+      // De ene betaling die bij het bedrag past, wijst de maand aan. Wie elke maand ongeveer zoveel betaalt, krijgt niets te zien.
+      const club = [pay('WEGENWACHT', '2026-01-07', 137), pay('WEGENWACHT', '2026-07-22', 60, 'BEA, Betaalpas')]
+      const wrong = fixedLines(state([...txns, ...club, ...extra], [item(11, 1, 'WEGENWACHT', 137, 1, '2026-12'), item(12, 1, 'SPORTSCHOOL', 40, 1)])).get(1)!
+      const yearly = wrong.find((l) => l.item?.id === 11)!.mismatch!
+      expect([yearly.paid, yearly.expected, yearly.since, yearly.whole, yearly.yearly]).toEqual([19700, 164400, '2026-01-07', false, '2026-01'])
+      expect(wrong.find((l) => l.item?.id === 12)!.mismatch).toBeUndefined()
+      // Staat het al op eens per jaar, dan klopt het.
+      expect(fixedLines(state([...txns, ...club], [item(11, 1, 'WEGENWACHT', 137, 12, '2026-01')])).get(1)!.find((l) => l.item?.id === 11)!.mismatch).toBeUndefined()
       // Hetzelfde bedrag in een andere categorie zegt niets over deze.
       expect(brief({ ...state([...txns, ...extra], [item(7, 2, 'SPORTSCHOOL', 40, 1)]) }, 1).map((row) => row[0])).toContain('SPORTSCHOOL')
     })
