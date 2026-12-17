@@ -123,7 +123,7 @@ describe('vaste inkomsten en het budget ernaast', () => {
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [category(1, 'EXPENSE'), category(2, 'INCOME')], rules: [], items, mixed: new Set(),
     settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed, plans: [], stopped: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed, plans: [], stopped: [], cardStatements: [],
   })
   /** Wat er binnenkomt: dezelfde reeks, maar dan bijgeschreven in de inkomstencategorie. */
   const income = (key: string, start: string, every: number, times: number, euros: number) =>

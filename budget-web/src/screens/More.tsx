@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { session } from '../api'
 import {
-  accountName, active, byMerchant, categoryMap, deleteRule, describeRule,
+  accountName, active, byMerchant, categoryMap, deleteRule, describeRule, importCards, isCard,
   reorderCategories, ruleMatches, saveRule, saveSettings, showToast, syncNow, updateAccount, useStore,
-  type Category, type Rule, type RuleDraft, type State,
+  type CardImport, type Category, type Rule, type RuleDraft, type State,
 } from '../store'
-import { ago, count, euroExact, parseEuro, plural } from '../format'
+import { ago, count, euroExact, monthName, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
 import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
 import { Budgets } from './Budgets'
@@ -38,7 +38,7 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
     { href: '#/meer/categorieen', icon: 'tag', title: 'Categorieën', sub: `${s.categories.length} categorieën` },
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
-    { href: '#/meer/rekeningen', icon: 'card', title: 'Rekeningen', sub: `${s.accounts.filter((a) => a.included).length} van ${s.accounts.length} tellen mee` },
+    { href: '#/meer/rekeningen', icon: 'card', title: 'Rekeningen', sub: `${s.accounts.filter((a) => a.included).length} van ${s.accounts.length} tellen mee · creditcardafschrift inlezen` },
   ]
   return (
     <div className="page">
@@ -452,7 +452,73 @@ function Accounts({ s }: { s: State }) {
       <div className="card list">
         {s.accounts.map((account) => <AccountRow key={account.id} s={s} account={account} count={s.txns.filter((t) => t.acc === account.id).length} />)}
       </div>
+      <CardStatements s={s} />
     </div>
+  )
+}
+
+/**
+ * Creditcardafschriften inlezen. De bank geeft alleen de afrekening per maand door; de losse
+ * aankopen staan op het afschrift dat je zelf bij de kaartmaatschappij downloadt.
+ */
+function CardStatements({ s }: { s: State }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [working, setWorking] = useState(0)
+  const [results, setResults] = useState<CardImport[]>([])
+  const read = async (files: File[]) => {
+    if (files.length === 0) return
+    setResults([])
+    setWorking(files.length)
+    await importCards(files, setResults)
+    setWorking(0)
+  }
+  const statements = [...s.cardStatements].sort((a, b) => b.date.localeCompare(a.date))
+  const dateOf = (date: string) => `${Number(date.slice(8, 10))} ${monthName(date.slice(0, 7))}`
+  return (
+    <section>
+      <h2 className="section-title">Creditcard</h2>
+      <div className="card stack">
+        <p className="muted small">
+          De bank geeft van een creditcard alleen de afrekening per maand door, niet de losse aankopen. Download daarom het afschrift
+          als pdf bij ICS en lees het hier in: dan staat elke aankoop bij Betalingen en valt hij in zijn eigen categorie. De afrekening
+          van dat afschrift op je bankrekening telt dan niet meer mee, anders zou alles dubbel tellen.
+        </p>
+        <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden
+          onChange={(event) => {
+            const files = [...(event.target.files ?? [])]
+            event.target.value = ''
+            void read(files)
+          }} />
+        <div className="button-row button-row-left">
+          <button className="button button-primary" disabled={working > 0 || s.busy > 0} onClick={() => input.current?.click()}>
+            {working > 0 ? `Bezig met inlezen (${results.length + 1} van ${working})…` : 'Afschriften kiezen'}
+          </button>
+        </div>
+        {results.length > 0 && (
+          <ul className="import-results">
+            {results.map((r, index) => (
+              <li key={index} className={r.ok ? '' : 'state-over'}>
+                <Icon name={r.ok ? 'check' : 'warn'} size={15} />
+                <span><strong>{r.file}</strong>{r.date && ` (afschrift van ${dateOf(r.date)})`}: {r.message}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {working === 0 && results.some((r) => r.added > 0) && (
+          <p className="small">
+            <a className="link" href="#/nakijken">Kijk bij Indelen</a> wat de app nog niet herkende; wat hij wel herkende staat al in de goede categorie.
+          </p>
+        )}
+        {statements.length > 0 && (
+          <p className="muted small">
+            Al ingelezen: {statements.slice(0, 6).map((st) => `${dateOf(st.date)} (${plural(st.lines, 'regel', 'regels')})`).join(', ')}
+            {statements.length > 6 && ` en ${plural(statements.length - 6, 'eerder afschrift', 'eerdere afschriften')}`}.
+            Hetzelfde afschrift nog eens inlezen voegt niets dubbel toe.
+          </p>
+        )}
+        <p className="muted small">Alleen afschriften van ICS (International Card Services), kies er gerust meer tegelijk.</p>
+      </div>
+    </section>
   )
 }
 
@@ -499,9 +565,9 @@ function AccountRow({ s, account, count }: { s: State; account: State['accounts'
           onBlur={() => label !== account.label && updateAccount(account.id, label, account.included)}
           onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()} />
         {account.name && <span className="row-sub">{account.name}</span>}
-        <span className="row-sub">{account.iban.replace(/(.{4})/g, '$1 ').trim()} · {plural(count, 'betaling', 'betalingen')}</span>
+        <span className="row-sub">{account.iban ? `${account.iban.replace(/(.{4})/g, '$1 ').trim()} · ` : ''}{plural(count, 'betaling', 'betalingen')}</span>
         {account.balance !== null && <span className="row-sub">Saldo {euroExact(Math.round(account.balance * 100))}</span>}
-        {account.included && (
+        {account.included && !isCard(account.id) && (
           <button className="link account-income" onClick={() => setPicking(true)}>
             {incomeCategory ? `Alles wat binnenkomt → ${incomeCategory.icon} ${incomeCategory.name}` : 'Geef alles wat hier binnenkomt één categorie'}
           </button>

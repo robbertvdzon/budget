@@ -552,6 +552,11 @@ button.fx-main:hover .fx-name, a.fx-main:hover .fx-name { text-decoration: under
 .fx-sub .link { text-transform: none; letter-spacing: 0; font-size: 13.5px; white-space: nowrap; }
 .fx-total { font-weight: 700; border-bottom: 0; }
 .fx-add { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 5px 0; }
+/* ---- creditcardafschriften inlezen ---- */
+.import-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.import-results li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
+.import-results li > svg { flex: none; margin-top: 3px; color: var(--good-text); }
+.import-results li.state-over > svg { color: inherit; }
 /* ---- bezuinigingsplannen ---- */
 .variants { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--surface-2); overflow-x: auto; scrollbar-width: none; }
 .variants::-webkit-scrollbar { display: none; }

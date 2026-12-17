@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { api, ApiError } from './api'
+import { api, ApiError, upload } from './api'
 import { addMonths, today } from './format'
 
 // ---------------------------------------------------------------- gegevens
@@ -83,6 +83,22 @@ export interface SavingPlan {
   items: { itemId: number; amount: number }[]
   categories: { categoryId: number; budget: number; period: 'M' | 'Y' }[]
 }
+/** Een creditcardafschrift dat is ingelezen. */
+export interface CardStatement {
+  /** De laatste vier cijfers van de kaart. */
+  card: string
+  date: string
+  lines: number
+}
+/** Wat er met één ingestuurd afschrift is gebeurd. */
+export interface CardImport {
+  file: string
+  ok: boolean
+  message: string
+  date: string | null
+  added: number
+  known: number
+}
 /** Een vaste last waarmee gestopt is bij het doorvoeren van een plan; de app meldt het als er toch weer wordt afgeschreven. */
 export interface Stopped {
   id: number
@@ -140,6 +156,7 @@ export interface State {
   notFixed: NotFixed[]
   plans: SavingPlan[]
   stopped: Stopped[]
+  cardStatements: CardStatement[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -169,6 +186,7 @@ interface Meta {
   notFixed?: NotFixed[]
   plans?: SavingPlan[]
   stopped?: Stopped[]
+  cardStatements?: CardStatement[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -199,7 +217,7 @@ function parse(row: Row): Txn {
 let state: State = {
   status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], items: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<State>) {
@@ -218,7 +236,7 @@ export function useStore(): State {
 function metaPatch(meta: Meta): Partial<State> {
   return {
     accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules, items: meta.items ?? [],
-    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], plans: meta.plans ?? [], stopped: meta.stopped ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], plans: meta.plans ?? [], stopped: meta.stopped ?? [], cardStatements: meta.cardStatements ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
 
@@ -349,6 +367,35 @@ export const changePlan = (id: number, items: PlanItemChange[], categories: Plan
   change(`/plans/${id}/changes`, { items, categories }, message)
 export const applyPlan = (plan: SavingPlan) => change(`/plans/${plan.id}/apply`, {}, `Plan ${plan.name} doorgevoerd in het budget.`)
 export const unwatch = (id: number) => change(`/stopped/${id}`, undefined, 'De app volgt dit niet meer.', 'DELETE')
+/** Zo begint het nummer van een rekening die een ingelezen creditcard is. */
+export const isCard = (accountId: string) => accountId.startsWith('cc-')
+const MAX_UPLOAD = 12 * 1024 * 1024
+/**
+ * Leest creditcardafschriften in, één voor één, en haalt daarna alles opnieuw op. [onProgress]
+ * krijgt na elk bestand de uitkomsten tot dan toe.
+ */
+export async function importCards(files: File[], onProgress: (done: CardImport[]) => void = () => {}): Promise<CardImport[]> {
+  const results: CardImport[] = []
+  set({ busy: state.busy + 1 })
+  try {
+    for (const file of files) {
+      const failed = (message: string): CardImport => ({ file: file.name, ok: false, message, date: null, added: 0, known: 0 })
+      if (file.size > MAX_UPLOAD) results.push(failed('Dit bestand is te groot (meer dan 12 MB).'))
+      else {
+        try {
+          results.push(await upload<CardImport>('/cards/import', file))
+        } catch (error) {
+          results.push(failed(error instanceof Error ? error.message : 'Dat lukte niet.'))
+        }
+      }
+      onProgress([...results])
+    }
+  } finally {
+    set({ busy: state.busy - 1 })
+  }
+  if (results.some((r) => r.ok)) await load()
+  return results
+}
 export const updateAccount = (id: string, label: string, included: boolean) => change(`/accounts/${id}`, { label, included })
 export const saveSettings = (values: Partial<Settings>) => change('/settings', values)
 
@@ -694,7 +741,9 @@ export function explain(s: State, t: Txn): string {
       const rule = t.rule ? ruleMap(s).get(t.rule) : undefined
       return rule ? `Regel: ${describeRule(s, rule)}` : 'Via een regel'
     }
-    case 'I': return 'Overboeking tussen eigen rekeningen'
+    // De afrekening van de creditcard, als de aankopen van dat afschrift zijn ingelezen.
+    case 'I': return t.cents < 0 && s.cardStatements.length > 0 && t.key === 'ICS CREDITCARD'
+      ? 'Afrekening van de creditcard; de aankopen zelf zijn ingelezen' : 'Overboeking tussen eigen rekeningen'
     case 'S': return 'Door de app herkend'
     default: return 'De app herkent deze betaling niet'
   }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { averages, deriveRules, describeRule, fullMonths, holdings, isFixed, itemDue, monthBudget, plan, planCounts, planMove, planned, plannedOut, planView, postsPerMonth, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
+import { averages, deriveRules, describeRule, explain, fullMonths, holdings, isCard, isFixed, itemDue, monthBudget, plan, planCounts, planMove, planned, plannedOut, planView, postsPerMonth, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -56,7 +56,17 @@ describe('indelen: alleen wat de app niet herkent', () => {
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories, rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+  })
+
+  it('legt uit dat de afrekening van een ingelezen creditcardafschrift niet meetelt', () => {
+    const settled: Txn = { ...txn('Afrekening', -18045, 'ICS CREDITCARD'), src: 'I' }
+    const transfer: Txn = { ...txn('Naar spaarrekening', -5000, 'SPAARREKENING'), src: 'I' }
+    const s = { ...state([settled, transfer]), cardStatements: [{ card: '9999', date: '2026-10-01', lines: 6 }] }
+    expect(explain(s, settled)).toBe('Afrekening van de creditcard; de aankopen zelf zijn ingelezen')
+    expect(explain(s, transfer)).toBe('Overboeking tussen eigen rekeningen')
+    expect(isCard('cc-9999')).toBe(true)
+    expect(isCard('a')).toBe(false)
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null): Txn => ({ ...txn(detail, cents, key), name: key, src, cat })
 
@@ -109,7 +119,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
     ],
     categories: [], rules, items: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
 
@@ -220,7 +230,7 @@ describe('posten in het budget', () => {
   let rev = 500
   const state = (categories: Category[], items: Item[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], items, mixed: new Set(),
-    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
   })
 
   it('weet in welke maanden een post valt', () => {
@@ -301,7 +311,7 @@ describe('twaalf maanden van een categorie', () => {
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [], rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
   })
   const s = state([
     at('2025-11-21', -5000), at('2025-12-05', -9900), at('2026-01-10', -30000), at('2026-06-10', -3000), at('2026-06-20', 500),

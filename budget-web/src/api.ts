@@ -57,6 +57,25 @@ export async function api<T>(path: string, body?: unknown, method?: string): Pro
   } catch {
     throw new ApiError('Geen verbinding. Probeer het zo nog eens.', 0)
   }
+  return answer<T>(response)
+}
+
+/** Stuurt één bestand in, bijvoorbeeld een creditcardafschrift. */
+export async function upload<T>(path: string, file: File): Promise<T> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  let response: Response
+  try {
+    // Geen eigen Content-Type: de browser zet er zelf de scheiding tussen de delen bij.
+    response = await fetch(`/api/v1${path}`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form, cache: 'no-store' })
+  } catch {
+    throw new ApiError('Geen verbinding. Probeer het zo nog eens.', 0)
+  }
+  if (response.status === 413) throw new ApiError('Dit bestand is te groot.', 413)
+  return answer<T>(response)
+}
+
+async function answer<T>(response: Response): Promise<T> {
   if (response.status === 401) {
     session.set('')
     onUnauthorized()
