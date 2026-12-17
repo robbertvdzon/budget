@@ -80,6 +80,9 @@ data class Plan(val id: Long, val name: String, val createdAt: Instant, val item
 data class Stopped(val id: Long, val merchantKey: String, val categoryId: Long, val name: String, val amount: BigDecimal,
     val stoppedAt: LocalDate, val notifiedOn: LocalDate? = null)
 
+/** Een ingelezen creditcardafschrift: [balance] is wat de kaartmaatschappij daarna van de bankrekening afschrijft. */
+data class CardStatementRow(val card: String, val date: LocalDate, val balance: BigDecimal, val lines: Int)
+
 data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val userEmail: String, val device: String)
 data class Notification(val id: Long, val createdAt: Instant, val kind: String, val title: String, val body: String, val link: String)
 
@@ -227,6 +230,17 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     fun cleanPlans() {
         jdbc.update("delete from plan_item where item_id not in (select id from budget_item)")
         jdbc.update("delete from plan_category where category_id not in (select id from category where kind = 'EXPENSE')")
+    }
+
+    // ---- creditcardafschriften
+    /** Bewaart dat een afschrift is ingelezen; nog een keer inlezen werkt het bij. */
+    fun putCardStatement(card: String, date: LocalDate, number: String, balance: BigDecimal, lines: Int, importedAt: Instant) {
+        jdbc.update("delete from card_statement where card = ? and statement_date = ?", card, Date.valueOf(date))
+        jdbc.update("insert into card_statement (card, statement_date, number, balance, lines, imported_at) values (?, ?, ?, ?, ?, ?)",
+            card, Date.valueOf(date), number, balance, lines, Timestamp.from(importedAt))
+    }
+    fun cardStatements(): List<CardStatementRow> = jdbc.query("select * from card_statement order by statement_date desc, card") { rs, _ ->
+        CardStatementRow(rs.getString("card"), rs.getDate("statement_date").toLocalDate(), rs.getBigDecimal("balance"), rs.getInt("lines"))
     }
 
     // ---- gestopte vaste lasten

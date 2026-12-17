@@ -40,7 +40,7 @@ object Knowledge {
         DefaultCategory("CADEAU", "Cadeaus", "🎁", "#d6608f", EXPENSE, description = "Cadeaus, bloemen en kaarten voor anderen."),
         DefaultCategory("BELASTING", "Belastingen", "🏛️", "#6b7280", EXPENSE, description = "Belastingdienst en CJIB. Gemeentelijke belasting staat bij Wonen, wegenbelasting bij Vervoer."),
         DefaultCategory("BANK", "Bankkosten", "🏦", "#64748b", EXPENSE, description = "Kosten van de bank: betaalpakket, pas en rente."),
-        DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE, description = "De afrekening van de creditcard. De losse aankopen op de kaart ziet de app niet."),
+        DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE, description = "De afrekening van de creditcard, zolang het afschrift niet is ingelezen. Lees je afschriften in bij Rekeningen, dan valt elke aankoop in zijn eigen categorie."),
         DefaultCategory("ZAKELIJK", "Zakelijk", "💼", "#475569", EXPENSE, description = "Uitgaven voor het eigen bedrijf, zoals software, hosting en de boekhouding."),
         DefaultCategory("OVERIG", "Overig", "📦", "#8b8f98", EXPENSE, description = "Kleine dingen die in geen enkele andere categorie passen."),
         unknownCategory,

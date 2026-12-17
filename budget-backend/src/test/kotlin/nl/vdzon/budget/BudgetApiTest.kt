@@ -484,4 +484,67 @@ class BudgetApiTest {
         assertEquals(0, mapper.readTree(removed.body).path("meta").path("plans").size())
         assertEquals(1, post("/undo", mapOf("token" to mapper.readTree(removed.body).path("undo").asText())).path("meta").path("plans").size())
     }
+
+    @Test @Order(31)
+    fun `een creditcardafschrift inlezen zet de aankopen erin en telt de afrekening niet nog eens`() {
+        fun upload(name: String, bytes: ByteArray): JsonNode {
+            val form = org.springframework.util.LinkedMultiValueMap<String, Any>()
+            form.add("file", object : org.springframework.core.io.ByteArrayResource(bytes) { override fun getFilename() = name })
+            val response = rest.exchange("/api/v1/cards/import", HttpMethod.POST,
+                HttpEntity(form, HttpHeaders().apply { contentType = MediaType.MULTIPART_FORM_DATA }), String::class.java)
+            assertTrue(response.statusCode.is2xxSuccessful) { "inlezen: ${response.statusCode} ${response.body}" }
+            return mapper.readTree(response.body)
+        }
+        // De kaartmaatschappij schrijft het nieuwe saldo van het afschrift een paar dagen later van de bankrekening af.
+        val bank = repo.accounts().first { it.included }.id
+        val debit = nl.vdzon.budget.ledger.Merchants.of("INT CARD SERVICES", "")
+        repo.insertTxn(nl.vdzon.budget.ledger.Txn("proef-afrekening", 0, bank, LocalDate.of(2026, 10, 6), java.math.BigDecimal("-180.45"), "INT CARD SERVICES", "",
+            "", debit.key, debit.name, debit.detail, "", null, null, "", null), java.time.Instant.now())
+        // Een even groot bedrag aan iemand anders is geen afrekening van de kaart.
+        repo.insertTxn(nl.vdzon.budget.ledger.Txn("proef-toeval", 0, bank, LocalDate.of(2026, 10, 7), java.math.BigDecimal("-180.45"), "Proefgarage", "",
+            "", "PROEFGARAGE", "Proefgarage", "", "", null, null, "", null), java.time.Instant.now())
+
+        val first = upload("afschrift-2026-10.pdf", nl.vdzon.budget.cards.ExampleStatement.october())
+        assertTrue(first.path("ok").asBoolean()) { first.toString() }
+        assertEquals(6, first.path("added").asInt())
+        assertEquals("2026-10-01", first.path("date").asText())
+
+        val ledger = get("/ledger")
+        val account = ledger.path("accounts").single { it.path("id").asText() == "cc-9999" }
+        assertEquals("Creditcard ····9999", account.path("name").asText())
+        val card = ledger.path("transactions").filter { it[1].asText() == "cc-9999" }
+        assertEquals(6, card.size)
+        assertEquals(listOf(-1250L, -1795L, 500L, -350L, -350L, -14300L), card.sortedBy { it[0].asLong() }.map { it[3].asLong() })
+        assertEquals("2026-08-28", card.minOf { it[2].asText() })
+        // De winkel is de tegenpartij, zonder de plaats erin; de plaats staat in de toelichting.
+        assertEquals(2, card.count { it[MERCHANT].asText() == "KOFFIEBAR TEST" })
+        assertEquals("Creditcard, Utrecht NLD", card.first { it[MERCHANT].asText() == "KOFFIEBAR TEST" }[6].asText())
+        // "PROEFWINKEL*BESTELLING 12" is dezelfde winkel als "PROEFWINKEL".
+        assertEquals(2, card.count { it[MERCHANT].asText() == "PROEFWINKEL" })
+        // De afrekening bij de bank telt niet meer mee; het toevallig even grote bedrag wel.
+        fun row(merchant: String) = ledger.path("transactions").first { it[MERCHANT].asText() == merchant && it[2].asText().startsWith("2026-10-0") && it[3].asLong() == -18045L }
+        assertEquals(ledger.category("INTERN"), row(debit.key)[CATEGORY].asLong())
+        assertEquals("I", row(debit.key)[SOURCE].asText())
+        assertNotEquals(ledger.category("INTERN"), row("PROEFGARAGE")[CATEGORY].asLong())
+        assertEquals(listOf("2026-10-01"), ledger.path("cardStatements").map { it.path("date").asText() })
+
+        // Telt de kaart niet mee, dan is de afrekening weer gewoon een uitgave aan de creditcard.
+        post("/accounts/cc-9999", mapOf("label" to "", "included" to false))
+        val without = get("/ledger")
+        assertEquals(without.category("CREDITCARD"), without.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }[CATEGORY].asLong())
+        post("/accounts/cc-9999", mapOf("label" to "", "included" to true))
+        val back = get("/ledger")
+        assertEquals(back.category("INTERN"), back.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }[CATEGORY].asLong())
+
+        // Nog een keer hetzelfde afschrift voegt niets toe.
+        val again = upload("afschrift-2026-10.pdf", nl.vdzon.budget.cards.ExampleStatement.october())
+        assertEquals(0, again.path("added").asInt())
+        assertEquals(6, get("/ledger").path("transactions").count { it[1].asText() == "cc-9999" })
+        assertEquals(1, get("/ledger").path("cardStatements").size())
+
+        // Iets anders dan een afschrift wordt geweigerd, met uitleg.
+        val wrong = upload("vakantiefoto.pdf", "geen pdf".toByteArray())
+        assertEquals(false, wrong.path("ok").asBoolean())
+        assertTrue(wrong.path("message").asText().contains("ICS"))
+    }
 }

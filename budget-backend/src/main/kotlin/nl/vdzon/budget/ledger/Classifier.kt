@@ -27,6 +27,8 @@ class Classifier(
     ownIbans: Collection<String>,
     /** Tegenpartijen van wie meer geld komt dan er naartoe gaat (zie [payers]). */
     private val payers: Set<String> = emptySet(),
+    /** De afrekeningen van creditcardafschriften waarvan de losse aankopen zijn ingelezen. */
+    private val settlements: List<Settlement> = emptyList(),
 ) {
     private val categoryIds = categories.map { it.id }.toSet()
     private val expense = categories.filter { it.kind == "EXPENSE" }.map { it.id }.toSet()
@@ -52,6 +54,8 @@ class Classifier(
 
     fun classify(t: Txn): Outcome {
         if (t.manualCategoryId != null && t.manualCategoryId in categoryIds && t.manualCategoryId != unknown) return Outcome(t.manualCategoryId, MANUAL, null)
+        // De aankopen van dit afschrift staan er los in; de afrekening zelf zou ze nog eens tellen.
+        if (settlesCard(t)) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
         val haystack by lazy(LazyThreadSafetyMode.NONE) { searchText(t.merchantName, t.counterparty, t.description) }
         // Beide lijsten staan al op voorrang; de beste van de twee koppen wint.
         val candidates = (forMerchant[t.merchantKey].orEmpty().asSequence() + general.asSequence())
@@ -69,6 +73,13 @@ class Classifier(
         return Outcome(suggestion, SUGGEST, null)
     }
 
+    private fun settlesCard(t: Txn): Boolean {
+        if (settlements.isEmpty() || t.amount.signum() >= 0 || t.accountId.startsWith(CARD_ACCOUNT)) return false
+        val paid = t.amount.negate()
+        return settlements.any { it.amount.compareTo(paid) == 0 && !t.booked.isBefore(it.from) && !t.booked.isAfter(it.to) } &&
+            Knowledge.suggest(t.merchantKey, t.description, t.amount) == "CREDITCARD"
+    }
+
     private inline fun matches(p: Prepared, t: Txn, haystack: () -> String): Boolean {
         val r = p.rule
         // Bij een wisselende tegenpartij zegt de naam alleen niets; daar tellen alleen regels met meer voorwaarden.
@@ -82,7 +93,15 @@ class Classifier(
         return p.needle.isEmpty() || haystack().contains(p.needle)
     }
 
+    /**
+     * De afschrijving van de kaartmaatschappij die bij een ingelezen afschrift hoort: het nieuwe saldo
+     * van het afschrift, afgeschreven tussen [from] en [to].
+     */
+    data class Settlement(val amount: java.math.BigDecimal, val from: java.time.LocalDate, val to: java.time.LocalDate)
+
     companion object {
+        /** Zo begint het nummer van een rekening die een ingelezen creditcard is. */
+        const val CARD_ACCOUNT = "cc-"
         const val MANUAL = "MANUAL"
         const val RULE = "RULE"
         const val INTERNAL = "INTERNAL"

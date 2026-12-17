@@ -12,6 +12,14 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   Die praat als enige met de bank. Deze app haalt elk halfuur de boekingen op via
   `GET /api/v1/internal/banking/ledger` (cluster-intern, alleen lezen, gedeeld geheim) en bewaart
   een eigen kopie. Er gaat niets terug.
+- **Creditcard**: de bank geeft van een creditcard alleen de afrekening per maand door. De losse
+  aankopen lees je zelf in onder *Meer › Rekeningen › Creditcard*: kies het afschrift (pdf) dat je
+  bij ICS downloadt, één of meer tegelijk. Elke aankoop staat daarna als gewone betaling onder een
+  eigen rekening voor de kaart en wordt net zo herkend en ingedeeld als de rest. De afschrijving
+  van precies dat afschrift op de bankrekening valt dan onder *Eigen rekeningen*, zodat niets
+  dubbel telt; van maanden zonder ingelezen afschrift blijft de afrekening gewoon in *Creditcard*
+  staan. Een afschrift nog eens inlezen voegt niets toe, en een bestand waarvan de regels niet
+  optellen tot het totaal op het afschrift wordt geweigerd (`CardStatements.kt`).
 - **Herkennen**: de ingebouwde herkenning (`Knowledge.kt`) en de indeling van robberts-assistent geven
   de meeste betalingen vanzelf een categorie. Dat telt meteen als ingedeeld; in de app is het per
   categorie te controleren en te verplaatsen, maar bevestigen hoeft niet.

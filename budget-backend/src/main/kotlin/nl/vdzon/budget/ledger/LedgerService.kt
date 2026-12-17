@@ -3,6 +3,7 @@ package nl.vdzon.budget.ledger
 import jakarta.annotation.PostConstruct
 import nl.vdzon.budget.alerts.AlertService
 import nl.vdzon.budget.bank.BankGateway
+import nl.vdzon.budget.cards.CardStatements
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -134,7 +135,12 @@ class LedgerService(
         val outside = accounts.filterNot { it.included }.map { Classifier.squash(it.iban) }.toSet()
         val ownIbans = (repo.setting("ownIbans").orEmpty().split(",") + accounts.map { it.iban }).filterNot { Classifier.squash(it) in outside }
         val transactions = repo.transactions()
-        val classifier = Classifier(repo.categories(), repo.rules(), repo.mixed(), ownIbans, Classifier.payers(transactions))
+        // Na een afschrift schrijft de kaartmaatschappij het nieuwe saldo binnen een paar weken af. Telt de
+        // kaart zelf niet mee, dan blijft de afrekening gewoon een uitgave.
+        val cardsOutside = accounts.filterNot { it.included }.map { it.id }.toSet()
+        val settlements = repo.cardStatements().filter { it.balance.signum() > 0 && Classifier.CARD_ACCOUNT + it.card !in cardsOutside }
+            .map { Classifier.Settlement(it.balance, it.date.minusDays(3), it.date.plusDays(45)) }
+        val classifier = Classifier(repo.categories(), repo.rules(), repo.mixed(), ownIbans, Classifier.payers(transactions), settlements)
         val changed = transactions.mapNotNull { t ->
             val o = classifier.classify(t)
             if (o.categoryId != t.categoryId || o.source != t.source || o.ruleId != t.ruleId)
@@ -143,6 +149,66 @@ class LedgerService(
         repo.updateOutcomes(changed)
         return changed
     }
+
+    // ---------------------------------------------------------------- creditcard
+
+    /** Wat er met één ingestuurd afschrift is gebeurd. */
+    data class CardImport(val file: String, val ok: Boolean, val message: String, val date: String? = null, val added: Int = 0, val known: Int = 0)
+
+    /**
+     * Leest één creditcardafschrift in. De aankopen komen als gewone betalingen onder een eigen
+     * rekening per kaart; een afschrift nog een keer inlezen voegt niets dubbel toe. De afschrijving
+     * van de kaartmaatschappij op de bankrekening telt daarna niet meer mee: die zou alles dubbel tellen.
+     */
+    fun importCard(file: String, pdf: ByteArray): CardImport {
+        val name = file.substringAfterLast('/').substringAfterLast('\\').take(80)
+        val statement = try { CardStatements.read(pdf) } catch (e: IllegalArgumentException) {
+            return CardImport(name, false, e.message ?: CardStatements.UNREADABLE)
+        } catch (e: Exception) {
+            log.warn("Creditcardafschrift lezen mislukt: {}", e.javaClass.simpleName)
+            return CardImport(name, false, CardStatements.UNREADABLE)
+        }
+        if (statement.lines.isEmpty()) return CardImport(name, true, "Op dit afschrift staan geen aankopen.", statement.date.toString())
+        var added = 0
+        synchronized(lock) {
+            val now = Instant.now()
+            tx.execute {
+                val existing = repo.transactions().filter { it.id.startsWith(Classifier.CARD_ACCOUNT) }.associateBy { it.id }
+                val known = repo.knownMerchants().toMutableSet()
+                val seen = HashMap<String, Int>()
+                statement.lines.map { it.card }.distinct().forEach { card -> repo.upsertAccount(Classifier.CARD_ACCOUNT + card, "", "Creditcard ····$card", null, null) }
+                statement.lines.forEach { line ->
+                    // Twee dezelfde aankopen op één dag zijn twee betalingen: de hoeveelste het is, hoort bij het kenmerk.
+                    val same = listOf(line.card, line.date, line.booked, line.merchant, line.place, line.amount.toPlainString()).joinToString("|")
+                    val nth = seen.merge(same, 1, Int::plus)!!
+                    val id = Classifier.CARD_ACCOUNT + sha("$same|$nth").take(40)
+                    val description = listOf("Creditcard", listOf(line.place, line.country).filter { it.isNotBlank() }.joinToString(" "), line.foreign)
+                        .filter { it.isNotBlank() }.joinToString(", ")
+                    val m = Merchants.ofCard(line.merchant, line.place, line.country, line.foreign)
+                    val fresh = Txn(id, 0, Classifier.CARD_ACCOUNT + line.card, line.date, line.amount.setScale(2, RoundingMode.HALF_UP), line.merchant.take(300), "",
+                        description.take(1000), m.key, m.name, m.detail, "", null, null, Classifier.NONE, null)
+                    val old = existing[id]
+                    // Al ingelezen: alleen bijwerken als de app de regel inmiddels anders leest. Je eigen indeling blijft staan.
+                    if (old == null) { repo.insertTxn(fresh, now); added++ }
+                    else if (old.copy(n = 0, manualCategoryId = null, categoryId = null, source = Classifier.NONE, ruleId = null) != fresh) repo.updateTxnFacts(fresh)
+                    if (known.add(m.key) && Knowledge.mixedByDefault(m.key)) repo.setMixed(m.key, true)
+                }
+                repo.putCardStatement(statement.lines.first().card, statement.date, statement.number, statement.balance, statement.lines.size, now)
+                reclassify()
+            }
+            bump()
+        }
+        runCatching { alerts.evaluate(notify = false) }
+        val known = statement.lines.size - added
+        val message = when {
+            added == 0 -> "Dit afschrift was al ingelezen."
+            known == 0 -> "$added ${if (added == 1) "betaling" else "betalingen"} ingelezen."
+            else -> "$added nieuwe ${if (added == 1) "betaling" else "betalingen"} ingelezen; $known stonden er al."
+        }
+        return CardImport(name, true, message, statement.date.toString(), added, known)
+    }
+
+    private fun sha(text: String) = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     // ---------------------------------------------------------------- lezen
 
@@ -167,6 +233,7 @@ class LedgerService(
             "items" to repo.items(),
             "mixed" to repo.mixed().sorted(),
             "notFixed" to repo.notFixed(),
+            "cardStatements" to repo.cardStatements().map { mapOf("card" to it.card, "date" to it.date.toString(), "lines" to it.lines) },
             "plans" to repo.plans().map { mapOf("id" to it.id, "name" to it.name, "items" to it.items, "categories" to it.categories) },
             "stopped" to repo.stopped().map { mapOf("id" to it.id, "merchantKey" to it.merchantKey, "categoryId" to it.categoryId, "name" to it.name,
                 "amount" to it.amount, "stoppedAt" to it.stoppedAt.toString()) },

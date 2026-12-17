@@ -54,6 +54,12 @@
             <groupId>com.fasterxml.jackson.module</groupId>
             <artifactId>jackson-module-kotlin</artifactId>
         </dependency>
+        <!-- Creditcardafschriften inlezen: woorden met hun plek uit de pdf halen. -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.7</version>
+        </dependency>
         <!-- Verificatie van Google OIDC ID-tokens (RS256-signature via JWKS, claims). -->
         <dependency>
             <groupId>com.nimbusds</groupId>

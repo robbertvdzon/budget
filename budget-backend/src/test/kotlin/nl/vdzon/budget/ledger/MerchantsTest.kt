@@ -126,4 +126,24 @@ class MerchantsTest {
         assertEquals("SALARIS", suggest("WERKGEVER", "Omschrijving: Salaris mei 2026", "3000"))
         assertEquals("WONEN", suggest("A JANSEN", "Omschrijving: Rente hypot heek 2025"))
     }
+
+    @Test
+    fun `op een creditcardafschrift staat het bedrijf voor het sterretje`() {
+        fun card(merchant: String, place: String = "DUBLIN", country: String = "IRL", foreign: String = "") = Merchants.ofCard(merchant, place, country, foreign)
+        // Het bedrijf is de tegenpartij; wat je kocht staat in de toelichting, een los kenmerk valt weg.
+        assertEquals(Merchant("GOOGLE", "Google", "Creditcard, Cloud, Dublin IRL"), card("GOOGLE *CLOUD AB12CD"))
+        assertEquals(Merchant("GOOGLE", "Google", "Creditcard, Google One, Dublin IRL"), card("GOOGLE*GOOGLE ONE"))
+        assertEquals(Merchant("GOOGLE", "Google", "Creditcard, Dublin IRL"), card("GOOGLE*AB12CD34"))
+        assertEquals("Amazon", card("AMZN MKTP NL*AB12CD34E", "LUXEMBOURG", "LUX").name)
+        assertEquals(Merchant("PROEFBEDRIJF", "Proefbedrijf", "Creditcard, Premium, USA, 10,00 USD"), card("PROEFBEDRIJF * PREMIUM", "", "USA", "10,00 USD"))
+        // Een telefoonnummer of postcode in de kolom voor de plaats is geen plaats.
+        assertEquals("Creditcard, Cloud, IRL", card("GOOGLE *CLOUD AB12CD", "8005551234").detail)
+        // Bij een betaaldienst is de winkel juist het tweede deel.
+        assertEquals("Proefwinkel", card("PAYPAL *PROEFWINKEL", "AMSTERDAM", "NLD").name)
+        assertEquals("Koffiebar Test", card("SUMUP *KOFFIEBAR TEST", "UTRECHT", "NLD").name)
+        // Zonder sterretje werkt het als bij de bank: ketens krijgen hun gewone naam.
+        assertEquals(Merchant("NETFLIX", "Netflix", "Creditcard, Amsterdam NLD"), card("NETFLIX.COM", "AMSTERDAM", "NLD"))
+        assertEquals(Merchant("APPLE", "Apple", "Creditcard, Cork IRL"), card("APPLE.COM/BILL", "CORK"))
+        assertEquals("Creditcard, San Francisco USA", card("PROEFBEDRIJF", "SAN FRANCISCO", "USA").detail)
+    }
 }

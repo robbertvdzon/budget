@@ -19,5 +19,10 @@ spring:
       minimum-idle: 1
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      # Een creditcardafschrift is een pdf van een paar MB; ze worden één voor één ingestuurd.
+      max-file-size: 12MB
+      max-request-size: 13MB
 
 server.error.include-message: always

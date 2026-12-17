@@ -67,7 +67,7 @@ object Merchants {
         "ZEEMAN" to "Zeeman", "DECATHLON" to "Decathlon", "WEHKAMP" to "Wehkamp", "ALIEXPRESS" to "AliExpress", "ALIPAY" to "AliExpress", "TEMU" to "Temu",
         "LEVI'?S" to "Levi's", "O[' .]?NEILL" to "O'Neill", "SCAPINO" to "Scapino", "DAKA" to "Daka", "VANS" to "Vans",
         "PATHE" to "Pathé", "BASIC ?-?FIT" to "Basic-Fit", "NETFLIX" to "Netflix", "SPOTIFY" to "Spotify", "DISNEY" to "Disney+",
-        "VIDEOLAND" to "Videoland", "APPLE\\.?COM|APPLE SERVICES|ITUNES" to "Apple", "GOOGLE" to "Google", "MICROSOFT" to "Microsoft",
+        "VIDEOLAND" to "Videoland", "APPLE\\.?COM|APPLE SERVICES|ITUNES" to "Apple", "GOOGLE" to "Google", "MICROSOFT|MSFT" to "Microsoft",
         "OPENAI" to "OpenAI", "ROMPSLOMP(?:\\.NL)?" to "Rompslomp", "ONE\\.COM" to "One.com",
         "(?:STICHTING )?SOS KINDERDORPEN\\w*" to "SOS Kinderdorpen", "KVK(?:\\.NL)?|KAMER VAN KOOPHANDEL" to "KVK",
         "KPN" to "KPN", "ZIGGO" to "Ziggo", "ODIDO|T-?MOBILE" to "Odido", "VODAFONE" to "Vodafone", "SIMYO" to "Simyo",
@@ -136,7 +136,7 @@ object Merchants {
             through.isNotEmpty() && alias == null && !through.equals(base, true) -> "$base (via $through)"
             else -> base
         }
-        val key = name.uppercase().replace("'", "").replace("’", "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().ifBlank { "ONBEKEND" }
+        val key = keyOf(name)
         val detail = when {
             isCard -> cardPlace.find(text)?.groupValues?.get(1)?.trim()?.let { if (it.contains('.')) it.lowercase() else display(it) }.orEmpty()
             purpose.isNotBlank() -> tidy(purpose, base)
@@ -145,6 +145,33 @@ object Merchants {
             else -> tidy(text, base)
         }
         return Merchant(key, name, detail.take(160))
+    }
+
+    private fun keyOf(name: String) = name.uppercase().replace("'", "").replace("’", "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().ifBlank { "ONBEKEND" }
+
+    /** Betaaldiensten die op een creditcardafschrift vóór de winkel staan: "PAYPAL *WINKEL", "SUMUP *KAPPER". */
+    private val cardProcessor = Regex("(?i)^(?:paypal|pp|sum ?up|ccv|i?zettle|ztl|sq|square|mollie|adyen|stripe|bck|buckaroo|klarna|pay\\.?nl|msp|multisafepay|worldline|payu|shopify|paddle|paddle\\.net|fs|dri|2co|tmc|lsp)$")
+
+    /**
+     * Een regel van een creditcardafschrift. Daar staat het bedrijf vóór het sterretje en erna wat je
+     * kocht of een kenmerk ("GOOGLE *CLOUD AB12CD", "AMZN MKTP NL*AB12CD34"); bij een bankpas is het
+     * andersom ("CCV*Bakker"). Alleen bij een betaaldienst ("PAYPAL *WINKEL") is de winkel het tweede deel.
+     */
+    fun ofCard(merchant: String, place: String, country: String, foreign: String): Merchant {
+        val raw = merchant.replace(space, " ").trim()
+        val star = raw.indexOf('*')
+        val before = if (star > 0) raw.substring(0, star).trim() else ""
+        val company = alnum(before).length >= 2 && !cardProcessor.matches(before)
+        val cleaned = clean(if (company) before else raw)
+        val name = (chain(cleaned) ?: display(cleaned)).ifBlank { "Onbekend" }.take(100)
+        fun words(text: String) = text.split(' ').filter { it.isNotBlank() && !isCode(it) }.joinToString(" ")
+        val bought = if (company) display(words(raw.substring(star + 1))) else ""
+        // De plaats staat in hoofdletters op het afschrift; het land blijft de afkorting van drie letters.
+        val town = words(place).lowercase().split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+        val where = listOf(town, country.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        val detail = listOf("Creditcard", bought.takeUnless { alnum(it).isEmpty() || alnum(name).contains(alnum(it)) }.orEmpty(), where, foreign.trim())
+            .filter { it.isNotBlank() }.joinToString(", ")
+        return Merchant(keyOf(name), name, detail.take(160))
     }
 
     /**

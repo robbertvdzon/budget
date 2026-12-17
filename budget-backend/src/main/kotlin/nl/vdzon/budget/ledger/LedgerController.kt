@@ -135,6 +135,13 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
         user(h); return private(ledger.unwatch(id))
     }
 
+    /** Eén creditcardafschrift (pdf) inlezen; de app stuurt ze één voor één in. */
+    @PostMapping("/cards/import", consumes = [org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun importCard(@RequestHeader("Authorization", required = false) h: String?,
+        @RequestParam("file") file: org.springframework.web.multipart.MultipartFile): ResponseEntity<LedgerService.CardImport> {
+        user(h); return private(ledger.importCard(file.originalFilename.orEmpty(), file.bytes))
+    }
+
     @PostMapping("/accounts/{id}")
     fun account(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: String,
         @RequestBody request: AccountRequest): ResponseEntity<Mutation> {
