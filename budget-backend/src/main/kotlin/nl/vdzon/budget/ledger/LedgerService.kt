@@ -343,7 +343,8 @@ class LedgerService(
         require(all.none { it.id != input.id && it.name.equals(name, ignoreCase = true) }) { "Er is al een categorie met deze naam" }
         require(input.nature == null || input.nature in setOf("", "F", "V")) { "Onbekende soort uitgaven" }
         val description = input.description?.trim()?.replace(Regex("\\s+"), " ")?.take(200)
-        val budget = input.budget?.takeIf { it.signum() > 0 && input.kind == Knowledge.EXPENSE }
+        // Uitgaven en inkomsten hebben een budget; wat niet meetelt (eigen rekeningen, sparen) niet.
+        val budget = input.budget?.takeIf { it.signum() > 0 && input.kind != Knowledge.EXCLUDED }
         if (input.id == null) {
             repo.insertCategory(Category(0, name, input.icon.take(16), input.color.take(9), input.kind,
                 (all.maxOfOrNull { it.sort } ?: 0) + 10, budget, input.period, "", description.orEmpty(),
@@ -353,7 +354,7 @@ class LedgerService(
             // De restpost blijft een uitgavencategorie; naam, pictogram, kleur en budget zijn wel vrij.
             val kind = if (before.sys == Knowledge.UNKNOWN) Knowledge.EXPENSE else input.kind
             repo.updateCategory(before.copy(name = name, icon = input.icon.take(16), color = input.color.take(9), kind = kind,
-                budget = input.budget?.takeIf { it.signum() > 0 && kind == Knowledge.EXPENSE }, period = input.period,
+                budget = input.budget?.takeIf { it.signum() > 0 && kind != Knowledge.EXCLUDED }, period = input.period,
                 description = description ?: before.description,
                 nature = (input.nature ?: before.nature).takeIf { kind == Knowledge.EXPENSE }.orEmpty()))
         }
@@ -372,10 +373,10 @@ class LedgerService(
         }
         repo.moveRules(id, moveTo)
         repo.moveManual(id, moveTo)
-        // Posten horen bij een uitgavencategorie; anders vervallen ze.
-        val expense = moveTo?.takeIf { to -> all.any { it.id == to && it.kind == Knowledge.EXPENSE } }
-        repo.moveItems(id, expense)
-        repo.moveNotFixed(id, expense)
+        // Vaste bedragen gaan alleen mee naar een categorie van dezelfde soort (uitgaven of inkomsten); anders vervallen ze.
+        val same = moveTo?.takeIf { to -> target.kind != Knowledge.EXCLUDED && all.any { it.id == to && it.kind == target.kind } }
+        repo.moveItems(id, same)
+        repo.moveNotFixed(id, same?.takeIf { target.kind == Knowledge.EXPENSE })
         repo.deleteCategory(id)
     }
 
@@ -409,7 +410,7 @@ class LedgerService(
         items.forEach { input ->
             val name = input.name.trim().replace(Regex("\\s+"), " ")
             require(name.isNotEmpty() && name.length <= 80) { "Geef de post een naam" }
-            require(categories[input.categoryId]?.kind == Knowledge.EXPENSE) { "Kies een uitgavencategorie" }
+            require(categories[input.categoryId]?.kind in setOf(Knowledge.EXPENSE, Knowledge.INCOME)) { "Kies een categorie voor uitgaven of inkomsten" }
             require(input.amount.signum() > 0 && input.amount < BigDecimal(10_000_000)) { "Vul een bedrag in" }
             require(input.every in setOf(0, 1, 3, 6, 12)) { "Onbekend ritme" }
             require(runCatching { YearMonth.parse(input.start) }.isSuccess) { "Kies een maand" }

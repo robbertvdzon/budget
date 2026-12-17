@@ -226,7 +226,25 @@ class BudgetApiTest {
         assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "", 10, 1, month.toString())))))
         assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Fout ritme", 10, 5, month.toString())))))
         assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Geen maand", 10, 1, "volgend jaar")))))
-        assertEquals(400, status(mapOf("items" to listOf(item(ledger.category("SALARIS"), "Bij inkomen", 10, 1, month.toString())))))
+        assertEquals(400, status(mapOf("items" to listOf(item(ledger.category("INTERN"), "Telt niet mee", 10, 1, month.toString())))))
+
+        // Ook inkomsten hebben een budget: een vast bedrag per maand, iets eenmaligs en een wisselend bedrag.
+        val salaris = ledger.category("SALARIS")
+        val inkomen = ledger.category("INKOMEN")
+        val income = post("/items", mapOf(
+            "items" to listOf(item(salaris, "Loon", 4000, 1, month.toString()), item(inkomen, "Teruggave", 900, 0, month.plusMonths(4).toString())),
+            "budgets" to listOf(mapOf("id" to inkomen, "budget" to 50, "period" to "M")))).path("meta")
+        val incomeItems = income.path("items").filter { it.path("categoryId").asLong() in setOf(salaris, inkomen) }
+        assertEquals(setOf("Loon", "Teruggave"), incomeItems.map { it.path("name").asText() }.toSet())
+        assertEquals(50, income.path("categories").first { it.path("id").asLong() == inkomen }.path("budget").asInt())
+        // Een inkomstenbudget geeft geen melding, en de categorie wijzigen laat het budget staan.
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertTrue(repo.notifications().none { it.title.contains("Salaris") || it.title.contains("Overige inkomsten") })
+        val edited = post("/categories", mapOf("id" to inkomen, "name" to "Overige inkomsten", "icon" to "💰", "color" to "#4caf7d", "kind" to "INCOME",
+            "budget" to 50, "period" to "M")).path("meta").path("categories").first { it.path("id").asLong() == inkomen }
+        assertEquals(50, edited.path("budget").asInt())
+        incomeItems.forEach { rest.exchange("/api/v1/items/${it.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java) }
+        post("/budgets", mapOf("budgets" to listOf(mapOf("id" to inkomen, "budget" to null, "period" to "M"))))
         val removed = rest.exchange("/api/v1/items/$id", HttpMethod.DELETE, null, String::class.java)
         assertTrue(removed.statusCode.is2xxSuccessful) { removed.body.orEmpty() }
         assertEquals(0, mapper.readTree(removed.body).path("meta").path("items").size())
