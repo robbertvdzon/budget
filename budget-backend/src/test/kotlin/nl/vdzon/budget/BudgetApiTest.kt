@@ -46,8 +46,15 @@ class BudgetApiTest {
     }
 
     // Kolommen van een rij, zoals in LedgerService.row.
-    private val MERCHANT = 4; private val CATEGORY = 9; private val SOURCE = 10
+    private val MERCHANT = 4; private val POST = 9; private val SOURCE = 10
     private fun JsonNode.category(sys: String) = path("categories").first { it.path("sys").asText() == sys }.path("id").asLong()
+    /** Bij een ledger of de meta van een wijziging: per post de categorie. */
+    private fun JsonNode.postCats(): Map<Long, Long> = path("posts").associate { it.path("id").asLong() to it.path("categoryId").asLong() }
+    private fun JsonNode.other(category: Long) = path("posts").first { it.path("categoryId").asLong() == category && it.path("type").asText() == "O" }.path("id").asLong()
+    private fun JsonNode.activeBudget() = path("budgets").first { it.path("active").asBoolean() }.path("id").asLong()
+    /** De categorie van een betaling, via zijn post; `null` als hij nog niet is ingedeeld. */
+    private fun JsonNode.cat(posts: Map<Long, Long>): Long? = this[POST].takeUnless { it.isNull }?.let { posts[it.asLong()] }
+    private fun months(vararg values: Number) = if (values.size == 1) List(12) { values[0] } else values.toList()
     private fun JsonNode.of(merchant: String) = path("transactions").filter { it[MERCHANT].asText() == merchant }
 
     @Test @Order(1)
@@ -56,17 +63,19 @@ class BudgetApiTest {
         val ledger = get("/ledger")
         assertTrue(ledger.path("demo").asBoolean())
         assertTrue(ledger.path("transactions").size() > 500)
-        assertEquals(26, ledger.path("categories").size())
+        assertEquals(25, ledger.path("categories").size())
+        assertEquals(25, ledger.path("posts").count { it.path("type").asText() == "O" })
+        assertEquals(1, ledger.path("budgets").count { it.path("active").asBoolean() })
+        val p = ledger.postCats()
         assertEquals(3, ledger.path("accounts").size())
         val sources = ledger.path("transactions").groupingBy { it[SOURCE].asText() }.eachCount()
         // Zonder regels is er nog niets nagekeken behalve de overboekingen tussen eigen rekeningen.
         assertEquals(setOf("S", "N", "I"), sources.keys)
         assertTrue(sources.getValue("S") > sources.getValue("N")) { "De meeste betalingen horen een voorstel te hebben: $sources" }
-        assertTrue(ledger.of("ALBERT HEIJN").all { it[CATEGORY].asLong() == ledger.category("BOODSCHAPPEN") })
-        // Wat de app niet kent: een uitgave staat in de restpost, een bijschrijving heeft geen categorie.
+        assertTrue(ledger.of("ALBERT HEIJN").all { it.cat(p) == ledger.category("BOODSCHAPPEN") && it[POST].asLong() == ledger.other(ledger.category("BOODSCHAPPEN")) })
+        // Wat de app niet kent, heeft nog geen post: niet ingedeeld.
         val unknown = ledger.path("transactions").filter { it[SOURCE].asText() == "N" }
-        assertTrue(unknown.any { it[3].asLong() < 0 } && unknown.filter { it[3].asLong() < 0 }.all { it[CATEGORY].asLong() == ledger.category("ONBEKEND") })
-        assertTrue(unknown.filter { it[3].asLong() > 0 }.all { it[CATEGORY].isNull })
+        assertTrue(unknown.any { it[3].asLong() < 0 } && unknown.all { it[POST].isNull })
         // Een tweede keer ophalen voegt niets toe.
         assertEquals(0, post("/sync", emptyMap<String, String>()).path("added").asInt())
     }
@@ -78,7 +87,7 @@ class BudgetApiTest {
         val uiteten = before.category("UITETEN")
         val result = post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "categoryId" to uiteten))))
         assertEquals(count, result.path("rows").size())
-        assertTrue(result.path("rows").all { it[SOURCE].asText() == "R" && it[CATEGORY].asLong() == uiteten })
+        assertTrue(result.path("rows").all { it[SOURCE].asText() == "R" && it.cat(result.path("meta").postCats()) == uiteten })
         assertEquals(1, result.path("meta").path("rules").size())
         assertNotEquals(before.path("version").asLong(), get("/version").path("version").asLong())
 
@@ -94,9 +103,10 @@ class BudgetApiTest {
         val vervoer = ledger.category("VERVOER")
         post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "BELASTINGDIENST", "categoryId" to belasting))))
         val result = post("/rules", mapOf("categoryId" to vervoer, "merchantKey" to "BELASTINGDIENST", "contains" to "motorrijtuigen"))
+        val p = get("/ledger").postCats()
         val after = get("/ledger").of("BELASTINGDIENST")
         assertTrue(after.isNotEmpty() && after.all { it[SOURCE].asText() == "R" })
-        assertTrue(after.any { it[CATEGORY].asLong() == vervoer } && after.any { it[CATEGORY].asLong() == belasting })
+        assertTrue(after.any { it.cat(p) == vervoer } && after.any { it.cat(p) == belasting })
         assertEquals(2, result.path("meta").path("rules").size())
     }
 
@@ -119,7 +129,7 @@ class BudgetApiTest {
     fun `een overschreden budget geeft precies een melding`() {
         val ledger = get("/ledger")
         val boodschappen = ledger.category("BOODSCHAPPEN")
-        post("/budgets", mapOf("budgets" to listOf(mapOf("id" to boodschappen, "budget" to 1, "period" to "M"))))
+        post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to ledger.activeBudget(), "postId" to ledger.other(boodschappen), "months" to months(1)))))
         // Een eigen wijziging legt alleen de stand vast; pas een nieuwe boeking geeft een bericht.
         assertEquals(0, repo.notifications().count { it.kind == "OVER" })
         repo.clearAlert(java.time.YearMonth.now().toString(), boodschappen, 100)
@@ -150,15 +160,12 @@ class BudgetApiTest {
         assertEquals(winkelen, moved.path("categoryId").asLong())
         assertTrue(rest.exchange("/api/v1/rules/${moved.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java).statusCode.is2xxSuccessful)
 
-        // De restpost vult de app zelf: er is niet voor te kiezen en hij kan niet weg, maar wel een budget krijgen.
-        val onbekend = start.category("ONBEKEND")
+        // Overig hoort bij de categorie en kan niet weg; een categorie die niet bestaat is niet te kiezen.
         fun status(method: HttpMethod, path: String, body: Any? = null) = rest.exchange("/api/v1$path", method,
             body?.let { HttpEntity(mapper.writeValueAsString(it), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }) }, String::class.java).statusCode.value()
-        assertEquals(400, status(HttpMethod.POST, "/assign", mapOf("items" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "categoryId" to onbekend)))))
-        assertEquals(400, status(HttpMethod.POST, "/rules", mapOf("categoryId" to onbekend, "contains" to "zomaar")))
-        assertEquals(400, status(HttpMethod.DELETE, "/categories/$onbekend"))
-        val budgeted = post("/budgets", mapOf("budgets" to listOf(mapOf("id" to onbekend, "budget" to 150, "period" to "M")))).path("meta").path("categories")
-        assertEquals(150, budgeted.first { it.path("id").asLong() == onbekend }.path("budget").asInt())
+        assertEquals(400, status(HttpMethod.DELETE, "/posts/${start.other(winkelen)}"))
+        assertEquals(400, status(HttpMethod.POST, "/assign", mapOf("items" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "categoryId" to 999_999)))))
+        assertEquals(400, status(HttpMethod.POST, "/rules", mapOf("postId" to 999_999, "contains" to "zomaar")))
 
         // Een rekening die niet meetelt, en een eigen naam.
         val account = start.path("accounts")[0].path("id").asText()
@@ -182,73 +189,87 @@ class BudgetApiTest {
         assertEquals(0, repo.subscriptions().size)
     }
     @Test @Order(7)
-    fun `posten in het budget tellen mee in de maanden waarin ze vallen`() {
+    fun `posten en budgetregels, de maanden waarin een post valt tellen mee`() {
         val ledger = get("/ledger")
         val wonen = ledger.category("WONEN")
         val vakantie = ledger.category("VAKANTIE")
+        val budget = ledger.activeBudget()
         val month = java.time.YearMonth.now()
-        fun status(body: Any) = rest.exchange("/api/v1/items", HttpMethod.POST,
-            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
-        fun item(category: Long, name: String, amount: Number, every: Int, start: String) =
-            mapOf("categoryId" to category, "name" to name, "amount" to amount, "every" to every, "start" to start)
+        fun status(method: HttpMethod, path: String, body: Any? = null) = rest.exchange("/api/v1$path", method,
+            body?.let { HttpEntity(mapper.writeValueAsString(it), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }) }, String::class.java).statusCode.value()
+        fun JsonNode.post(name: String) = path("posts").firstOrNull { it.path("name").asText() == name }
+        fun JsonNode.line(post: Long) = path("budgets").first { it.path("id").asLong() == budget }.path("lines").firstOrNull { it.path("postId").asLong() == post }
+        val inMonth = MutableList<Number>(12) { 0 }.also { it[month.monthValue - 1] = 1000 }
+        val elsewhere = MutableList<Number>(12) { 0 }.also { it[(month.monthValue + 5) % 12] = 3000 }
 
         // Een eenmalige post in een andere maand verandert het budget van deze maand niet.
-        val planned = post("/items", mapOf("items" to listOf(item(vakantie, "Zomervakantie", 3000, 0, month.plusMonths(7).toString()))))
-        val holiday = planned.path("meta").path("items").single()
-        assertEquals("Zomervakantie", holiday.path("name").asText())
-        assertEquals(0, holiday.path("every").asInt())
+        val planned = post("/posts", mapOf("categoryId" to vakantie, "name" to " Zomervakantie ", "type" to "E", "start" to month.plusMonths(6).toString(),
+            "level" to "LUXE", "lines" to listOf(mapOf("budgetId" to budget, "months" to elsewhere)))).path("meta")
+        val holiday = planned.post("Zomervakantie")!!
+        assertEquals("E", holiday.path("type").asText())
+        assertEquals("LUXE", holiday.path("level").asText())
+        assertEquals(3000, planned.line(holiday.path("id").asLong())!!.path("months").sumOf { it.asInt() })
         alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
         assertTrue(repo.notifications().none { it.title.contains("Vakantie") })
 
-        // Een maandelijkse post is het budget van de categorie, ook zonder vast maandbedrag; de hypotheek gaat daar ruim overheen.
-        val saved = post("/items", mapOf(
-            "items" to listOf(item(wonen, "  Hypotheek  ", 1000, 1, month.minusMonths(2).toString())),
-            "budgets" to listOf(mapOf("id" to vakantie, "budget" to 500, "period" to "Y"))))
-        assertEquals(2, saved.path("meta").path("items").size())
-        assertEquals("Hypotheek", saved.path("meta").path("items").first { it.path("categoryId").asLong() == wonen }.path("name").asText())
-        assertEquals(500, saved.path("meta").path("categories").first { it.path("id").asLong() == vakantie }.path("budget").asInt())
+        // Een terugkerende post met een bedrag in deze maand is het budget van de categorie; de hypotheek gaat daar ruim overheen.
+        val saved = post("/posts", mapOf("categoryId" to wonen, "name" to "Hypotheek", "type" to "R", "every" to 1, "payment" to "AUTO", "level" to "VERPLICHT",
+            "lines" to listOf(mapOf("budgetId" to budget, "months" to inMonth))))
+        val hypotheek = saved.path("meta").post("Hypotheek")!!.path("id").asLong()
         repo.clearAlert(month.toString(), wonen, 100)
         repo.clearAlert(month.toString(), wonen, 90)
         alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
         alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
         assertEquals(1, repo.notifications().count { it.kind == "OVER" && it.title.contains("Wonen") })
 
-        // Ongedaan maken draait de post en het aangepaste budget samen terug.
+        // Ongedaan maken haalt de post en zijn budgetregel samen weg.
         val undone = post("/undo", mapOf("token" to saved.path("undo").asText())).path("meta")
-        assertEquals(1, undone.path("items").size())
-        assertTrue(undone.path("categories").first { it.path("id").asLong() == vakantie }.path("budget").isNull)
+        assertEquals(null, undone.post("Hypotheek"))
+        assertEquals(null, undone.line(hypotheek))
 
-        // Wijzigen en verwijderen.
+        // Budgetregels wijzigen; zonder maanden gaat de post uit het budget, en dat is ongedaan te maken.
         val id = holiday.path("id").asLong()
-        val changed = post("/items", mapOf("items" to listOf(item(vakantie, "Zomervakantie", 3500, 12, month.toString()) + mapOf("id" to id)))).path("meta").path("items").single()
-        assertEquals(3500, changed.path("amount").asInt())
-        assertEquals(12, changed.path("every").asInt())
-        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "", 10, 1, month.toString())))))
-        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Fout ritme", 10, 5, month.toString())))))
-        assertEquals(400, status(mapOf("items" to listOf(item(vakantie, "Geen maand", 10, 1, "volgend jaar")))))
-        assertEquals(400, status(mapOf("items" to listOf(item(ledger.category("INTERN"), "Telt niet mee", 10, 1, month.toString())))))
+        val changed = post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to budget, "postId" to id, "months" to months(250))))).path("meta")
+        assertEquals(3000, changed.line(id)!!.path("months").sumOf { it.asInt() })
+        val out = post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to budget, "postId" to id, "months" to null))))
+        assertEquals(null, out.path("meta").line(id))
+        assertEquals(3000, post("/undo", mapOf("token" to out.path("undo").asText())).path("meta").line(id)!!.path("months").sumOf { it.asInt() })
+        assertEquals(400, status(HttpMethod.POST, "/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to budget, "postId" to id, "months" to listOf(1, 2))))))
 
-        // Ook inkomsten hebben een budget: een vast bedrag per maand, iets eenmaligs en een wisselend bedrag.
-        val salaris = ledger.category("SALARIS")
-        val inkomen = ledger.category("INKOMEN")
-        val income = post("/items", mapOf(
-            "items" to listOf(item(salaris, "Loon", 4000, 1, month.toString()), item(inkomen, "Teruggave", 900, 0, month.plusMonths(4).toString())),
-            "budgets" to listOf(mapOf("id" to inkomen, "budget" to 50, "period" to "M")))).path("meta")
-        val incomeItems = income.path("items").filter { it.path("categoryId").asLong() in setOf(salaris, inkomen) }
-        assertEquals(setOf("Loon", "Teruggave"), incomeItems.map { it.path("name").asText() }.toSet())
-        assertEquals(50, income.path("categories").first { it.path("id").asLong() == inkomen }.path("budget").asInt())
-        // Een inkomstenbudget geeft geen melding, en de categorie wijzigen laat het budget staan.
-        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
-        assertTrue(repo.notifications().none { it.title.contains("Salaris") || it.title.contains("Overige inkomsten") })
-        val edited = post("/categories", mapOf("id" to inkomen, "name" to "Overige inkomsten", "icon" to "💰", "color" to "#4caf7d", "kind" to "INCOME",
-            "budget" to 50, "period" to "M")).path("meta").path("categories").first { it.path("id").asLong() == inkomen }
-        assertEquals(50, edited.path("budget").asInt())
-        incomeItems.forEach { rest.exchange("/api/v1/items/${it.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java) }
-        post("/budgets", mapOf("budgets" to listOf(mapOf("id" to inkomen, "budget" to null, "period" to "M"))))
-        val removed = rest.exchange("/api/v1/items/$id", HttpMethod.DELETE, null, String::class.java)
+        // Wijzigen, en wat niet mag.
+        val renamed = post("/posts", mapOf("id" to id, "categoryId" to vakantie, "name" to "Zomervakantie Italië", "type" to "E", "start" to month.toString(),
+            "end" to month.toString())).path("meta").post("Zomervakantie Italië")!!
+        assertEquals(month.toString(), renamed.path("end").asText())
+        assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "", "type" to "R")))
+        assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Fout ritme", "type" to "R", "every" to 5)))
+        assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Geen maand", "type" to "R", "start" to "volgend jaar")))
+        assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Nog een Overig", "type" to "O")))
+
+        // Een post met een regel krijgt zijn betalingen; weghalen zet regel en betalingen terug op Overig.
+        val boodschappen = ledger.category("BOODSCHAPPEN")
+        val ah = post("/posts", mapOf("categoryId" to boodschappen, "name" to "Supermarkt", "type" to "R",
+            "rules" to listOf(mapOf("merchantKey" to "ALBERT HEIJN", "direction" to "AF"))))
+        val supermarkt = ah.path("meta").post("Supermarkt")!!.path("id").asLong()
+        val p = get("/ledger")
+        assertTrue(p.of("ALBERT HEIJN").filter { it[3].asLong() < 0 }.all { it[POST].asLong() == supermarkt })
+        val removed = rest.exchange("/api/v1/posts/$supermarkt", HttpMethod.DELETE, null, String::class.java)
         assertTrue(removed.statusCode.is2xxSuccessful) { removed.body.orEmpty() }
-        assertEquals(0, mapper.readTree(removed.body).path("meta").path("items").size())
-        assertEquals(0, get("/ledger").path("items").size())
+        val gone = mapper.readTree(removed.body).path("meta")
+        assertEquals(null, gone.post("Supermarkt"))
+        val rule = gone.path("rules").first { it.path("merchantKey").asText() == "ALBERT HEIJN" && it.path("direction").asText() == "AF" }
+        assertEquals(gone.other(boodschappen), rule.path("postId").asLong())
+        rest.exchange("/api/v1/rules/${rule.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java)
+        assertTrue(get("/ledger").of("ALBERT HEIJN").all { it[SOURCE].asText() == "S" })
+
+        // Ook inkomsten hebben posten; een inkomstenbudget geeft geen melding.
+        val salaris = ledger.category("SALARIS")
+        post("/posts", mapOf("categoryId" to salaris, "name" to "Loon", "type" to "R", "lines" to listOf(mapOf("budgetId" to budget, "months" to months(4000)))))
+        alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
+        assertTrue(repo.notifications().none { it.title.contains("Salaris") })
+        listOf("Loon", "Zomervakantie Italië").forEach { name ->
+            rest.exchange("/api/v1/posts/${get("/ledger").post(name)!!.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java)
+        }
+        assertEquals(25, get("/ledger").path("posts").size())
     }
 
     @Test @Order(8)
@@ -263,31 +284,38 @@ class BudgetApiTest {
         assertTrue(overig.path("description").asText().startsWith("Kleine dingen")) { overig.toString() }
         assertTrue(ledger.path("categories").all { it.path("sys").asText().isEmpty() || it.path("description").asText().isNotBlank() })
         val boodschappen = ledger.category("BOODSCHAPPEN")
-        val basis = mapOf("id" to boodschappen, "name" to "Boodschappen", "icon" to "🛒", "color" to "#3d9a50", "kind" to "EXPENSE", "period" to "M")
-        val described = post("/categories", basis + mapOf("budget" to 1, "description" to "  Eten en   drinken voor thuis ", "nature" to "F")).byId(boodschappen)
+        val basis = mapOf("id" to boodschappen, "name" to "Boodschappen", "icon" to "🛒", "color" to "#3d9a50", "kind" to "EXPENSE")
+        val described = post("/categories", basis + mapOf("description" to "  Eten en   drinken voor thuis ")).byId(boodschappen)
         assertEquals("Eten en drinken voor thuis", described.path("description").asText())
-        assertEquals("F", described.path("nature").asText())
         // Wie de toelichting weglaat, laat hem staan; leegmaken kan ook, en blijft leeg.
-        assertEquals("Eten en drinken voor thuis", post("/categories", basis + mapOf("budget" to 1)).byId(boodschappen).path("description").asText())
-        assertEquals(400, status("/categories", basis + mapOf("nature" to "X")))
+        assertEquals("Eten en drinken voor thuis", post("/categories", basis).byId(boodschappen).path("description").asText())
+        assertEquals("", post("/categories", basis + mapOf("description" to "")).byId(boodschappen).path("description").asText())
+        assertEquals(400, status("/categories", basis + mapOf("kind" to "X")))
 
-        // Bij vaste lasten is "bijna op" geen nieuws; bij wisselende uitgaven wel.
+        // Bij vaste lasten (de terugkerende posten zijn het grootste deel van het budget) is "bijna op" geen nieuws; bij wisselende uitgaven wel.
         val month = java.time.YearMonth.now()
-        val spent = ledger.path("transactions").filter { it[CATEGORY].asLong() == boodschappen && it[2].asText().startsWith(month.toString()) }
+        val p = ledger.postCats()
+        val spent = ledger.path("transactions").filter { it.cat(p) == boodschappen && it[2].asText().startsWith(month.toString()) }
             .sumOf { -it[3].asDouble() / 100 }
         assertTrue(spent > 10) { "Geen boodschappen deze maand in de voorbeeldgegevens: $spent" }
         // Een budget waarvan nu ruim 95% is gebruikt: voorbij de grens (hierboven op 90% gezet), maar nog niet op.
-        val roomy = mapOf("budget" to Math.ceil(spent / 0.96), "description" to "")
+        val roomy = Math.ceil(spent / 0.96)
         fun warnings() = repo.notifications().count { it.kind == "WARN" && it.title.contains("Boodschappen") }
+        val budget = ledger.activeBudget()
+        val pakket = post("/posts", mapOf("categoryId" to boodschappen, "name" to "Boodschappenpakket", "type" to "R",
+            "lines" to listOf(mapOf("budgetId" to budget, "months" to months(roomy))))).path("meta")
+            .path("posts").first { it.path("name").asText() == "Boodschappenpakket" }.path("id").asLong()
+        post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to budget, "postId" to ledger.other(boodschappen), "months" to null))))
         listOf(90, 100).forEach { repo.clearAlert(month.toString(), boodschappen, it) }
-        assertEquals("", post("/categories", basis + roomy + mapOf("nature" to "F")).byId(boodschappen).path("description").asText())
         alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
         assertEquals(0, warnings())
-        post("/categories", basis + roomy + mapOf("nature" to "V"))
+        post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to budget, "postId" to pakket, "months" to null),
+            mapOf("budgetId" to budget, "postId" to ledger.other(boodschappen), "months" to months(roomy)))))
         // De eigen wijziging heeft de stand al vastgelegd; pas een nieuwe boeking geeft een bericht.
         listOf(90, 100).forEach { repo.clearAlert(month.toString(), boodschappen, it) }
         alerts.evaluate(notify = true, added = 1, today = LocalDate.now())
         assertEquals(1, warnings())
+        rest.exchange("/api/v1/posts/$pakket", HttpMethod.DELETE, null, String::class.java)
 
         // Een regel voor een hele rekening: alles wat daar binnenkomt, behalve wat een eigen rekening of een preciezere regel al opeist.
         val income = ledger.category("INKOMEN")
@@ -315,8 +343,9 @@ class BudgetApiTest {
         // Sinds de derde test: de wegenbelasting staat via een eigen regel bij Vervoer, de rest bij Belastingen.
         val rule = ledger.path("rules").first { it.path("merchantKey").asText() == "BELASTINGDIENST" && it.path("contains").asText().isNotEmpty() }
         assertEquals(vervoer, rule.path("categoryId").asLong())
-        val road = ledger.of("BELASTINGDIENST").filter { it[CATEGORY].asLong() == vervoer }
-        val other = ledger.of("BELASTINGDIENST").filter { it[CATEGORY].asLong() == belasting }
+        val p = ledger.postCats()
+        val road = ledger.of("BELASTINGDIENST").filter { it.cat(p) == vervoer }
+        val other = ledger.of("BELASTINGDIENST").filter { it.cat(p) == belasting }
         assertTrue(road.isNotEmpty() && other.isNotEmpty())
         // Eén betaling van de rest kreeg ooit een eigen keuze; ook die gaat mee.
         val loose = other.first()[0].asLong()
@@ -327,22 +356,22 @@ class BudgetApiTest {
             "items" to listOf(mapOf("txns" to listOf(loose), "categoryId" to zakelijk)),
         ))
         val after = get("/ledger").of("BELASTINGDIENST")
-        assertEquals(road.size + 1, after.count { it[CATEGORY].asLong() == zakelijk })
-        assertEquals(0, after.count { it[CATEGORY].asLong() == vervoer })
+        assertEquals(road.size + 1, after.count { it.cat(p) == zakelijk })
+        assertEquals(0, after.count { it.cat(p) == vervoer })
         // De andere regel van dezelfde tegenpartij blijft waar hij was, en er komt geen regel bij.
-        assertEquals(other.size - 1, after.count { it[CATEGORY].asLong() == belasting })
+        assertEquals(other.size - 1, after.count { it.cat(p) == belasting })
         assertEquals(ledger.path("rules").size(), moved.path("meta").path("rules").size())
 
         // Eén keer ongedaan maken zet de regel en de losse keuze allebei terug.
         post("/undo", mapOf("token" to moved.path("undo").asText()))
         val back = get("/ledger")
-        assertEquals(road.size + 1, back.of("BELASTINGDIENST").count { it[CATEGORY].asLong() == vervoer })
+        assertEquals(road.size + 1, back.of("BELASTINGDIENST").count { it.cat(p) == vervoer })
         assertEquals(vervoer, back.path("rules").first { it.path("id").asLong() == rule.path("id").asLong() }.path("categoryId").asLong())
 
         fun status(body: Any) = rest.exchange("/api/v1/assign", HttpMethod.POST,
             HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
         assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to 999_999, "categoryId" to zakelijk)))))
-        assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to rule.path("id").asLong(), "categoryId" to ledger.category("ONBEKEND"))))))
+        assertEquals(400, status(mapOf("moves" to listOf(mapOf("id" to rule.path("id").asLong(), "categoryId" to 999_999)))))
     }
 
     @Test @Order(10)
@@ -395,94 +424,53 @@ class BudgetApiTest {
     }
 
     @Test @Order(30)
-    fun `een bezuinigingsplan verandert het budget pas bij doorvoeren, en de app bewaakt waarmee gestopt is`() {
+    fun `budgetten naast elkaar, een actief budget, en een melding als een beeindigde post toch weer afschrijft`() {
         val ledger = get("/ledger")
         val abonnementen = ledger.category("ABONNEMENT")
         val month = java.time.YearMonth.now()
-        fun status(path: String, body: Any) = rest.exchange("/api/v1$path", HttpMethod.POST,
-            HttpEntity(mapper.writeValueAsString(body), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }), String::class.java).statusCode.value()
-        fun JsonNode.item(name: String) = path("items").firstOrNull { it.path("name").asText() == name }
-        fun JsonNode.budget() = path("categories").first { it.path("id").asLong() == abonnementen }.path("budget")
-        fun JsonNode.plan(name: String) = path("plans").first { it.path("name").asText() == name }
+        fun status(method: HttpMethod, path: String, body: Any? = null) = rest.exchange("/api/v1$path", method,
+            body?.let { HttpEntity(mapper.writeValueAsString(it), HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }) }, String::class.java).statusCode.value()
+        fun JsonNode.budget(name: String) = path("budgets").first { it.path("name").asText() == name }
+        val main = ledger.activeBudget()
 
-        val saved = post("/items", mapOf(
-            "items" to listOf(
-                mapOf("categoryId" to abonnementen, "name" to "Proefkrant", "amount" to 38, "every" to 1, "start" to month.toString(), "merchantKey" to "PROEFKRANT"),
-                mapOf("categoryId" to abonnementen, "name" to "Proefmobiel", "amount" to 34, "every" to 1, "start" to month.toString())),
-            "budgets" to listOf(mapOf("id" to abonnementen, "budget" to 48, "period" to "M")))).path("meta")
-        val krant = saved.item("Proefkrant")!!.path("id").asLong()
-        val mobiel = saved.item("Proefmobiel")!!.path("id").asLong()
+        val krant = post("/posts", mapOf("categoryId" to abonnementen, "name" to "Proefkrant", "type" to "R", "every" to 1,
+            "lines" to listOf(mapOf("budgetId" to main, "months" to months(38))), "rules" to listOf(mapOf("merchantKey" to "PROEFKRANT"))))
+            .path("meta").path("posts").first { it.path("name").asText() == "Proefkrant" }.path("id").asLong()
 
-        // Een plan zegt alleen wat er anders wordt; het budget blijft zoals het is.
-        val plan = post("/plans", mapOf("name" to " Voorzichtig ")).path("meta").plan("Voorzichtig").path("id").asLong()
-        assertEquals(400, status("/plans", mapOf("name" to "voorzichtig")))
-        assertEquals(400, status("/plans", mapOf("name" to "")))
-        val changed = post("/plans/$plan/changes", mapOf(
-            "items" to listOf(mapOf("itemId" to krant, "amount" to 0), mapOf("itemId" to mobiel, "amount" to 25)),
-            "categories" to listOf(mapOf("categoryId" to abonnementen, "budget" to 40, "period" to "M")))).path("meta")
-        assertEquals(48, changed.budget().asInt())
-        assertEquals(38, changed.item("Proefkrant")!!.path("amount").asInt())
-        assertEquals(listOf(0, 25), changed.plan("Voorzichtig").path("items").map { it.path("amount").asInt() })
-        assertEquals(40, changed.plan("Voorzichtig").path("categories").single().path("budget").asInt())
-        // Hetzelfde bedrag als in het budget is geen wijziging; een plan gaat alleen over uitgaven.
-        val same = post("/plans/$plan/changes", mapOf("items" to listOf(mapOf("itemId" to mobiel, "amount" to 34)))).path("meta")
-        assertEquals(1, same.plan("Voorzichtig").path("items").size())
-        post("/plans/$plan/changes", mapOf("items" to listOf(mapOf("itemId" to mobiel, "amount" to 25))))
-        assertEquals(400, status("/plans/$plan/changes", mapOf("categories" to listOf(mapOf("categoryId" to ledger.category("SALARIS"), "budget" to 10, "period" to "M")))))
-        assertEquals(400, status("/plans/999999/changes", mapOf("items" to emptyList<Any>())))
+        // Een kopie heeft dezelfde budgetregels en is los te veranderen; de naam is uniek.
+        val copy = post("/budgets", mapOf("name" to " Besparing ", "year" to 2027, "copyOf" to main)).path("meta").budget("Besparing")
+        assertEquals(main, copy.path("basedOn").asLong())
+        assertEquals(ledger.path("budgets").first { it.path("id").asLong() == main }.path("lines").size() + 1, copy.path("lines").size())
+        assertEquals(400, status(HttpMethod.POST, "/budgets", mapOf("name" to "besparing", "year" to 2027)))
+        assertEquals(400, status(HttpMethod.POST, "/budgets", mapOf("name" to "", "year" to 2027)))
+        val saving = copy.path("id").asLong()
+        val lowered = post("/budget-lines", mapOf("lines" to listOf(mapOf("budgetId" to saving, "postId" to krant, "months" to null)))).path("meta")
+        assertTrue(lowered.budget("Besparing").path("lines").none { it.path("postId").asLong() == krant })
+        assertTrue(lowered.path("budgets").first { it.path("id").asLong() == main }.path("lines").any { it.path("postId").asLong() == krant })
+        val renamed = post("/budgets", mapOf("id" to saving, "name" to "Besparing 2027", "year" to 2027)).path("meta")
+        assertEquals(2, renamed.path("budgets").size())
 
-        // Een kopie is een tweede plan met dezelfde wijzigingen, en krijgt een andere naam.
-        val copy = post("/plans", mapOf("name" to "Stevig", "copyOf" to plan)).path("meta").plan("Stevig")
-        assertEquals(2, copy.path("items").size())
-        val renamed = post("/plans", mapOf("id" to copy.path("id").asLong(), "name" to "Stevig plan")).path("meta")
-        assertEquals(listOf("Voorzichtig", "Stevig plan"), renamed.path("plans").map { it.path("name").asText() })
+        // Eén budget is actief; het actieve budget kan niet weg, een ander wel (en terug).
+        assertEquals(saving, post("/budgets/$saving/activate", emptyMap<String, String>()).path("meta").activeBudget())
+        assertEquals(400, status(HttpMethod.DELETE, "/budgets/$saving"))
+        post("/budgets/$main/activate", emptyMap<String, String>())
+        val removed = mapper.readTree(rest.exchange("/api/v1/budgets/$saving", HttpMethod.DELETE, null, String::class.java).body)
+        assertEquals(1, removed.path("meta").path("budgets").size())
+        assertEquals(2, post("/undo", mapOf("token" to removed.path("undo").asText())).path("meta").path("budgets").size())
 
-        // Doorvoeren: het budget wordt wat het plan zegt, het plan verdwijnt, en de app bewaakt waarmee gestopt is.
-        val applied = post("/plans/$plan/apply", emptyMap<String, String>())
-        val after = applied.path("meta")
-        assertEquals(null, after.item("Proefkrant"))
-        assertEquals(25, after.item("Proefmobiel")!!.path("amount").asInt())
-        assertEquals(40, after.budget().asInt())
-        assertEquals(listOf("Stevig plan"), after.path("plans").map { it.path("name").asText() })
-        assertEquals(listOf(mobiel), after.plan("Stevig plan").path("items").map { it.path("itemId").asLong() })
-        assertEquals(listOf("PROEFKRANT"), after.path("stopped").map { it.path("merchantKey").asText() })
-
-        // Ongedaan maken zet het budget, het plan en de andere plannen terug.
-        val undone = post("/undo", mapOf("token" to applied.path("undo").asText())).path("meta")
-        assertEquals(38, undone.item("Proefkrant")!!.path("amount").asInt())
-        assertEquals(34, undone.item("Proefmobiel")!!.path("amount").asInt())
-        assertEquals(48, undone.budget().asInt())
-        assertEquals(listOf(2, 2), undone.path("plans").map { it.path("items").size() })
-        assertEquals(0, undone.path("stopped").size())
-
-        // Na het doorvoeren schrijft de krant toch weer af: dat geeft precies één melding per afschrijving.
-        val watched = post("/plans/$plan/apply", emptyMap<String, String>()).path("meta").path("stopped").single()
+        // De krant loopt tot vorige maand; schrijft hij daarna toch weer af, dan volgt precies één melding per afschrijving.
+        post("/posts", mapOf("id" to krant, "categoryId" to abonnementen, "name" to "Proefkrant", "type" to "R", "every" to 1, "end" to month.minusMonths(1).toString()))
         val account = repo.accounts().first { it.included }.id
         val tomorrow = LocalDate.now().plusDays(1)
         repo.insertTxn(nl.vdzon.budget.ledger.Txn("proefkrant-1", 0, account, tomorrow, java.math.BigDecimal("-38.00"), "Proefkrant", "", "Abonnement", "PROEFKRANT",
             "Proefkrant", "Abonnement", "", null, null, "", null), java.time.Instant.now())
-        post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "PROEFKRANT", "categoryId" to abonnementen))))
+        post("/assign", mapOf("items" to listOf(mapOf("merchantKey" to "PROEFKRANT", "postId" to krant))))
         fun warnings() = repo.notifications().count { it.kind == "STOPPED" && it.title.contains("Proefkrant") }
         alerts.evaluate(notify = false, today = tomorrow)
         assertEquals(0, warnings())
         alerts.evaluate(notify = true, added = 1, today = tomorrow)
         alerts.evaluate(notify = true, added = 1, today = tomorrow)
         assertEquals(1, warnings())
-
-        // Zet je het terug in het budget, dan stopt het bewaken; los stoppen met bewaken kan ook.
-        val back = post("/items", mapOf("items" to listOf(
-            mapOf("categoryId" to abonnementen, "name" to "Proefkrant", "amount" to 38, "every" to 1, "start" to month.toString(), "merchantKey" to "PROEFKRANT"))))
-        assertEquals(0, back.path("meta").path("stopped").size())
-        val again = post("/undo", mapOf("token" to back.path("undo").asText())).path("meta").path("stopped").single()
-        assertEquals(watched.path("id").asLong(), again.path("id").asLong())
-        val gone = rest.exchange("/api/v1/stopped/${again.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java)
-        assertEquals(0, mapper.readTree(gone.body).path("meta").path("stopped").size())
-
-        // Een plan verwijderen kan ongedaan worden gemaakt.
-        val rest1 = get("/ledger").plan("Stevig plan").path("id").asLong()
-        val removed = rest.exchange("/api/v1/plans/$rest1", HttpMethod.DELETE, null, String::class.java)
-        assertEquals(0, mapper.readTree(removed.body).path("meta").path("plans").size())
-        assertEquals(1, post("/undo", mapOf("token" to mapper.readTree(removed.body).path("undo").asText())).path("meta").path("plans").size())
     }
 
     @Test @Order(31)
@@ -523,18 +511,19 @@ class BudgetApiTest {
         assertEquals(2, card.count { it[MERCHANT].asText() == "PROEFWINKEL" })
         // De afrekening bij de bank telt niet meer mee; het toevallig even grote bedrag wel.
         fun row(merchant: String) = ledger.path("transactions").first { it[MERCHANT].asText() == merchant && it[2].asText().startsWith("2026-10-0") && it[3].asLong() == -18045L }
-        assertEquals(ledger.category("INTERN"), row(debit.key)[CATEGORY].asLong())
+        val p = ledger.postCats()
+        assertEquals(ledger.category("INTERN"), row(debit.key).cat(p))
         assertEquals("I", row(debit.key)[SOURCE].asText())
-        assertNotEquals(ledger.category("INTERN"), row("PROEFGARAGE")[CATEGORY].asLong())
+        assertNotEquals(ledger.category("INTERN"), row("PROEFGARAGE").cat(p))
         assertEquals(listOf("2026-10-01"), ledger.path("cardStatements").map { it.path("date").asText() })
 
         // Telt de kaart niet mee, dan is de afrekening weer gewoon een uitgave aan de creditcard.
         post("/accounts/cc-9999", mapOf("label" to "", "included" to false))
         val without = get("/ledger")
-        assertEquals(without.category("CREDITCARD"), without.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }[CATEGORY].asLong())
+        assertEquals(without.category("CREDITCARD"), without.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }.cat(p))
         post("/accounts/cc-9999", mapOf("label" to "", "included" to true))
         val back = get("/ledger")
-        assertEquals(back.category("INTERN"), back.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }[CATEGORY].asLong())
+        assertEquals(back.category("INTERN"), back.path("transactions").first { it[MERCHANT].asText() == debit.key && it[3].asLong() == -18045L }.cat(p))
 
         // Nog een keer hetzelfde afschrift voegt niets toe.
         val again = upload("afschrift-2026-10.pdf", nl.vdzon.budget.cards.ExampleStatement.october())

@@ -5,8 +5,8 @@ import nl.vdzon.budget.config.AppSecrets
 import nl.vdzon.budget.ledger.Classifier
 import nl.vdzon.budget.ledger.Knowledge
 import nl.vdzon.budget.ledger.LedgerRepository
+import nl.vdzon.budget.ledger.Post
 import nl.vdzon.budget.ledger.PushSubscription
-import nl.vdzon.budget.ledger.isFixed
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -59,68 +59,67 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         val month = YearMonth.from(today)
         val monthName = months[today.monthValue - 1]
         val daysLeft = month.lengthOfMonth() - today.dayOfMonth
-        fun spent(inPeriod: (LocalDate) -> Boolean) = transactions.filter { it.categoryId != null && inPeriod(it.booked) }
-            .groupBy { it.categoryId!! }.mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, t -> sum - t.amount } }
-        val thisMonth = spent { YearMonth.from(it) == month }
-        val thisYear = spent { it.year == today.year }
+        val posts = repo.posts()
+        val categoryOf = posts.associate { it.id to it.categoryId }
+        val thisMonth = transactions.filter { it.postId != null && YearMonth.from(it.booked) == month }
+            .groupBy { categoryOf[it.postId] ?: 0L }.mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, t -> sum - t.amount } }
         val messages = mutableListOf<Message>()
 
         // De melding opent de categorie op de maand waar ze over gaat; zonder maand toont die pagina twaalf maanden.
         fun link(id: Long) = "#/categorie/$id?m=$month"
 
-        fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, yearly: Boolean, warn: Boolean) {
+        fun check(id: Long, label: String, spent: BigDecimal, budget: BigDecimal, periodKey: String, warn: Boolean) {
             val percent = spent.multiply(BigDecimal(100)).divide(budget, 0, RoundingMode.DOWN).toInt()
-            val period = if (yearly) "dit jaar" else "in $monthName"
+            val period = "in $monthName"
             var message: Message? = null
             if (warnAt in 1..99) {
                 if (percent >= warnAt && warn) {
                     if (repo.markAlert(periodKey, id, warnAt) && percent < 100) message = Message("WARN", "$label: $percent% van het budget gebruikt",
-                        "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + (if (yearly) "." else " voor de laatste $daysLeft dagen."), link(id))
+                        "${euro(spent)} van ${euro(budget)} $period. Nog ${euro(budget - spent)} over" + " voor de laatste $daysLeft dagen.", link(id))
                 } else repo.clearAlert(periodKey, id, warnAt)
             }
             if (percent >= 100) {
                 if (repo.markAlert(periodKey, id, 100) && notifyOver) message = Message("OVER", "$label: budget overschreden",
-                    "${euro(spent)} uitgegeven van ${euro(budget)} $period" + (if (yearly || daysLeft == 0) "." else ", met nog $daysLeft dagen te gaan."), link(id))
+                    "${euro(spent)} uitgegeven van ${euro(budget)} $period" + (if (daysLeft == 0) "." else ", met nog $daysLeft dagen te gaan."), link(id))
             } else repo.clearAlert(periodKey, id, 100)
             message?.let(messages::add)
         }
 
-        // Het budget van een periode is het vaste bedrag van de categorie plus de posten die in die periode vallen.
-        val items = repo.items().groupBy { it.categoryId }
-        val yearMonths = (1..12).map { YearMonth.of(today.year, it) }
-        fun budgetOf(c: nl.vdzon.budget.ledger.Category): BigDecimal {
-            val periods = if (c.period == "Y") yearMonths else listOf(month)
-            val posts = items[c.id].orEmpty().fold(BigDecimal.ZERO) { sum, item -> sum + item.amount.multiply(BigDecimal(periods.count(item::due))) }
-            return (c.budget ?: BigDecimal.ZERO) + posts
-        }
-        val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE }.map { it to budgetOf(it) }.filter { (_, budget) -> budget.signum() > 0 }
-        budgeted.forEach { (c, budget) ->
-            val yearly = c.period == "Y"
+        // Het budget van deze maand: wat het actieve budget voor de posten van een categorie in deze maand reserveert.
+        val active = repo.budgets().firstOrNull { it.active }
+        val index = today.monthValue - 1
+        val postById = posts.associateBy { it.id }
+        val lines = active?.lines.orEmpty().filter { it.months[index].signum() != 0 }.groupBy { postById[it.postId]?.categoryId ?: 0L }
+        val budgeted = repo.categories().filter { it.kind == Knowledge.EXPENSE }.map { c ->
+            val own = lines[c.id].orEmpty()
+            val other = own.filter { postById[it.postId]?.type == Post.OTHER }.fold(BigDecimal.ZERO) { sum, l -> sum + l.months[index] }
+            val rest = own.filter { postById[it.postId]?.type != Post.OTHER }.fold(BigDecimal.ZERO) { sum, l -> sum + l.months[index] }
+            Triple(c, other + rest, rest > BigDecimal.ZERO && rest >= other)
+        }.filter { (_, budget) -> budget.signum() > 0 }
+        budgeted.forEach { (c, budget, fixed) ->
             // Bij vaste lasten wordt het hele bedrag gewoon afgeschreven; alleen eroverheen gaan is nieuws.
-            check(c.id, "${c.icon} ${c.name}".trim(), (if (yearly) thisYear else thisMonth)[c.id] ?: BigDecimal.ZERO, budget,
-                if (yearly) today.year.toString() else month.toString(), yearly, warn = !isFixed(c, items[c.id].orEmpty()))
+            check(c.id, "${c.icon} ${c.name}".trim(), thisMonth[c.id] ?: BigDecimal.ZERO, budget, month.toString(), warn = !fixed)
         }
-        val monthly = budgeted.filter { (c, _) -> c.period == "M" }
-        if (monthly.size > 1) {
-            val total = monthly.fold(BigDecimal.ZERO) { sum, (_, budget) -> sum + budget }
-            val used = monthly.fold(BigDecimal.ZERO) { sum, (c, _) -> sum + (thisMonth[c.id] ?: BigDecimal.ZERO) }
+        if (budgeted.size > 1) {
+            val total = budgeted.fold(BigDecimal.ZERO) { sum, (_, budget) -> sum + budget }
+            val used = budgeted.fold(BigDecimal.ZERO) { sum, (c, _) -> sum + (thisMonth[c.id] ?: BigDecimal.ZERO) }
             if (used >= total) {
                 if (repo.markAlert(month.toString(), 0, 100) && notifyOver) messages += Message("OVER", "Het totale maandbudget is op",
                     "Samen ${euro(used)} uitgegeven van ${euro(total)} in $monthName.", "#/")
             } else repo.clearAlert(month.toString(), 0, 100)
         }
 
-        // Waarmee gestopt is bij het doorvoeren van een bezuinigingsplan: wordt er toch weer afgeschreven, dan is dat nieuws.
+        // Een post met een einde: wordt er daarna toch weer afgeschreven, dan is dat nieuws.
         // Alleen bij nieuwe boekingen: zonder [notify] blijft de afschrijving staan tot de volgende keer.
-        if (notify) repo.stopped().forEach { row ->
-            val since = row.notifiedOn ?: row.stoppedAt
-            val again = transactions.filter { it.merchantKey == row.merchantKey && it.categoryId == row.categoryId && it.amount.signum() < 0 && it.booked > since }
+        if (notify) posts.filter { it.end.isNotEmpty() && it.type != Post.OTHER }.forEach { post ->
+            val end = YearMonth.parse(post.end)
+            val again = transactions.filter { it.postId == post.id && it.amount.signum() < 0 && YearMonth.from(it.booked).isAfter(end) &&
+                (post.notifiedOn == null || it.booked > post.notifiedOn) }
             val last = again.maxByOrNull { it.booked } ?: return@forEach
-            repo.markStopped(row.id, last.booked)
-            val key = java.net.URLEncoder.encode(row.merchantKey, Charsets.UTF_8).replace("+", "%20")
-            messages += Message("STOPPED", "Toch weer afgeschreven: ${row.name}",
-                "Je wilde hiermee stoppen, maar op ${last.booked.dayOfMonth} ${months[last.booked.monthValue - 1]} is er ${euro(-last.amount)} afgeschreven.",
-                "#/betalingen?t=$key&c=${row.categoryId}")
+            repo.updatePost(post.copy(notifiedOn = last.booked))
+            messages += Message("STOPPED", "Toch weer afgeschreven: ${post.name}",
+                "Deze post liep tot en met ${months[end.monthValue - 1]} ${end.year}, maar op ${last.booked.dayOfMonth} ${months[last.booked.monthValue - 1]} is er ${euro(-last.amount)} afgeschreven.",
+                "#/post/${post.id}")
         }
 
         if (notify && added > 0 && settings["notifyReview"] != "false") {
@@ -130,7 +129,7 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
             if (open >= 5 && (last == null || last <= today.minusDays(3))) {
                 repo.putSetting("lastReviewPush", today.toString())
                 messages += Message("REVIEW", "$open betalingen kent de app niet",
-                    "Ze staan nu bij Nog te beoordelen. Eén tik per tegenpartij en ze vallen voortaan in de goede categorie.", "#/nakijken")
+                    "Ze zijn nog niet ingedeeld. Eén tik per tegenpartij en ze vallen voortaan in de goede categorie.", "#/nakijken")
             }
         }
         if (notify) messages.forEach { send(it.kind, it.title, it.body, it.link) }

@@ -22,9 +22,7 @@ data class MixedRequest(val merchantKey: String = "", val mixed: Boolean = true)
 data class NotFixedRequest(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "", val skip: Boolean = true)
 data class UndoRequest(val token: String = "")
 data class OrderRequest(val ids: List<Long> = emptyList())
-data class BudgetsRequest(val budgets: List<BudgetInput> = emptyList())
-data class ItemsRequest(val items: List<ItemInput> = emptyList(), val budgets: List<BudgetInput> = emptyList())
-data class PlanChangesRequest(val items: List<PlanItemInput> = emptyList(), val categories: List<PlanCategoryInput> = emptyList())
+data class LinesRequest(val lines: List<LineInput> = emptyList())
 data class AccountRequest(val label: String = "", val included: Boolean = true)
 data class ReadRequest(val upTo: Long = 0)
 data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", val auth: String = "", val device: String = "")
@@ -95,44 +93,35 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
         user(h); return private(ledger.reorderCategories(request.ids))
     }
 
+    @PostMapping("/posts")
+    fun savePost(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: PostInput) =
+        private(ledger.savePost(user(h), request))
+
+    /** Haalt een post weg; zijn regels en eigen keuzes gaan naar [into], of naar Overig van de categorie. */
+    @DeleteMapping("/posts/{id}")
+    fun deletePost(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long,
+        @RequestParam(required = false) into: Long?): ResponseEntity<Mutation> {
+        user(h); return private(ledger.deletePost(id, into))
+    }
+
+    @PostMapping("/budget-lines")
+    fun lines(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: LinesRequest): ResponseEntity<Mutation> {
+        user(h); return private(ledger.saveLines(request.lines))
+    }
+
     @PostMapping("/budgets")
-    fun budgets(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: BudgetsRequest): ResponseEntity<Mutation> {
-        user(h); return private(ledger.saveBudgets(request.budgets))
+    fun saveBudget(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: BudgetSave): ResponseEntity<Mutation> {
+        user(h); return private(ledger.saveBudget(request))
     }
 
-    @PostMapping("/items")
-    fun items(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: ItemsRequest): ResponseEntity<Mutation> {
-        user(h); return private(ledger.saveItems(request.items, request.budgets))
+    @PostMapping("/budgets/{id}/activate")
+    fun activate(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.activateBudget(id))
     }
 
-    @DeleteMapping("/items/{id}")
-    fun deleteItem(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
-        user(h); return private(ledger.deleteItem(id))
-    }
-
-    @PostMapping("/plans")
-    fun savePlan(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: PlanInput): ResponseEntity<Mutation> {
-        user(h); return private(ledger.savePlan(request))
-    }
-
-    @DeleteMapping("/plans/{id}")
-    fun deletePlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
-        user(h); return private(ledger.deletePlan(id))
-    }
-
-    @PostMapping("/plans/{id}/changes")
-    fun changePlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long, @RequestBody request: PlanChangesRequest): ResponseEntity<Mutation> {
-        user(h); return private(ledger.changePlan(id, request.items, request.categories))
-    }
-
-    @PostMapping("/plans/{id}/apply")
-    fun applyPlan(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
-        user(h); return private(ledger.applyPlan(id))
-    }
-
-    @DeleteMapping("/stopped/{id}")
-    fun unwatch(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
-        user(h); return private(ledger.unwatch(id))
+    @DeleteMapping("/budgets/{id}")
+    fun deleteBudget(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.deleteBudget(id))
     }
 
     /** Eén creditcardafschrift (pdf) inlezen; de app stuurt ze één voor één in. */

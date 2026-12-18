@@ -5,27 +5,25 @@ import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.support.GeneratedKeyHolder
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.sql.Date
 import java.sql.Statement
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
-import java.time.temporal.ChronoUnit
 
 data class Account(val id: String, val iban: String, val name: String, val label: String, val included: Boolean,
     val balance: BigDecimal?, val balanceAt: Instant?)
 
-data class Category(val id: Long, val name: String, val icon: String, val color: String, val kind: String, val sort: Int,
-    val budget: BigDecimal?, val period: String, val sys: String,
+data class Category(val id: Long, val name: String, val icon: String, val color: String, val kind: String, val sort: Int, val sys: String,
     /** Waar de categorie voor bedoeld is. */
-    val description: String = "",
-    /** F = vaste lasten, V = wisselend, leeg = afgeleid uit het budget (zie [isFixed]). */
-    val nature: String = "")
+    val description: String = "")
 
-data class Rule(val id: Long, val categoryId: Long, val merchantKey: String = "", val contains: String = "",
+/**
+ * Een regel deelt betalingen in bij een post. [categoryId] volgt uit de post; hij staat er voor het gemak bij
+ * (en zodat de kolom in de database gevuld blijft).
+ */
+data class Rule(val id: Long, val postId: Long, val categoryId: Long = 0, val merchantKey: String = "", val contains: String = "",
     val direction: String = "", val amountMin: BigDecimal? = null, val amountMax: BigDecimal? = null,
     val createdBy: String = "", val createdAt: Instant = Instant.now(),
     /** De korte code van de rekening waarvoor de regel geldt; leeg = alle rekeningen. */
@@ -35,50 +33,43 @@ data class Rule(val id: Long, val categoryId: Long, val merchantKey: String = ""
 }
 
 /**
- * Of een categorie uit vaste lasten bestaat. Zelf gekozen met [Category.nature]; anders afgeleid:
- * vast als de terugkerende posten samen minstens zo groot zijn als het losse bedrag. Bij vaste lasten is
- * "bijna op" geen nieuws: het hele bedrag wordt gewoon afgeschreven.
+ * Een post: één soort kosten (of inkomsten) binnen een categorie. Elke categorie heeft precies één post
+ * "Overig" ([type] O) voor alles wat nergens anders bij hoort. Verder terugkerend (R, om de [every]
+ * maanden, 0 = elke maand een ander bedrag) of eenmalig (E).
  */
-fun isFixed(c: Category, items: List<BudgetItem>): Boolean = when (c.nature) {
-    "F" -> true
-    "V" -> false
-    else -> {
-        val posts = items.filter { it.every > 0 }.fold(BigDecimal.ZERO) { sum, i -> sum + i.amount.divide(BigDecimal(i.every), 4, RoundingMode.HALF_UP) }
-        val base = (c.budget ?: BigDecimal.ZERO).let { if (c.period == "Y") it.divide(BigDecimal(12), 4, RoundingMode.HALF_UP) else it }
-        posts.signum() > 0 && posts >= base
+data class Post(val id: Long, val categoryId: Long, val name: String, val description: String = "", val type: String = RECURRING,
+    /** Verplicht, basis, comfort, luxe of zeer luxe; leeg = niet ingevuld. */
+    val level: String = "",
+    /** AUTO = automatische afschrijving, MANUAL = zelf betalen; leeg = niet ingevuld. */
+    val payment: String = "",
+    val every: Int = 1, val start: String = "", val end: String = "", val sort: Int = 0,
+    /** Wat een modaal gezin hieraan kwijt is, per maand, met de datum waarop dat is bepaald. */
+    val householdAmount: BigDecimal? = null, val householdAt: LocalDate? = null,
+    /** Tot wanneer betalingen na het einde al gemeld zijn. */
+    val notifiedOn: LocalDate? = null) {
+    companion object {
+        const val RECURRING = "R"
+        const val ONCE = "E"
+        const val OTHER = "O"
+        val LEVELS = setOf("", "VERPLICHT", "BASIS", "COMFORT", "LUXE", "ZEER_LUXE")
     }
 }
+
+/** Wat een budget per maand voor een post reserveert: [months] zijn januari tot en met december. */
+data class BudgetLine(val postId: Long, val months: List<BigDecimal>)
+/** Een budget: een verwachting per post per maand. Het actieve budget is het budget voor de meldingen. */
+data class Budget(val id: Long, val name: String, val year: Int, val active: Boolean, val basedOn: Long?, val sort: Int, val lines: List<BudgetLine>)
 
 data class Txn(val id: String, val n: Long, val accountId: String, val booked: LocalDate, val amount: BigDecimal,
     val counterparty: String, val counterpartyIban: String, val description: String, val merchantKey: String,
-    val merchantName: String, val detail: String, val hint: String, val manualCategoryId: Long?, val categoryId: Long?,
+    val merchantName: String, val detail: String, val hint: String, val manualPostId: Long?, val postId: Long?,
     val source: String, val ruleId: Long?)
 
-/** Een post in het budget: [amount] in de maanden waarin hij valt, bovenop het maandbedrag van de categorie. */
-data class BudgetItem(val id: Long, val categoryId: Long, val name: String, val amount: BigDecimal, val every: Int,
-    val start: String, val merchantKey: String = "") {
-    /** Valt deze post in [month]? Eenmalig ([every] 0) alleen in de startmaand, anders om de [every] maanden vanaf de start. */
-    fun due(month: YearMonth): Boolean {
-        val first = YearMonth.parse(start)
-        return if (every == 0) month == first else !month.isBefore(first) && ChronoUnit.MONTHS.between(first, month) % every == 0L
-    }
-}
-
 /**
- * Een reeks die de app als vaste last herkende, maar die het niet is. Een leeg [label] geldt voor
- * alles van die tegenpartij in die categorie.
+ * Een reeks die de app als terugkerend herkende, maar die het niet is: hij verschijnt dan niet meer
+ * als voorstel. Een leeg [label] geldt voor alles van die tegenpartij in die categorie.
  */
 data class NotFixed(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "")
-
-/** Wat een bezuinigingsplan aan een vast bedrag verandert: [amount] 0 is stoppen, anders het lagere bedrag per keer. */
-data class PlanItem(val itemId: Long = 0, val amount: BigDecimal = BigDecimal.ZERO)
-/** Het wisselende bedrag van een categorie in een plan. */
-data class PlanCategory(val categoryId: Long = 0, val budget: BigDecimal = BigDecimal.ZERO, val period: String = "M")
-/** Een bezuinigingsplan: een variant van het budget, die pas iets verandert als hij wordt doorgevoerd. */
-data class Plan(val id: Long, val name: String, val createdAt: Instant, val items: List<PlanItem>, val categories: List<PlanCategory>)
-/** Een vaste last waarmee gestopt is; komt er na [stoppedAt] toch weer een afschrijving, dan meldt de app dat. */
-data class Stopped(val id: Long, val merchantKey: String, val categoryId: Long, val name: String, val amount: BigDecimal,
-    val stoppedAt: LocalDate, val notifiedOn: LocalDate? = null)
 
 /** Een ingelezen creditcardafschrift: [balance] is wat de kaartmaatschappij daarna van de bankrekening afschrijft. */
 data class CardStatementRow(val card: String, val date: LocalDate, val balance: BigDecimal, val lines: Int)
@@ -108,22 +99,21 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     // ---- categorieën
     private val categoryMapper = RowMapper { rs, _ ->
         Category(rs.getLong("id"), rs.getString("name"), rs.getString("icon"), rs.getString("color"), rs.getString("kind"),
-            rs.getInt("sort"), rs.getBigDecimal("budget"), rs.getString("period"), rs.getString("sys"),
-            rs.getString("description").orEmpty(), rs.getString("nature"))
+            rs.getInt("sort"), rs.getString("sys"), rs.getString("description").orEmpty())
     }
     fun categories(): List<Category> = jdbc.query("select * from category order by sort, id", categoryMapper)
     fun insertCategory(c: Category): Long {
         val keys = GeneratedKeyHolder()
         jdbc.update({ con ->
-            con.prepareStatement("insert into category (name, icon, color, kind, sort, budget, period, sys, description, nature) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+            con.prepareStatement("insert into category (name, icon, color, kind, sort, sys, description) values (?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
                 setString(1, c.name); setString(2, c.icon); setString(3, c.color); setString(4, c.kind); setInt(5, c.sort)
-                setBigDecimal(6, c.budget); setString(7, c.period); setString(8, c.sys); setString(9, c.description); setString(10, c.nature)
+                setString(6, c.sys); setString(7, c.description)
             }
         }, keys)
         return keys.key!!.toLong()
     }
-    fun updateCategory(c: Category) = jdbc.update("update category set name = ?, icon = ?, color = ?, kind = ?, sort = ?, budget = ?, period = ?, description = ?, nature = ? where id = ?",
-        c.name, c.icon, c.color, c.kind, c.sort, c.budget, c.period, c.description, c.nature, c.id)
+    fun updateCategory(c: Category) = jdbc.update("update category set name = ?, icon = ?, color = ?, kind = ?, sort = ?, description = ? where id = ?",
+        c.name, c.icon, c.color, c.kind, c.sort, c.description, c.id)
     /** Zet de standaardtoelichting bij ingebouwde categorieën die er nog nooit een hadden; een eigen of leeggemaakte tekst blijft staan. */
     fun fillDescriptions(bySys: Map<String, String>) {
         bySys.forEach { (sys, text) -> jdbc.update("update category set description = ? where sys = ? and description is null", text, sys) }
@@ -131,105 +121,118 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     }
     fun deleteCategory(id: Long) = jdbc.update("delete from category where id = ?", id)
 
+    // ---- posten
+    private val postMapper = RowMapper { rs, _ ->
+        Post(rs.getLong("id"), rs.getLong("category_id"), rs.getString("name"), rs.getString("description"), rs.getString("post_type"),
+            rs.getString("post_level"), rs.getString("payment"), rs.getInt("every_months"), rs.getString("start_month"), rs.getString("end_month"),
+            rs.getInt("sort"), rs.getBigDecimal("household_amount"), rs.getDate("household_at")?.toLocalDate(), rs.getDate("notified_on")?.toLocalDate())
+    }
+    fun posts(): List<Post> = jdbc.query("select * from post order by category_id, sort, id", postMapper)
+    /** Met [Post.id] 0 krijgt de post een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
+    fun insertPost(p: Post): Long {
+        val columns = "category_id, name, description, post_type, post_level, payment, every_months, start_month, end_month, sort, household_amount, household_at, notified_on"
+        val values = arrayOf<Any?>(p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort,
+            p.householdAmount, p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf))
+        if (p.id != 0L) {
+            jdbc.update("insert into post (id, $columns) values (?, ${values.joinToString(", ") { "?" }})", p.id, *values)
+            return p.id
+        }
+        val keys = GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into post ($columns) values (${values.joinToString(", ") { "?" }})", arrayOf("id")).apply {
+                values.forEachIndexed { i, v -> setObject(i + 1, v) }
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun updatePost(p: Post) = jdbc.update(
+        "update post set category_id = ?, name = ?, description = ?, post_type = ?, post_level = ?, payment = ?, every_months = ?, start_month = ?, end_month = ?, sort = ?, household_amount = ?, household_at = ?, notified_on = ? where id = ?",
+        p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort, p.householdAmount,
+        p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.id)
+    fun deletePost(id: Long) {
+        jdbc.update("delete from budget_line where post_id = ?", id)
+        jdbc.update("delete from post where id = ?", id)
+    }
+
     // ---- regels
     private val ruleMapper = RowMapper { rs, _ ->
-        Rule(rs.getLong("id"), rs.getLong("category_id"), rs.getString("merchant_key"), rs.getString("contains"), rs.getString("direction"),
+        Rule(rs.getLong("id"), rs.getLong("post_id"), rs.getLong("category_id"), rs.getString("merchant_key"), rs.getString("contains"), rs.getString("direction"),
             rs.getBigDecimal("amount_min"), rs.getBigDecimal("amount_max"), rs.getString("created_by"), rs.getTimestamp("created_at").toInstant(),
             rs.getString("account"))
     }
-    fun rules(): List<Rule> = jdbc.query("select * from rule order by id", ruleMapper)
+    /** De categorie van een regel komt van zijn post. */
+    fun rules(): List<Rule> = jdbc.query("select r.id, r.post_id, p.category_id, r.merchant_key, r.contains, r.direction, r.amount_min, r.amount_max, r.created_by, r.created_at, r.account " +
+        "from rule r join post p on p.id = r.post_id order by r.id", ruleMapper)
+    private fun categoryOf(postId: Long): Long = jdbc.queryForObject("select category_id from post where id = ?", Long::class.java, postId)!!
     /** Met [Rule.id] 0 krijgt de regel een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
     fun insertRule(r: Rule): Long {
+        val category = categoryOf(r.postId)
         if (r.id != 0L) {
-            jdbc.update("insert into rule (id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                r.id, r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.createdBy, Timestamp.from(r.createdAt), r.account)
+            jdbc.update("insert into rule (id, post_id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                r.id, r.postId, category, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.createdBy, Timestamp.from(r.createdAt), r.account)
             return r.id
         }
         val keys = GeneratedKeyHolder()
         jdbc.update({ con ->
-            con.prepareStatement("insert into rule (category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
-                setLong(1, r.categoryId); setString(2, r.merchantKey); setString(3, r.contains); setString(4, r.direction)
-                setBigDecimal(5, r.amountMin); setBigDecimal(6, r.amountMax); setString(7, r.createdBy); setTimestamp(8, Timestamp.from(r.createdAt))
-                setString(9, r.account)
+            con.prepareStatement("insert into rule (post_id, category_id, merchant_key, contains, direction, amount_min, amount_max, created_by, created_at, account) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setLong(1, r.postId); setLong(2, category); setString(3, r.merchantKey); setString(4, r.contains); setString(5, r.direction)
+                setBigDecimal(6, r.amountMin); setBigDecimal(7, r.amountMax); setString(8, r.createdBy); setTimestamp(9, Timestamp.from(r.createdAt))
+                setString(10, r.account)
             }
         }, keys)
         return keys.key!!.toLong()
     }
-    fun updateRule(r: Rule) = jdbc.update("update rule set category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ?, account = ? where id = ?",
-        r.categoryId, r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.account, r.id)
+    fun updateRule(r: Rule) = jdbc.update("update rule set post_id = ?, category_id = ?, merchant_key = ?, contains = ?, direction = ?, amount_min = ?, amount_max = ?, account = ? where id = ?",
+        r.postId, categoryOf(r.postId), r.merchantKey, r.contains, r.direction, r.amountMin, r.amountMax, r.account, r.id)
     fun deleteRule(id: Long) = jdbc.update("delete from rule where id = ?", id)
-
-    // ---- posten in het budget
-    private val itemMapper = RowMapper { rs, _ ->
-        BudgetItem(rs.getLong("id"), rs.getLong("category_id"), rs.getString("name"), rs.getBigDecimal("amount"), rs.getInt("every_months"),
-            rs.getString("start_month"), rs.getString("merchant_key"))
+    /** Regels en eigen keuzes van één post naar een andere ([to] null: regels weg, keuzes vervallen). */
+    fun movePostUse(from: Long, to: Long?) {
+        if (to == null) jdbc.update("delete from rule where post_id = ?", from)
+        else jdbc.update("update rule set post_id = ?, category_id = ? where post_id = ?", to, categoryOf(to), from)
+        jdbc.update("update txn set manual_post_id = ? where manual_post_id = ?", to, from)
     }
-    fun items(): List<BudgetItem> = jdbc.query("select * from budget_item order by category_id, start_month, id", itemMapper)
-    /** Met [BudgetItem.id] 0 krijgt de post een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
-    fun insertItem(i: BudgetItem): Long {
-        if (i.id != 0L) {
-            jdbc.update("insert into budget_item (id, category_id, name, amount, every_months, start_month, merchant_key) values (?, ?, ?, ?, ?, ?, ?)",
-                i.id, i.categoryId, i.name, i.amount, i.every, i.start, i.merchantKey)
-            return i.id
-        }
-        val keys = GeneratedKeyHolder()
-        jdbc.update({ con ->
-            con.prepareStatement("insert into budget_item (category_id, name, amount, every_months, start_month, merchant_key) values (?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
-                setLong(1, i.categoryId); setString(2, i.name); setBigDecimal(3, i.amount); setInt(4, i.every); setString(5, i.start); setString(6, i.merchantKey)
-            }
-        }, keys)
-        return keys.key!!.toLong()
-    }
-    fun updateItem(i: BudgetItem) = jdbc.update("update budget_item set category_id = ?, name = ?, amount = ?, every_months = ?, start_month = ?, merchant_key = ? where id = ?",
-        i.categoryId, i.name, i.amount, i.every, i.start, i.merchantKey, i.id)
-    fun deleteItem(id: Long) = jdbc.update("delete from budget_item where id = ?", id)
-    fun moveItems(from: Long, to: Long?) =
-        if (to == null) jdbc.update("delete from budget_item where category_id = ?", from)
-        else jdbc.update("update budget_item set category_id = ? where category_id = ?", to, from)
+    /** Houdt de categorie bij de regels gelijk aan die van hun post, na het verhuizen van een post. */
+    fun syncRuleCategories() = jdbc.update("update rule set category_id = (select p.category_id from post p where p.id = rule.post_id)")
 
-    // ---- bezuinigingsplannen
-    fun plans(): List<Plan> {
-        val items = jdbc.query("select * from plan_item order by plan_id, item_id") { rs, _ -> rs.getLong("plan_id") to PlanItem(rs.getLong("item_id"), rs.getBigDecimal("amount")) }
-            .groupBy({ it.first }, { it.second })
-        val categories = jdbc.query("select * from plan_category order by plan_id, category_id") { rs, _ ->
-            rs.getLong("plan_id") to PlanCategory(rs.getLong("category_id"), rs.getBigDecimal("budget"), rs.getString("period"))
+    // ---- budgetten
+    fun budgets(): List<Budget> {
+        val lines = jdbc.query("select * from budget_line order by budget_id, post_id") { rs, _ ->
+            rs.getLong("budget_id") to BudgetLine(rs.getLong("post_id"), (1..12).map { rs.getBigDecimal("m$it") })
         }.groupBy({ it.first }, { it.second })
-        return jdbc.query("select * from plan order by created_at, id") { rs, _ ->
+        return jdbc.query("select * from budget order by sort, id") { rs, _ ->
             val id = rs.getLong("id")
-            Plan(id, rs.getString("name"), rs.getTimestamp("created_at").toInstant(), items[id].orEmpty(), categories[id].orEmpty())
+            Budget(id, rs.getString("name"), rs.getInt("budget_year"), rs.getBoolean("active"), rs.longOrNull("based_on"), rs.getInt("sort"), lines[id].orEmpty())
         }
     }
-    /** Bewaart een plan met alles wat erin staat; met [Plan.id] 0 krijgt het een nieuw nummer, anders komt het met zijn oude nummer terug. */
-    fun insertPlan(p: Plan): Long {
-        val id = if (p.id != 0L) p.id.also { jdbc.update("insert into plan (id, name, created_at) values (?, ?, ?)", it, p.name, Timestamp.from(p.createdAt)) }
-        else GeneratedKeyHolder().also { keys ->
+    /** Bewaart een budget met al zijn regels; met [Budget.id] 0 krijgt het een nieuw nummer, anders komt het met zijn oude nummer terug. */
+    fun insertBudget(b: Budget): Long {
+        val id = if (b.id != 0L) b.id.also {
+            jdbc.update("insert into budget (id, name, budget_year, active, based_on, sort, created_at) values (?, ?, ?, ?, ?, ?, ?)",
+                it, b.name, b.year, b.active, b.basedOn, b.sort, Timestamp.from(Instant.now()))
+        } else GeneratedKeyHolder().also { keys ->
             jdbc.update({ con ->
-                con.prepareStatement("insert into plan (name, created_at) values (?, ?)", arrayOf("id")).apply { setString(1, p.name); setTimestamp(2, Timestamp.from(p.createdAt)) }
+                con.prepareStatement("insert into budget (name, budget_year, active, based_on, sort, created_at) values (?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                    setString(1, b.name); setInt(2, b.year); setBoolean(3, b.active); setObject(4, b.basedOn); setInt(5, b.sort)
+                    setTimestamp(6, Timestamp.from(Instant.now()))
+                }
             }, keys)
         }.key!!.toLong()
-        p.items.forEach { putPlanItem(id, it.itemId, it.amount) }
-        p.categories.forEach { putPlanCategory(id, it.categoryId, it.budget, it.period) }
+        b.lines.forEach { putLine(id, it.postId, it.months) }
         return id
     }
-    fun renamePlan(id: Long, name: String) = jdbc.update("update plan set name = ? where id = ?", name, id)
-    fun deletePlan(id: Long) {
-        jdbc.update("delete from plan_item where plan_id = ?", id)
-        jdbc.update("delete from plan_category where plan_id = ?", id)
-        jdbc.update("delete from plan where id = ?", id)
+    fun updateBudget(id: Long, name: String, year: Int) = jdbc.update("update budget set name = ?, budget_year = ? where id = ?", name, year, id)
+    fun activateBudget(id: Long) = jdbc.update("update budget set active = (id = ?)", id)
+    fun deleteBudget(id: Long) {
+        jdbc.update("delete from budget_line where budget_id = ?", id)
+        jdbc.update("update budget set based_on = null where based_on = ?", id)
+        jdbc.update("delete from budget where id = ?", id)
     }
-    /** Zet wat het plan met een vast bedrag doet; zonder [amount] geldt weer het bedrag uit het budget. */
-    fun putPlanItem(planId: Long, itemId: Long, amount: BigDecimal?) {
-        jdbc.update("delete from plan_item where plan_id = ? and item_id = ?", planId, itemId)
-        if (amount != null) jdbc.update("insert into plan_item (plan_id, item_id, amount) values (?, ?, ?)", planId, itemId, amount)
-    }
-    fun putPlanCategory(planId: Long, categoryId: Long, budget: BigDecimal?, period: String) {
-        jdbc.update("delete from plan_category where plan_id = ? and category_id = ?", planId, categoryId)
-        if (budget != null) jdbc.update("insert into plan_category (plan_id, category_id, budget, period) values (?, ?, ?, ?)", planId, categoryId, budget, period)
-    }
-    /** Ruimt op wat in een plan naar iets verwijst dat niet meer bestaat: een vast bedrag dat weg is, een categorie die geen uitgaven meer heeft. */
-    fun cleanPlans() {
-        jdbc.update("delete from plan_item where item_id not in (select id from budget_item)")
-        jdbc.update("delete from plan_category where category_id not in (select id from category where kind = 'EXPENSE')")
+    /** Zet de twaalf maandbedragen van een post in een budget; zonder [months] (of allemaal 0) staat de post er niet in. */
+    fun putLine(budgetId: Long, postId: Long, months: List<BigDecimal>?) {
+        jdbc.update("delete from budget_line where budget_id = ? and post_id = ?", budgetId, postId)
+        if (months == null || months.none { it.signum() != 0 }) return
+        jdbc.update("insert into budget_line (budget_id, post_id, ${(1..12).joinToString(", ") { "m$it" }}) values (?, ?, ${(1..12).joinToString(", ") { "?" }})",
+            budgetId, postId, *months.toTypedArray())
     }
 
     // ---- creditcardafschriften
@@ -242,29 +245,6 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     fun cardStatements(): List<CardStatementRow> = jdbc.query("select * from card_statement order by statement_date desc, card") { rs, _ ->
         CardStatementRow(rs.getString("card"), rs.getDate("statement_date").toLocalDate(), rs.getBigDecimal("balance"), rs.getInt("lines"))
     }
-
-    // ---- gestopte vaste lasten
-    fun stopped(): List<Stopped> = jdbc.query("select * from stopped order by stopped_at, id") { rs, _ ->
-        Stopped(rs.getLong("id"), rs.getString("merchant_key"), rs.getLong("category_id"), rs.getString("name"), rs.getBigDecimal("amount"),
-            rs.getDate("stopped_at").toLocalDate(), rs.getDate("notified_on")?.toLocalDate())
-    }
-    /** Met [Stopped.id] 0 krijgt de regel een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
-    fun insertStopped(row: Stopped): Long {
-        if (row.id != 0L) {
-            jdbc.update("insert into stopped (id, merchant_key, category_id, name, amount, stopped_at, notified_on) values (?, ?, ?, ?, ?, ?, ?)",
-                row.id, row.merchantKey, row.categoryId, row.name, row.amount, Date.valueOf(row.stoppedAt), row.notifiedOn?.let(Date::valueOf))
-            return row.id
-        }
-        val keys = GeneratedKeyHolder()
-        jdbc.update({ con ->
-            con.prepareStatement("insert into stopped (merchant_key, category_id, name, amount, stopped_at) values (?, ?, ?, ?, ?)", arrayOf("id")).apply {
-                setString(1, row.merchantKey); setLong(2, row.categoryId); setString(3, row.name); setBigDecimal(4, row.amount); setDate(5, Date.valueOf(row.stoppedAt))
-            }
-        }, keys)
-        return keys.key!!.toLong()
-    }
-    fun deleteStopped(id: Long) = jdbc.update("delete from stopped where id = ?", id)
-    fun markStopped(id: Long, notifiedOn: LocalDate) = jdbc.update("update stopped set notified_on = ? where id = ?", Date.valueOf(notifiedOn), id)
 
     // ---- geen vaste last
     fun notFixed(): List<NotFixed> = jdbc.query("select * from not_fixed order by merchant_key, category_id, label") { rs, _ ->
@@ -294,8 +274,8 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     private val txnMapper = RowMapper { rs, _ ->
         Txn(rs.getString("id"), rs.getLong("n"), rs.getString("account_id"), rs.getDate("booked").toLocalDate(), rs.getBigDecimal("amount"),
             rs.getString("counterparty"), rs.getString("counterparty_iban"), rs.getString("description"), rs.getString("merchant_key"),
-            rs.getString("merchant_name"), rs.getString("detail"), rs.getString("hint"), rs.longOrNull("manual_category_id"),
-            rs.longOrNull("category_id"), rs.getString("source"), rs.longOrNull("rule_id"))
+            rs.getString("merchant_name"), rs.getString("detail"), rs.getString("hint"), rs.longOrNull("manual_post_id"),
+            rs.longOrNull("post_id"), rs.getString("source"), rs.longOrNull("rule_id"))
     }
     fun transactions(): List<Txn> = jdbc.query("select * from txn order by booked, n", txnMapper)
     fun transactionCount(): Int = jdbc.queryForObject("select count(*) from txn", Int::class.java) ?: 0
@@ -309,24 +289,20 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         t.accountId, Date.valueOf(t.booked), t.amount, t.counterparty, t.counterpartyIban, t.description, t.merchantKey, t.merchantName, t.detail, t.hint, t.id)
     fun updateOutcomes(rows: List<Txn>) {
         if (rows.isEmpty()) return
-        jdbc.batchUpdate("update txn set category_id = ?, source = ?, rule_id = ? where id = ?", rows, 500) { ps, t ->
-            if (t.categoryId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, t.categoryId)
+        jdbc.batchUpdate("update txn set post_id = ?, source = ?, rule_id = ? where id = ?", rows, 500) { ps, t ->
+            if (t.postId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, t.postId)
             ps.setString(2, t.source)
             if (t.ruleId == null) ps.setNull(3, Types.BIGINT) else ps.setLong(3, t.ruleId)
             ps.setString(4, t.id)
         }
     }
-    fun setManual(ns: Collection<Long>, categoryId: Long?) {
+    fun setManual(ns: Collection<Long>, postId: Long?) {
         if (ns.isEmpty()) return
-        jdbc.batchUpdate("update txn set manual_category_id = ? where n = ?", ns.toList(), 500) { ps, n ->
-            if (categoryId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, categoryId)
+        jdbc.batchUpdate("update txn set manual_post_id = ? where n = ?", ns.toList(), 500) { ps, n ->
+            if (postId == null) ps.setNull(1, Types.BIGINT) else ps.setLong(1, postId)
             ps.setLong(2, n)
         }
     }
-    fun moveManual(from: Long, to: Long?) = jdbc.update("update txn set manual_category_id = ? where manual_category_id = ?", to, from)
-    fun moveRules(from: Long, to: Long?) =
-        if (to == null) jdbc.update("delete from rule where category_id = ?", from)
-        else jdbc.update("update rule set category_id = ? where category_id = ?", to, from)
 
     // ---- instellingen
     fun settings(): Map<String, String> = jdbc.query("select name, val from setting") { rs, _ -> rs.getString(1) to rs.getString(2) }.toMap()

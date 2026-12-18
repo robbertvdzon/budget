@@ -6,7 +6,9 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 class ClassifierTest {
-    private val categories = Knowledge.defaults.mapIndexed { i, d -> Category(i + 1L, d.name, d.icon, d.color, d.kind, i, null, d.period, d.sys) }
+    private val categories = Knowledge.defaults.mapIndexed { i, d -> Category(i + 1L, d.name, d.icon, d.color, d.kind, i, d.sys) }
+    /** Elke categorie heeft een post Overig; hier met hetzelfde nummer als de categorie, zodat de tests leesbaar blijven. */
+    private val posts = categories.map { Post(it.id, it.id, "Overig", type = Post.OTHER) }
     private fun id(sys: String) = categories.first { it.sys == sys }.id
 
     private fun txn(merchant: String, amount: String = "-10", description: String = "", iban: String = "", manual: Long? = null, hint: String = "",
@@ -14,7 +16,7 @@ class ClassifierTest {
         Txn("t", 1, account, LocalDate.of(2026, 5, 1), BigDecimal(amount), merchant, iban, description, merchant.uppercase(), merchant, "", hint, manual, null, "NONE", null)
 
     private fun classifier(vararg rules: Rule, mixed: Set<String> = emptySet(), own: List<String> = listOf("NL11 BANK 0000 0000 01")) =
-        Classifier(categories, rules.toList(), mixed, own)
+        Classifier(categories, posts, rules.toList(), mixed, own)
 
     @Test
     fun `eigen keuze gaat voor een regel en een regel voor een voorstel`() {
@@ -67,21 +69,26 @@ class ClassifierTest {
         val naam = Rule(1, id("UITETEN"), merchantKey = "TIKKIE")
         val tekst = Rule(2, id("CADEAU"), merchantKey = "TIKKIE", contains = "cadeau")
         val c = classifier(naam, tekst, mixed = setOf("TIKKIE"))
-        assertEquals(Outcome(id("ONBEKEND"), Classifier.NONE, null), c.classify(txn("Tikkie", description = "Etentje")))
+        assertEquals(Outcome(null, Classifier.NONE, null), c.classify(txn("Tikkie", description = "Etentje")))
         assertEquals(2L, c.classify(txn("Tikkie", description = "Cadeau Luc")).ruleId)
         // Het voorstel uit robberts-assistent blijft per betaling bruikbaar.
         assertEquals(Outcome(id("UITETEN"), Classifier.SUGGEST, null), c.classify(txn("Tikkie", description = "Etentje", hint = "UITETEN")))
     }
 
     @Test
-    fun `wat de app niet kent komt in de restpost, behalve geld dat binnenkomt`() {
-        val c = classifier(Rule(1, id("ONBEKEND"), merchantKey = "SLAGER"))
-        assertEquals(Outcome(id("ONBEKEND"), Classifier.NONE, null), c.classify(txn("Zomaar een winkel")))
-        // Een bijschrijving in een uitgavenpost zou het budget verlagen; die blijft zonder categorie.
+    fun `wat de app niet kent, krijgt nog geen post`() {
+        val c = classifier()
+        assertEquals(Outcome(null, Classifier.NONE, null), c.classify(txn("Zomaar een winkel")))
         assertEquals(Outcome(null, Classifier.NONE, null), c.classify(txn("Zomaar een winkel", amount = "40")))
-        // De restpost vult de app zelf: een regel of eigen keuze ervoor telt niet als ingedeeld.
-        assertEquals(Classifier.NONE, c.classify(txn("Slager")).source)
-        assertEquals(Classifier.NONE, c.classify(txn("Zomaar een winkel", manual = id("ONBEKEND"))).source)
+        // Een eigen keuze voor een post die niet (meer) bestaat, telt niet.
+        assertEquals(Classifier.NONE, c.classify(txn("Zomaar een winkel", manual = 999)).source)
+    }
+
+    @Test
+    fun `een regel wijst naar een post, ook als dat niet Overig is`() {
+        val netflix = Post(500, id("ABONNEMENT"), "Streaming")
+        val c = Classifier(categories, posts + netflix, listOf(Rule(1, 500, merchantKey = "NETFLIX")), emptySet(), emptyList())
+        assertEquals(Outcome(500, Classifier.RULE, 1), c.classify(txn("Netflix")))
     }
 
     @Test
@@ -98,7 +105,7 @@ class ClassifierTest {
         val winkel = listOf(txn("Kledingzaak", "-80", hint = "KLEDING"), txn("Kledingzaak", "30", hint = "KLEDING"))
         val payers = Classifier.payers(bakker + winkel)
         assertEquals(setOf("BAKKERIJ"), payers)
-        val c = Classifier(categories, emptyList(), emptySet(), emptyList(), payers)
+        val c = Classifier(categories, posts, emptyList(), emptySet(), emptyList(), payers)
         assertEquals(Outcome(id("BOODSCHAPPEN"), Classifier.SUGGEST, null), c.classify(bakker[0]))
         assertEquals(Outcome(null, Classifier.NONE, null), c.classify(bakker[2]))
         // Een retour bij een winkel blijft gewoon bij de uitgaven staan.

@@ -10,16 +10,14 @@ data class DefaultCategory(val sys: String, val name: String, val icon: String, 
 /**
  * Ingebouwde herkenning. Wat hiermee een categorie krijgt, geldt als ingedeeld; de gebruiker kan
  * het controleren en verplaatsen, maar hoeft het niet te bevestigen. Wat niet herkend wordt, komt
- * in de categorie [UNKNOWN] en is het enige dat om een keuze vraagt.
+ * zonder post en is het enige dat om een keuze vraagt.
  */
 object Knowledge {
     const val EXPENSE = "EXPENSE"
     const val INCOME = "INCOME"
     const val EXCLUDED = "EXCLUDED"
-    /** De restpost voor uitgaven die nergens onder vallen; de app vult hem zelf en hij is te begroten. */
+    /** De vroegere restpost "Nog te beoordelen"; sinds de posten is een betaling zonder post gewoon nog niet ingedeeld. */
     const val UNKNOWN = "ONBEKEND"
-    val unknownCategory = DefaultCategory(UNKNOWN, "Nog te beoordelen", "❓", "#9aa0a6", EXPENSE,
-        description = "Uitgaven die de app niet herkent. Deze categorie loopt leeg naarmate je meer indeelt.")
 
     val defaults = listOf(
         DefaultCategory("BOODSCHAPPEN", "Boodschappen", "🛒", "#3d9a50", EXPENSE, description = "Dagelijkse boodschappen: supermarkt, bakker, slager, groenteboer, markt en slijterij."),
@@ -43,7 +41,6 @@ object Knowledge {
         DefaultCategory("CREDITCARD", "Creditcard", "💳", "#52607a", EXPENSE, description = "De afrekening van de creditcard, zolang het afschrift niet is ingelezen. Lees je afschriften in bij Rekeningen, dan valt elke aankoop in zijn eigen categorie."),
         DefaultCategory("ZAKELIJK", "Zakelijk", "💼", "#475569", EXPENSE, description = "Uitgaven voor het eigen bedrijf, zoals software, hosting en de boekhouding."),
         DefaultCategory("OVERIG", "Overig", "📦", "#8b8f98", EXPENSE, description = "Kleine dingen die in geen enkele andere categorie passen."),
-        unknownCategory,
         DefaultCategory("SALARIS", "Salaris", "💶", "#2e9e6b", INCOME, description = "Loon en salaris."),
         DefaultCategory("INKOMEN", "Overige inkomsten", "💰", "#4caf7d", INCOME, description = "Andere inkomsten, zoals toeslagen, teruggaaf van de belasting en uitkeringen."),
         DefaultCategory("INTERN", "Eigen rekeningen", "🔁", "#94a3b8", EXCLUDED, description = "Overboekingen tussen jullie eigen rekeningen."),

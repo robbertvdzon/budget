@@ -1,17 +1,17 @@
 package nl.vdzon.budget.ledger
 
-/** Uitkomst van het indelen van één betaling. */
-data class Outcome(val categoryId: Long?, val source: String, val ruleId: Long?)
+/** Uitkomst van het indelen van één betaling: de post, of `null` als hij nog niet is ingedeeld. */
+data class Outcome(val postId: Long?, val source: String, val ruleId: Long?)
 
 /**
- * Bepaalt per betaling de categorie. De volgorde is vast en bewust eenvoudig:
+ * Bepaalt per betaling de post (en daarmee de categorie). De volgorde is vast en bewust eenvoudig:
  *
  * 1. `MANUAL`   - een eigen keuze voor precies deze betaling;
  * 2. `RULE`     - de meest specifieke regel die past;
  * 3. `INTERNAL` - een overboeking naar een eigen rekening;
  * 4. `RULE`     - een regel voor een hele rekening ("alles wat op de zakelijke rekening binnenkomt");
- * 5. `SUGGEST`  - herkend door de ingebouwde herkenning of door robberts-assistent;
- * 6. `NONE`     - onbekend: een uitgave komt in de restpost "Nog te beoordelen", een bijschrijving blijft zonder categorie.
+ * 5. `SUGGEST`  - herkend door de ingebouwde herkenning of door robberts-assistent: de post Overig van die categorie;
+ * 6. `NONE`     - onbekend: de betaling heeft nog geen post en telt als "nog niet ingedeeld".
  *
  * Alleen 6 vraagt om een keuze van de gebruiker; 5 telt als ingedeeld en is in de app te controleren.
  * Een regel voor een hele rekening noemt geen tegenpartij en geen tekst. Die komt daarom na de
@@ -22,6 +22,7 @@ data class Outcome(val categoryId: Long?, val source: String, val ruleId: Long?)
  */
 class Classifier(
     categories: List<Category>,
+    posts: List<Post>,
     rules: List<Rule>,
     private val mixed: Set<String>,
     ownIbans: Collection<String>,
@@ -30,12 +31,14 @@ class Classifier(
     /** De afrekeningen van creditcardafschriften waarvan de losse aankopen zijn ingelezen. */
     private val settlements: List<Settlement> = emptyList(),
 ) {
-    private val categoryIds = categories.map { it.id }.toSet()
+    private val postIds = posts.map { it.id }.toSet()
+    private val postCategory = posts.associate { it.id to it.categoryId }
     private val expense = categories.filter { it.kind == "EXPENSE" }.map { it.id }.toSet()
-    private val bySys = categories.filter { it.sys.isNotBlank() }.associate { it.sys to it.id }
-    private val unknown = bySys[Knowledge.UNKNOWN]
-    /** Onbekend. Geld dat binnenkomt hoort niet in een uitgavenpost: dat zou het budget juist verlagen. */
-    private fun none(t: Txn) = Outcome(unknown.takeIf { t.amount.signum() < 0 }, NONE, null)
+    /** Per ingebouwde categorie de post Overig: daar komt wat de app zelf herkent. */
+    private val bySys = categories.filter { it.sys.isNotBlank() }.mapNotNull { c ->
+        posts.firstOrNull { it.categoryId == c.id && it.type == Post.OTHER }?.let { c.sys to it.id }
+    }.toMap()
+    private fun none() = Outcome(null, NONE, null)
     private val own = ownIbans.map(::squash).filter { it.isNotBlank() }.toSet()
 
     private class Prepared(val rule: Rule) {
@@ -46,14 +49,14 @@ class Classifier(
         /** Een regel voor een hele rekening: geen tegenpartij en geen tekst. */
         val wholeAccount = rule.merchantKey.isBlank() && needle.isEmpty()
     }
-    private val prepared = rules.filter { it.categoryId in categoryIds && it.categoryId != unknown }.map(::Prepared)
+    private val prepared = rules.filter { it.postId in postIds }.map(::Prepared)
         .sortedWith(compareByDescending<Prepared> { it.score }.thenByDescending { it.needle.length }.thenByDescending { it.rule.id })
     private val forMerchant = prepared.filter { it.rule.merchantKey.isNotBlank() }.groupBy { it.rule.merchantKey }
     private val general = prepared.filter { it.rule.merchantKey.isBlank() && !it.wholeAccount }
     private val wholeAccount = prepared.filter { it.wholeAccount && it.rule.account.isNotBlank() }
 
     fun classify(t: Txn): Outcome {
-        if (t.manualCategoryId != null && t.manualCategoryId in categoryIds && t.manualCategoryId != unknown) return Outcome(t.manualCategoryId, MANUAL, null)
+        if (t.manualPostId != null && t.manualPostId in postIds) return Outcome(t.manualPostId, MANUAL, null)
         // De aankopen van dit afschrift staan er los in; de afrekening zelf zou ze nog eens tellen.
         if (settlesCard(t)) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
         val haystack by lazy(LazyThreadSafetyMode.NONE) { searchText(t.merchantName, t.counterparty, t.description) }
@@ -61,15 +64,15 @@ class Classifier(
         val candidates = (forMerchant[t.merchantKey].orEmpty().asSequence() + general.asSequence())
             .filter { p -> matches(p, t) { haystack } }
         val best = candidates.maxWithOrNull(compareBy<Prepared> { it.score }.thenBy { it.needle.length }.thenBy { it.rule.id })
-        if (best != null) return Outcome(best.rule.categoryId, RULE, best.rule.id)
+        if (best != null) return Outcome(best.rule.postId, RULE, best.rule.id)
         if (t.counterpartyIban.isNotBlank() && squash(t.counterpartyIban) in own) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
-        wholeAccount.firstOrNull { p -> matches(p, t) { haystack } }?.let { return Outcome(it.rule.categoryId, RULE, it.rule.id) }
+        wholeAccount.firstOrNull { p -> matches(p, t) { haystack } }?.let { return Outcome(it.rule.postId, RULE, it.rule.id) }
         val isMixed = t.merchantKey in mixed
         val sys = (if (isMixed) "" else Knowledge.suggest(t.merchantKey, t.description, t.amount)).ifBlank { t.hint }
-        val suggestion = bySys[sys]?.takeIf { it != unknown } ?: return none(t)
+        val suggestion = bySys[sys] ?: return none()
         // Geld terug van een winkel is een terugbetaling en hoort bij dezelfde uitgaven. Maar betaalt iemand
         // meer dan je er uitgeeft (een klant waar je ook boodschappen doet), dan is het geen terugbetaling.
-        if (t.amount.signum() > 0 && suggestion in expense && t.merchantKey in payers) return none(t)
+        if (t.amount.signum() > 0 && postCategory[suggestion] in expense && t.merchantKey in payers) return none()
         return Outcome(suggestion, SUGGEST, null)
     }
 
