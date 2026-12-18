@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { active, assign, haystack, merchantName, planMove, squash, UNKNOWN, type AssignItem, type Category, type RuleDraft, type RuleMove, type State } from '../store'
+import { active, assign, haystack, merchantName, planMove, squash, type AssignItem, type Category, type RuleDraft, type RuleMove, type State } from '../store'
 import { amount, count, day, euro, monthName, plural } from '../format'
 import { CategoryPicker, Icon, Sheet, showTxn } from '../ui'
 
@@ -24,7 +24,7 @@ export function CategoryPayments({ s, category, month, merchant, onFilter }: {
   const [limit, setLimit] = useState(PAGE)
   const [picking, setPicking] = useState(false)
   const [target, setTarget] = useState<Category | null>(null)
-  const unsorted = category.sys === UNKNOWN
+  const unsorted = false
 
   const all = useMemo(() => active(s).filter((t) => t.cat === category.id), [s.rev, category.id])
   const monthsHere = useMemo(() => [...new Set(all.map((t) => t.ym))].sort().reverse(), [all])

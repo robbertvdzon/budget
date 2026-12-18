@@ -1,36 +1,32 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  assign, categoryMap, holdings, isFixed, itemsDue, monthBudget as monthBudgetOf, months, period, planMove, span, UNKNOWN, useStore, yearBudget,
+  activeBudget, assign, categoryMap, extrasDue, holdings, isFixed, monthBudget as monthBudgetOf, months, period, planMove, postMap, span, useStore,
   type Category, type Holding, type Source, type State,
 } from '../store'
-import { chosenPlan, pastOf, rowOf, setLook, useLook } from '../outlook'
+import { pastOf, pastText, setLook, shownBudgets, spentIn, useLook, yearOf } from '../outlook'
 import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
-import { budgetLevel, budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
-import { CategoryBudget } from './CategoryBudget'
+import { budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryPayments } from './CategoryPayments'
-import { itemWhen, putInBudget, TakeOver } from './Items'
-import { NewPlan } from './Plans'
-import { everyText, fixedLines, type FixedLine } from '../recurring'
+import { CategoryPosts } from './Posts'
 
 const how: Record<Source, string> = { R: 'jouw regel', S: 'door de app herkend', M: 'zelf gekozen', I: 'tussen eigen rekeningen', N: 'niet herkend' }
 /** Opengeklapt staan eerst alleen de laatste betalingen van een tegenpartij. */
 const SHORT = 6
 
-type Tab = 'overzicht' | 'budget' | 'betalingen'
+type Tab = 'overzicht' | 'posten' | 'betalingen'
 
 /**
- * De pagina van één categorie, om die helemaal uit te pluizen. Bovenaan staan altijd de vier bedragen
- * uit de tabel: uitgegeven, als je niets doet, budget en plan. Daaronder drie tabbladen: Overzicht
- * (waar ging het geld heen, per maand en per tegenpartij), Budget en besparing (alles wat terugkomt,
- * met het bedrag in het budget en in het plan) en Betalingen (alles wat erin zit, om te verplaatsen).
+ * De pagina van één categorie, om die helemaal uit te pluizen. Bovenaan staan de bedragen uit de
+ * tabel: werkelijk en per budget. Daaronder drie tabbladen: Overzicht (waar ging het geld heen, per
+ * maand en per tegenpartij), Posten (waar de categorie uit bestaat, met per post het werkelijke
+ * bedrag en de budgetten) en Betalingen (alles wat erin zit, om te verplaatsen).
  * Het tabblad, de maand en de tegenpartij staan in het adres, zodat "terug" en een koppeling werken.
  */
 export function CategoryPage({ id, route }: { id: number; route: Route }) {
   const s = useStore()
   const look = useLook()
   const [editing, setEditing] = useState(false)
-  const [naming, setNaming] = useState(false)
   const tabsRef = useRef<HTMLDivElement>(null)
   const category = categoryMap(s).get(id)
   const current = today().slice(0, 7)
@@ -38,8 +34,7 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? (asked > current ? current : asked) : ''
   const merchant = route.query.get('t') ?? ''
   const wanted = route.query.get('v') ?? ''
-  const budgetable = !!category && category.kind !== 'EXCLUDED'
-  const tab: Tab = wanted === 'betalingen' ? 'betalingen' : wanted === 'budget' && budgetable ? 'budget' : 'overzicht'
+  const tab: Tab = wanted === 'betalingen' ? 'betalingen' : wanted === 'posten' || wanted === 'budget' ? 'posten' : 'overzicht'
   /** Naar een ander tabblad of een andere keuze. Met [push] komt er een stap bij, zodat "terug" hier weer uitkomt. */
   const to = (change: { v?: string; m?: string; t?: string }, push = false) => {
     const query = new URLSearchParams(route.query)
@@ -73,17 +68,14 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
 
   const expense = category.kind === 'EXPENSE'
   const income = category.kind === 'INCOME'
-  const unsorted = category.sys === UNKNOWN
+  const budgetable = category.kind !== 'EXCLUDED'
   const fixed = isFixed(s, category)
-  const plan = expense ? chosenPlan(s, look) : undefined
   const past = pastOf(s, look.past)
-  const row = rowOf(s, category, plan, past)
-  const pastText = past.key === 'last' ? 'de laatste 12 maanden' : past.key
-  const less = row.budget - row.plan
-  // Op een smal scherm heet het tabblad kortweg Budget, zodat de drie naast elkaar passen.
+  const spent = spentIn(s, category, past)
+  const budgets = shownBudgets(s, look)
   const tabs: { id: Tab; label: ReactNode }[] = [
     { id: 'overzicht', label: 'Overzicht' },
-    ...(budgetable ? [{ id: 'budget' as const, label: income ? 'Budget' : <>Budget<span className="wide-only"> en besparing</span></> }] : []),
+    { id: 'posten', label: 'Posten' },
     { id: 'betalingen', label: 'Betalingen' },
   ]
 
@@ -94,55 +86,30 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
           <Icon name="edit" size={16} /><span className="wide-only"> Wijzig</span>
         </button>
       </PageHeader>
-      {(category.description || (expense && !unsorted)) && (
+      {(category.description || expense) && (
         <p className="muted category-about">
-          {expense && !unsorted && <span className={`nature${fixed ? ' is-fixed' : ''}`}>{fixed ? 'Vaste lasten' : 'Wisselend'}</span>}
+          {expense && <span className={`nature${fixed ? ' is-fixed' : ''}`}>{fixed ? 'Vaste lasten' : 'Wisselend'}</span>}
           {category.description}
         </p>
       )}
 
       {budgetable ? (
-        <div className={`kpis${expense ? '' : ' is-three'}`}>
+        <div className="kpis" style={{ '--kpis': 1 + budgets.length } as React.CSSProperties}>
           <div className="card kpi">
-            <span className="kpi-label">{income ? 'Ontvangen' : 'Uitgegeven'}</span>
-            <strong>{euro(row.spent.average)}</strong>
-            <small>gemiddeld per maand · {euro(row.spent.total)} in {pastText}</small>
+            <span className="kpi-label">{income ? 'Ontvangen' : 'Werkelijk'}</span>
+            <strong>{euro(spent.average)}</strong>
+            <small>gemiddeld per maand · {euro(spent.total)} in {pastText(past)}</small>
           </div>
-          <div className="card kpi">
-            <span className="kpi-label">{income ? 'Als er niets verandert' : 'Als je niets doet'}</span>
-            <strong>{euro(row.idle)}</strong>
-            <small>per maand · {euro(row.idle * 12)} per jaar</small>
-          </div>
-          <div className="card kpi">
-            <span className="kpi-label">Budget</span>
-            <strong>{row.budget < 50 ? '–' : euro(row.budget)}</strong>
-            <small>{row.budget < 50 ? 'nog niets ingevuld' : `per maand · ${euro(row.budget * 12)} per jaar`}</small>
-          </div>
-          {expense && (
-            <div className="card kpi kpi-plan">
-              {plan ? (
-                <>
-                  <span className="kpi-label">
-                    {s.plans.length > 1 ? (
-                      <select value={plan.id} aria-label="Besparingsplan" onChange={(event) => setLook({ plan: Number(event.target.value) })}>
-                        {s.plans.map((p) => <option key={p.id} value={p.id}>Plan: {p.name}</option>)}
-                      </select>
-                    ) : `Plan: ${plan.name}`}
-                  </span>
-                  <strong>{row.plan < 50 ? '–' : euro(row.plan)}</strong>
-                  <small className={less >= 50 ? 'is-left' : less <= -50 ? 'state-warn' : ''}>
-                    {Math.abs(less) < 50 ? 'gelijk aan het budget' : `${euro(Math.abs(less))} per maand ${less > 0 ? 'minder' : 'meer'} dan het budget`}
-                  </small>
-                </>
-              ) : (
-                <>
-                  <span className="kpi-label">Plan</span>
-                  <button className="link" onClick={() => setNaming(true)}>+ Maak een besparingsplan</button>
-                  <small>een proef met je budget: wat stopt, wat kan lager?</small>
-                </>
-              )}
-            </div>
-          )}
+          {budgets.map((b) => {
+            const total = yearOf(s, b, { category: category.id })
+            return (
+              <div key={b.id} className={`card kpi${b.active ? '' : ' kpi-plan'}`}>
+                <span className="kpi-label">{b.active && '★ '}{b.name}</span>
+                <strong>{total < 50 ? '–' : euro(total / 12)}</strong>
+                <small>{total < 50 ? 'nog niets ingevuld' : `per maand · ${euro(total)} in ${b.year}`}</small>
+              </div>
+            )
+          })}
         </div>
       ) : (
         <p className="muted small">Deze categorie telt niet mee in het budget: het zijn verschuivingen, zoals sparen en overboekingen tussen eigen rekeningen.</p>
@@ -157,12 +124,11 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
         ))}
       </div>
 
-      {tab === 'overzicht' && <Summary s={s} category={category} month={month} onMonth={(ym) => to({ m: ym })} onBudget={() => to({ v: 'budget' })} onPayments={(key) => to({ v: 'betalingen', t: key }, true)} />}
-      {tab === 'budget' && <CategoryBudget s={s} category={category} plan={plan} onPayments={(key) => to({ v: 'betalingen', t: key, m: '' }, true)} onNewPlan={() => setNaming(true)} />}
+      {tab === 'overzicht' && <Summary s={s} category={category} month={month} onMonth={(ym) => to({ m: ym })} onBudget={() => to({ v: 'posten' })} onPayments={(key) => to({ v: 'betalingen', t: key }, true)} />}
+      {tab === 'posten' && <CategoryPosts s={s} category={category} past={past} onPast={(key) => setLook({ past: key })} />}
       {tab === 'betalingen' && <CategoryPayments s={s} category={category} month={month} merchant={merchant} onFilter={(change) => to(change)} />}
 
       {editing && <CategoryEditor s={s} category={category} onClose={() => setEditing(false)} />}
-      {naming && <NewPlan s={s} onClose={() => setNaming(false)} />}
     </div>
   )
 }
@@ -180,7 +146,6 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   const id = category.id
   const [open, setOpen] = useState<string | null>(null)
   const [moving, setMoving] = useState<Holding | null>(null)
-  const [taking, setTaking] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(60)
   const current = today().slice(0, 7)
@@ -197,15 +162,9 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
 
   const sign = income ? -1 : 1
   const expense = category.kind === 'EXPENSE'
-  // De restpost vult de app zelf; wat daar staat is nog niet ingedeeld.
-  const unsorted = category.sys === UNKNOWN
+  const unsorted = false
   const fixed = isFixed(s, category)
-  // Per tegenpartij wat er vast terugkomt en of dat in het budget staat.
-  const fixedOf = new Map<string, FixedLine[]>()
-  for (const l of fixedLines(s).get(category.id) ?? []) {
-    const key = l.stream?.key ?? l.item!.merchantKey
-    if (key) fixedOf.set(key, [...(fixedOf.get(key) ?? []), l])
-  }
+  const posts = postMap(s)
   const oldest = months(s).at(-1) ?? current
   const bars = view.months.map((m) => ({ ym: m.ym, net: m.net * sign }))
   // Eén volle maand is nog geen gemiddelde.
@@ -217,14 +176,12 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   const toBudget = onBudget
 
   // Het budget hoort bij de gekozen maand: het wisselende bedrag plus wat er die maand vast valt.
+  const main = activeBudget(s)
   const monthBudget = month ? monthBudgetOf(s, category, month) : 0
-  const year = (month || current).slice(0, 4)
-  const yearly = month ? yearBudget(s, category, year) : 0
-  const yearSpent = period(s, year).byCat.get(id)?.net ?? 0
   const dayPart = Number(today().slice(8, 10)) / daysInMonth(current)
   const state = monthBudget > 0 ? budgetState(spent, monthBudget, s.settings.warnAt, fixed ? (month === current ? 'now' : 'past') : undefined) : null
-  const yearLevel = yearly > 0 ? budgetLevel(yearSpent, yearly, s.settings.warnAt) : 'ok'
-  const extra = month ? itemsDue(s, id, month).filter((item) => item.every !== 1).map((item) => item.name).join(', ') : ''
+  // Posten die in deze maand meer dan gewoonlijk vragen: een kwartaalnota, een jaarpremie.
+  const extra = month && main ? extrasDue(s, id, month).map((p) => p.name).join(', ') : ''
 
   const needle = query.trim().toLowerCase()
   const list = needle ? all.filter((h) => h.name.toLowerCase().includes(needle)) : all
@@ -235,6 +192,7 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   }
   // Verplaatsen gaat over alles van de tegenpartij in deze categorie, niet alleen over de gekozen periode.
   const whole = moving ? holdings(s, id).find((h) => h.key === moving.key) ?? moving : null
+  const postsOfHolding = (h: Holding) => [...new Set(h.txns.map((t) => t.post))].flatMap((pid) => (pid === null ? [] : posts.get(pid) ?? []))
   const move = (holding: Holding, target: Category) => {
     const p = planMove(s, holding.key, category.id, target.id)
     const label = `${target.icon} ${target.name}`
@@ -296,31 +254,14 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
             <Meter spent={spent} budget={monthBudget} warnAt={fixed ? 0 : s.settings.warnAt} marker={!fixed && month === current ? dayPart : undefined} />
             <div className="hero-foot">
               <span>{euro(spent)} van {euro(monthBudget)}{fixed && ' afgeschreven'}{extra && ` · met ${extra}`}</span>
-              <button className="link" onClick={toBudget}>Budget aanpassen</button>
+              <button className="link" onClick={toBudget}>Posten en budget</button>
             </div>
           </div>
         )}
-        {yearly > 0 && (
-          <div className="hero-split">
-            <div className="budget-top">
-              <span className="row-title">Jaarbudget {year}</span>
-              <span className={`budget-state state-${yearLevel}`}>
-                {yearLevel !== 'ok' && <Icon name="warn" size={14} />}
-                {yearSpent > yearly ? `${euro(yearSpent - yearly)} te veel` : `nog ${euro(yearly - yearSpent)}`}
-              </span>
-            </div>
-            <Meter spent={yearSpent} budget={yearly} warnAt={s.settings.warnAt}
-              marker={year === current.slice(0, 4) ? (Number(current.slice(5, 7)) - 1 + dayPart) / 12 : undefined} />
-            <div className="hero-foot">
-              <span>{euro(yearSpent)} van {euro(yearly)} in {year}</span>
-              <button className="link" onClick={toBudget}>Budget aanpassen</button>
-            </div>
-          </div>
-        )}
-        {!state && yearly === 0 && (!month || expense) && (
+        {!state && (!month || expense) && (
           <div className="hero-foot">
             <span>{month ? 'Geen budget voor deze maand.' : 'Tik op een staaf voor één maand.'}</span>
-            {expense && <button className="link" onClick={toBudget}>{month ? 'Budget instellen' : 'Budget aanpassen'}</button>}
+            {expense && <button className="link" onClick={toBudget}>Posten en budget</button>}
           </div>
         )}
         {category.kind === 'EXCLUDED' && <p className="muted small">Deze categorie telt niet mee in het budget.</p>}
@@ -387,18 +328,13 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
                               {!unsorted && `Staat in ${category.name}: ${h.sources.map((source) => how[source]).join(', ')}.`}
                             </p>
                           )}
-                          {(fixedOf.get(h.key) ?? []).map((l) => (
-                            <p key={l.item ? `i${l.item.id}` : l.stream!.id} className="why">
-                              {l.stream ? `${income ? 'Komt vast binnen' : 'Vaste last'}: ${l.stream.varying ? 'ongeveer ' : ''}${euro(l.stream.cents)} ${everyText(l.stream.every)}${l.stream.label ? ` (${l.stream.label})` : ''}. `
-                                : `In het budget: ${euro(Math.round(l.item!.amount * 100))}, ${itemWhen(l.item!)}. `}
-                              {l.item && l.stream && `Staat in het budget${Math.round(l.item.amount * 100) === Math.round(l.stream.cents) ? '' : ` voor ${euro(Math.round(l.item.amount * 100))}`}.`}
-                              {l.item && !l.stream && l.stopped && `Wordt niet meer ${income ? 'ontvangen' : 'afgeschreven'}. `}
-                              {!l.item && l.stream && (
-                                <>Staat niet in het budget. <button className="link" disabled={s.busy > 0} onClick={() => putInBudget(s, l.stream!, setTaking)}>Zet in het budget</button></>
-                              )}
-                              {l.item && !l.stream && <button className="link" onClick={onBudget}>Bekijk het budget</button>}
+                          {postsOfHolding(h).length > 0 && (
+                            <p className="why">
+                              Post: {postsOfHolding(h).map((p, i) => (
+                                <span key={p.id}>{i > 0 && ', '}<a className="link" href={`#/post/${p.id}`}>{p.type === 'O' ? 'Overig' : p.name}</a></span>
+                              ))}
                             </p>
-                          ))}
+                          )}
                           <div className="review-links">
                             {!unsorted && <button className="button button-small" onClick={() => setMoving(h)}>Andere categorie…</button>}
                             <button className="link" onClick={() => onPayments(h.key)}>Alle betalingen van {h.name}</button>
@@ -434,7 +370,6 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
           }}
           onClose={() => setMoving(null)} />
       )}
-      {taking && <TakeOver s={s} only={taking} onClose={() => setTaking(null)} />}
     </>
   )
 }

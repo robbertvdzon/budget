@@ -6,6 +6,7 @@ import { getState, load, refreshIfChanged, review, useStore } from './store'
 import { go, Icon, landingPlace, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
 import { Categories } from './screens/Categories'
 import { CategoryPage } from './screens/CategoryPage'
+import { PostPage } from './screens/PostPage'
 import { Login } from './screens/Login'
 import { More } from './screens/More'
 import { Overview } from './screens/Overview'
@@ -105,7 +106,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   // Oude adressen (een bladwijzer, een melding van vroeger) komen uit waar de inhoud nu staat.
   const budgetOf = route.query.get('c')
   const old = section === 'vast' || section === 'jaar' ? '#/categorieen'
-    : section === 'meer' && route.path[1] === 'budgetten' ? (budgetOf ? `#/categorie/${budgetOf}?v=budget` : '#/categorieen')
+    : section === 'meer' && route.path[1] === 'budgetten' ? (budgetOf ? `#/categorie/${budgetOf}?v=posten` : '#/categorieen')
     : section === 'meer' && route.path[1] === 'categorieen' ? (route.path[2] ? `#/categorie/${route.path[2]}` : '#/categorieen') : ''
   useEffect(() => {
     if (old) go(old, true)
@@ -118,7 +119,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const open = review(s).open
   const tabs = [
     { href: '#/', icon: 'home', label: 'Overzicht', active: section === '' },
-    { href: '#/categorieen', icon: 'target', label: 'Categorieën', active: section === 'categorieen' || section === 'categorie' },
+    { href: '#/categorieen', icon: 'target', label: 'Categorieën', active: section === 'categorieen' || section === 'categorie' || section === 'post' },
     { href: '#/nakijken', icon: 'inbox', label: 'Indelen', active: section === 'nakijken', badge: open },
     { href: '#/betalingen', icon: 'list', label: 'Betalingen', active: section === 'betalingen' },
   ]
@@ -136,6 +137,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   else if (section === 'categorieen') screen = <Categories />
   // Zonder maand in het adres toont de categorie de laatste twaalf maanden.
   else if (section === 'categorie') screen = <CategoryPage key={route.path[1]} id={Number(route.path[1])} route={route} />
+  else if (section === 'post') screen = <PostPage key={route.path[1]} id={Number(route.path[1])} />
   // Vaste lasten, Budgetten en het Jaaroverzicht zijn opgegaan in de tabel met categorieën en de pagina per categorie.
   else if (old) screen = null
   else if (section === 'meer') screen = <More page={route.path[1] ?? ''} preview={preview} />

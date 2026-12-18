@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isFixed, itemsDue, markNotificationsRead, monthBudget, months, period, review, useStore, yearBudget, type Category, type State } from '../store'
+import { extrasDue, isFixed, markNotificationsRead, monthBudget, months, period, review, useStore, type Category, type State } from '../store'
 import { addMonths, ago, daysInMonth, euro, monthName, plural, today } from '../format'
 import { budgetState, CategoryBadge, go, Icon, Meter, Sheet } from '../ui'
 
@@ -18,7 +18,8 @@ export function Overview({ month }: { month: string }) {
   const expense = s.categories.filter((c) => c.kind === 'EXPENSE')
   // Het budget van deze maand: het maandbedrag plus de posten die in deze maand vallen.
   const budgetOf = (c: Category) => monthBudget(s, c, month)
-  const yearBudgetOf = (c: Category) => yearBudget(s, c, month.slice(0, 4))
+  // Een budget is er per maand; jaarbudgetten per categorie bestaan niet meer.
+  const yearBudgetOf = (_c: Category) => 0
   const monthly = expense.filter((c) => budgetOf(c) > 0)
   const yearly = expense.filter((c) => yearBudgetOf(c) > 0)
   const loose = expense.filter((c) => budgetOf(c) === 0 && yearBudgetOf(c) === 0 && (data.byCat.get(c.id)?.net ?? 0) !== 0)
@@ -39,8 +40,8 @@ export function Overview({ month }: { month: string }) {
   const heroBudget = split ? totalBudget - fixedBudget : totalBudget
   const heroSpent = split ? spentBudgeted - fixedSpent : spentBudgeted
   // Posten die niet elke maand komen, maken deze maand duurder dan een gewone.
-  const extras = monthly.flatMap((c) => itemsDue(s, c.id, month).filter((item) => item.every !== 1))
-  const extraTotal = extras.reduce((total, item) => total + Math.round(item.amount * 100), 0)
+  const extras = monthly.flatMap((c) => extrasDue(s, c.id, month))
+  const extraTotal = extras.reduce((total, item) => total + item.cents, 0)
   const spentLoose = loose.reduce((sum, c) => sum + net(c), 0) + data.unknownOut.net
   const spentYearlyThisMonth = yearly.reduce((sum, c) => sum + net(c), 0)
   const totalOut = spentBudgeted + spentLoose + spentYearlyThisMonth
@@ -116,7 +117,7 @@ export function Overview({ month }: { month: string }) {
           <span className="row-main">
             <span className="row-title">{plural(progress.open, 'betaling kent', 'betalingen kent')} de app niet</span>
             <span className="row-sub">
-              {openThisMonth > 0 ? `${openThisMonth} daarvan in deze maand. Ze staan bij Nog te beoordelen tot je ze indeelt.` : 'In deze maand is alles ingedeeld.'}
+              {openThisMonth > 0 ? `${openThisMonth} daarvan in deze maand. Ze tellen bij geen categorie tot je ze indeelt.` : 'In deze maand is alles ingedeeld.'}
             </span>
           </span>
           <Icon name="right" size={18} />
@@ -144,7 +145,7 @@ export function Overview({ month }: { month: string }) {
           <div className="card list">
             {variable.map((c) => (
               <BudgetRow key={c.id} s={s} category={c} spent={net(c)} budget={budgetOf(c)} marker={marker} href={link(c)}
-                extra={itemsDue(s, c.id, month).filter((item) => item.every !== 1).map((item) => item.name).join(', ')} />
+                extra={extrasDue(s, c.id, month).map((item) => item.name).join(', ')} />
             ))}
           </div>
         </section>
@@ -156,7 +157,7 @@ export function Overview({ month }: { month: string }) {
           <div className="card list">
             {fixed.map((c) => (
               <BudgetRow key={c.id} s={s} category={c} spent={net(c)} budget={budgetOf(c)} href={link(c)} fixed={isCurrent ? 'now' : 'past'}
-                extra={itemsDue(s, c.id, month).filter((item) => item.every !== 1).map((item) => item.name).join(', ')} />
+                extra={extrasDue(s, c.id, month).map((item) => item.name).join(', ')} />
             ))}
           </div>
         </section>
@@ -189,7 +190,7 @@ export function Overview({ month }: { month: string }) {
               <a className="row row-button" href={`#/betalingen?c=open&m=${month}`}>
                 <CategoryBadge category={undefined} />
                 <span className="row-main">
-                  <span className="row-title">Nog te beoordelen</span>
+                  <span className="row-title">Nog niet ingedeeld</span>
                   <span className="row-sub">{plural(data.unknownOut.count, 'betaling', 'betalingen')}</span>
                 </span>
                 <span className="txn-value">{euro(data.unknownOut.net)}</span>
@@ -213,7 +214,7 @@ export function Overview({ month }: { month: string }) {
             <a className="row row-button" href={`#/betalingen?c=open&m=${month}`}>
               <CategoryBadge category={undefined} />
               <span className="row-main">
-                <span className="row-title">Bijschrijvingen, nog te beoordelen</span>
+                <span className="row-title">Bijschrijvingen, nog niet ingedeeld</span>
                 <span className="row-sub">{plural(data.unknownIn.count, 'betaling', 'betalingen')}</span>
               </span>
               <span className="txn-value is-in">{euro(-data.unknownIn.net)}</span>

@@ -9,8 +9,6 @@ import { addMonths, today } from './format'
  * Alleen N vraagt om een keuze; S telt als ingedeeld en is desgewenst te controleren.
  */
 export type Source = 'M' | 'R' | 'I' | 'S' | 'N'
-/** De restpost "Nog te beoordelen": daar zet de app uitgaven neer die hij niet herkent. Niet om zelf voor te kiezen. */
-export const UNKNOWN = 'ONBEKEND'
 export type Kind = 'EXPENSE' | 'INCOME' | 'EXCLUDED'
 
 export interface Txn {
@@ -24,6 +22,9 @@ export interface Txn {
   detail: string
   cp: string
   desc: string
+  /** De post waar de betaling bij hoort; `null` = nog niet ingedeeld. */
+  post: number | null
+  /** De categorie, afgeleid van de post. */
   cat: number | null
   src: Source
   rule: number | null
@@ -35,16 +36,59 @@ export interface Category {
   color: string
   kind: Kind
   sort: number
-  budget: number | null
-  period: 'M' | 'Y'
   sys: string
   /** Waar de categorie voor bedoeld is, in eigen woorden. */
   description: string
-  /** F = vaste lasten, V = wisselend, leeg = de app leidt het af uit het budget (zie [isFixed]). */
-  nature: '' | 'F' | 'V'
+}
+/** R = terugkerend, E = eenmalig, O = Overig (elke categorie heeft er precies één). */
+export type PostType = 'R' | 'E' | 'O'
+export type Level = '' | 'VERPLICHT' | 'BASIS' | 'COMFORT' | 'LUXE' | 'ZEER_LUXE'
+export const LEVELS: { id: Exclude<Level, ''>; label: string }[] = [
+  { id: 'VERPLICHT', label: 'verplicht' }, { id: 'BASIS', label: 'basis' }, { id: 'COMFORT', label: 'comfort' },
+  { id: 'LUXE', label: 'luxe' }, { id: 'ZEER_LUXE', label: 'zeer luxe' },
+]
+/**
+ * Een post: één soort kosten of inkomsten binnen een categorie. Alle posten samen zijn de hele
+ * categorie; wat nergens anders bij hoort, staat op Overig.
+ */
+export interface Post {
+  id: number
+  categoryId: number
+  name: string
+  description: string
+  type: PostType
+  level: Level
+  /** AUTO = automatische afschrijving, MANUAL = zelf betalen. */
+  payment: '' | 'AUTO' | 'MANUAL'
+  /** Om de hoeveel maanden (1, 3, 6, 12); 0 = elke maand een ander bedrag. Alleen bij terugkerend. */
+  every: number
+  /** Eerste en laatste maand als "2026-07"; leeg = open. */
+  start: string
+  end: string
+  sort: number
+  /** Wat een modaal gezin hieraan per maand kwijt is, in euro's, en wanneer dat is bepaald. */
+  householdAmount: number | null
+  householdAt: string | null
+}
+export type PostDraft = Omit<Post, 'id' | 'sort' | 'householdAt'> & { id?: number }
+/** Wat een budget voor een post reserveert: twaalf bedragen in euro's, januari tot en met december. */
+export interface BudgetLine {
+  postId: number
+  months: number[]
+}
+/** Een budget: per post wat je per maand verwacht. Het actieve budget is het budget voor de meldingen. */
+export interface Budget {
+  id: number
+  name: string
+  year: number
+  active: boolean
+  basedOn: number | null
+  lines: BudgetLine[]
 }
 export interface Rule {
   id: number
+  /** De post waar de regel betalingen naartoe zet; [categoryId] is de categorie van die post. */
+  postId: number
   categoryId: number
   merchantKey: string
   contains: string
@@ -55,33 +99,6 @@ export interface Rule {
   merchantOnly: boolean
   /** De rekening waarvoor de regel geldt; leeg = alle rekeningen. */
   account: string
-}
-/** Een vast bedrag in het budget: het valt in bepaalde maanden en komt daar bovenop het wisselende bedrag van de categorie. */
-export interface Item {
-  id: number
-  categoryId: number
-  name: string
-  /** Bedrag per keer, in euro's. */
-  amount: number
-  /** Om de hoeveel maanden het bedrag terugkomt (1, 3, 6 of 12); 0 = eenmalig. */
-  every: number
-  /** De eerste of enige maand, als "2026-07". */
-  start: string
-  /** De tegenpartij waar het bedrag van is overgenomen; leeg als je het zelf hebt ingevuld. */
-  merchantKey: string
-}
-export type ItemDraft = Omit<Item, 'id'> & { id?: number }
-/**
- * Een bezuinigingsplan: een variant van het budget. Het zegt alleen wat er anders wordt: welke vaste
- * bedragen stoppen of lager worden, en welk wisselend bedrag een categorie krijgt. Het budget zelf
- * verandert pas als het plan wordt doorgevoerd.
- */
-export interface SavingPlan {
-  id: number
-  name: string
-  /** Per vast bedrag: 0 = stoppen, anders het lagere bedrag per keer, in euro's. */
-  items: { itemId: number; amount: number }[]
-  categories: { categoryId: number; budget: number; period: 'M' | 'Y' }[]
 }
 /** Een creditcardafschrift dat is ingelezen. */
 export interface CardStatement {
@@ -99,16 +116,7 @@ export interface CardImport {
   added: number
   known: number
 }
-/** Een vaste last waarmee gestopt is bij het doorvoeren van een plan; de app meldt het als er toch weer wordt afgeschreven. */
-export interface Stopped {
-  id: number
-  merchantKey: string
-  categoryId: number
-  name: string
-  amount: number
-  stoppedAt: string
-}
-export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number; account?: string }
+export type RuleDraft = Pick<Rule, 'categoryId' | 'merchantKey' | 'contains' | 'direction' | 'amountMin' | 'amountMax'> & { id?: number; account?: string; postId?: number }
 export interface Account {
   id: string
   iban: string
@@ -150,12 +158,11 @@ export interface State {
   accounts: Account[]
   categories: Category[]
   rules: Rule[]
-  items: Item[]
+  posts: Post[]
+  budgets: Budget[]
   mixed: Set<string>
-  /** Wat de app als vaste last herkende, maar het volgens de gebruiker niet is. */
+  /** Wat de app als terugkerend herkende, maar het volgens de gebruiker niet is: geen voorstel meer. */
   notFixed: NotFixed[]
-  plans: SavingPlan[]
-  stopped: Stopped[]
   cardStatements: CardStatement[]
   settings: Settings
   lastSync: string | null
@@ -181,11 +188,10 @@ interface Meta {
   accounts: Account[]
   categories: Category[]
   rules: Rule[]
-  items?: Item[]
+  posts?: Post[]
+  budgets?: Budget[]
   mixed: string[]
   notFixed?: NotFixed[]
-  plans?: SavingPlan[]
-  stopped?: Stopped[]
   cardStatements?: CardStatement[]
   settings: Settings
   lastSync: string | null
@@ -210,14 +216,23 @@ interface LedgerResponse extends Meta {
 function parse(row: Row): Txn {
   return {
     n: row[0], acc: row[1], date: row[2], ym: row[2].slice(0, 7), cents: row[3], key: row[4], name: row[5], detail: row[6],
-    cp: row[7], desc: row[8], cat: row[9], src: row[10], rule: row[11],
+    cp: row[7], desc: row[8], post: row[9], cat: null, src: row[10], rule: row[11],
   }
 }
 
+/** Zet bij elke betaling de categorie van zijn post; een post kan van categorie wisselen zonder dat de betaling verandert. */
+function withCats(txns: Txn[], posts: Post[]): Txn[] {
+  const category = new Map(posts.map((p) => [p.id, p.categoryId]))
+  return txns.map((t) => {
+    const cat = t.post === null ? null : category.get(t.post) ?? null
+    return cat === t.cat ? t : { ...t, cat }
+  })
+}
+
 let state: State = {
-  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], items: [],
+  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], posts: [], budgets: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<State>) {
@@ -235,8 +250,9 @@ export function useStore(): State {
 
 function metaPatch(meta: Meta): Partial<State> {
   return {
-    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules, items: meta.items ?? [],
-    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], plans: meta.plans ?? [], stopped: meta.stopped ?? [], cardStatements: meta.cardStatements ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
+    posts: [...(meta.posts ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id), budgets: meta.budgets ?? [],
+    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], cardStatements: meta.cardStatements ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
 
@@ -245,7 +261,7 @@ function metaPatch(meta: Meta): Partial<State> {
 export async function load(): Promise<void> {
   try {
     const data = await api<LedgerResponse>('/ledger')
-    const txns = data.transactions.map(parse).sort((a, b) => (a.date === b.date ? b.n - a.n : a.date < b.date ? 1 : -1))
+    const txns = withCats(data.transactions.map(parse).sort((a, b) => (a.date === b.date ? b.n - a.n : a.date < b.date ? 1 : -1)), data.posts ?? [])
     set({
       ...metaPatch(data), status: 'ready', error: '', user: data.user, demo: data.demo, version: data.version, rev: state.rev + 1, txns,
       notifications: data.notifications, readUpTo: data.readUpTo, pushKey: data.pushKey,
@@ -285,7 +301,7 @@ function apply(mutation: Mutation) {
     if (index === undefined) txns.push(t)
     else txns[index] = t
   }
-  set({ ...metaPatch(mutation.meta), txns, version: mutation.version, rev: state.rev + 1 })
+  set({ ...metaPatch(mutation.meta), txns: withCats(txns, mutation.meta.posts ?? []), version: mutation.version, rev: state.rev + 1 })
 }
 
 /** Voert een wijziging uit; fouten komen als melding onderin beeld. Geeft `null` als het mislukte. */
@@ -306,16 +322,19 @@ async function change(path: string, body: unknown, message?: string, method?: st
 
 // ---------------------------------------------------------------- wijzigingen
 
+/** Indelen bij een post; met alleen [categoryId] bij Overig van die categorie (of de post die de regel daar al had). */
 export interface AssignItem {
   merchantKey?: string
   txns?: number[]
   categoryId: number | null
+  postId?: number
 }
 
-/** Een bestaande regel die naar een andere categorie gaat. */
+/** Een bestaande regel die naar een andere categorie (of post) gaat. */
 export interface RuleMove {
   id: number
   categoryId: number
+  postId?: number
 }
 
 /**
@@ -346,27 +365,35 @@ export const saveCategory = (input: Partial<Category> & { name: string }) => cha
 export const deleteCategory = (id: number, moveTo: number | null) =>
   change(`/categories/${id}${moveTo ? `?moveTo=${moveTo}` : ''}`, undefined, 'Categorie verwijderd.', 'DELETE')
 export const reorderCategories = (ids: number[]) => change('/categories/order', { ids })
-export const saveBudgets = (budgets: { id: number; budget: number | null; period: 'M' | 'Y' }[], message?: string) =>
-  change('/budgets', { budgets }, message)
-export type BudgetChange = { id: number; budget: number | null; period: 'M' | 'Y' }
-/** Bewaart vaste bedragen in het budget; [budgets] past in dezelfde stap een wisselend bedrag aan, zodat één keer ongedaan maken volstaat. */
-export const saveItems = (items: ItemDraft[], budgets: BudgetChange[] = [], message = 'Opgeslagen.') =>
-  change('/items', { items, budgets }, message)
-export const deleteItem = (id: number) => change(`/items/${id}`, undefined, 'Uit het budget gehaald.', 'DELETE')
-/** Maakt een plan (leeg, of een kopie van [copyOf]) of geeft een bestaand plan een andere naam. Geeft het plan terug, of `null` als het mislukte. */
-export async function savePlan(input: { id?: number; name: string; copyOf?: number }, message?: string): Promise<SavingPlan | null> {
-  const done = await change('/plans', input, message)
-  const name = input.name.trim().replace(/\s+/g, ' ').toLowerCase()
-  return done ? state.plans.find((p) => (input.id ? p.id === input.id : p.name.toLowerCase() === name)) ?? null : null
+/** Een budgetregel om te bewaren: twaalf bedragen in euro's, of `null` om de post uit dat budget te halen. */
+export interface LineChange {
+  budgetId: number
+  postId: number
+  months: number[] | null
 }
-export const deletePlan = (plan: SavingPlan) => change(`/plans/${plan.id}`, undefined, `Plan ${plan.name} verwijderd.`, 'DELETE')
-export type PlanItemChange = { itemId: number; amount: number | null }
-export type PlanBudgetChange = { categoryId: number; budget: number | null; period: 'M' | 'Y' }
-/** Wat een plan anders doet dan het budget; zonder bedrag geldt weer wat in het budget staat. */
-export const changePlan = (id: number, items: PlanItemChange[], categories: PlanBudgetChange[] = [], message?: string) =>
-  change(`/plans/${id}/changes`, { items, categories }, message)
-export const applyPlan = (plan: SavingPlan) => change(`/plans/${plan.id}/apply`, {}, `Plan ${plan.name} doorgevoerd in het budget.`)
-export const unwatch = (id: number) => change(`/stopped/${id}`, undefined, 'De app volgt dit niet meer.', 'DELETE')
+export type NewLine = { budgetId: number; months: number[] }
+/**
+ * Bewaart een post. Een nieuwe post krijgt in dezelfde stap zijn budgetregels, regels en losse betalingen,
+ * zodat één keer ongedaan maken alles terugdraait. Geeft het nummer van de post, of `null` als het mislukte.
+ */
+export async function savePost(post: PostDraft, extra: { lines?: NewLine[]; rules?: RuleDraft[]; moveRules?: number[]; txns?: number[] } = {}, message = 'Opgeslagen.'): Promise<number | null> {
+  const before = new Set(state.posts.map((p) => p.id))
+  const done = await change('/posts', { ...post, ...extra }, message)
+  if (!done) return null
+  return post.id ?? state.posts.find((p) => !before.has(p.id))?.id ?? null
+}
+/** Haalt een post weg; regels en eigen keuzes gaan naar [into], of naar Overig van de categorie. */
+export const deletePost = (post: Post, into?: Post) =>
+  change(`/posts/${post.id}${into ? `?into=${into.id}` : ''}`, undefined, into ? `${post.name} samengevoegd met ${into.name}.` : `${post.name} weggehaald.`, 'DELETE')
+export const saveLines = (lines: LineChange[], message = 'Budget opgeslagen.') => change('/budget-lines', { lines }, message)
+/** Maakt een budget (leeg, of een kopie van [copyOf]) of geeft een bestaand budget een andere naam of een ander jaar. Geeft het budget terug. */
+export async function saveBudget(input: { id?: number; name: string; year: number; copyOf?: number }, message?: string): Promise<Budget | null> {
+  const done = await change('/budgets', input, message)
+  const name = input.name.trim().replace(/\s+/g, ' ').toLowerCase()
+  return done ? state.budgets.find((b) => (input.id ? b.id === input.id : b.name.toLowerCase() === name)) ?? null : null
+}
+export const activateBudget = (budget: Budget) => change(`/budgets/${budget.id}/activate`, {}, `${budget.name} is nu het actieve budget.`)
+export const deleteBudget = (budget: Budget) => change(`/budgets/${budget.id}`, undefined, `${budget.name} verwijderd.`, 'DELETE')
 /** Zo begint het nummer van een rekening die een ingelezen creditcard is. */
 export const isCard = (accountId: string) => accountId.startsWith('cc-')
 const MAX_UPLOAD = 12 * 1024 * 1024
@@ -455,10 +482,10 @@ export const byMerchant = derived((s) => {
   return map
 })
 export const months = derived((s) => [...new Set(active(s).map((t) => t.ym))].sort().reverse())
-/** De app herkent deze betaling niet; zo lang telt een uitgave mee in de restpost. */
+/** De app herkent deze betaling niet; zo lang telt hij bij geen categorie. */
 export const isOpen = (t: Txn) => t.src === 'N'
-/** Categorieën waar je zelf voor kunt kiezen (alles behalve de restpost). */
-export const pickable = (c: Category) => c.sys !== UNKNOWN
+/** Categorieën waar je zelf voor kunt kiezen: allemaal. */
+export const pickable = (_c: Category) => true
 
 export interface Bucket {
   /** Netto uitgegeven in centen (positief = geld uit); terugbetalingen tellen als min. */
@@ -469,6 +496,7 @@ export interface Bucket {
 }
 export interface Period {
   byCat: Map<number, Bucket>
+  byPost: Map<number, Bucket>
   /** Betalingen zonder categorie, gesplitst in af en bij. */
   unknownOut: Bucket
   unknownIn: Bucket
@@ -476,6 +504,7 @@ export interface Period {
 
 function periodOf(s: State, match: (t: Txn) => boolean): Period {
   const byCat = new Map<number, Bucket>()
+  const byPost = new Map<number, Bucket>()
   const unknownOut: Bucket = { net: 0, count: 0, open: 0 }
   const unknownIn: Bucket = { net: 0, count: 0, open: 0 }
   for (const t of active(s)) {
@@ -489,8 +518,14 @@ function periodOf(s: State, match: (t: Txn) => boolean): Period {
     bucket.net -= t.cents
     bucket.count++
     if (isOpen(t)) bucket.open++
+    if (t.post !== null) {
+      const own = byPost.get(t.post) ?? { net: 0, count: 0, open: 0 }
+      own.net -= t.cents
+      own.count++
+      byPost.set(t.post, own)
+    }
   }
-  return { byCat, unknownOut, unknownIn }
+  return { byCat, byPost, unknownOut, unknownIn }
 }
 
 const periodCache = new Map<string, Period>()
@@ -562,116 +597,89 @@ export function span(s: State, categoryId: number, until: string): Span {
   return { months: list, total: list.reduce((sum, m) => sum + m.net, 0), average: counted.length > 0 ? full / counted.length : 0, counted }
 }
 
-// ---------------------------------------------------------------- budget per maand
+// ---------------------------------------------------------------- posten en budgetten
 
-const monthNumber = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1
-/** Valt dit bedrag in maand [ym]? Eenmalig alleen in zijn eigen maand, anders om de zoveel maanden vanaf de start. */
-export function itemDue(item: Pick<Item, 'every' | 'start'>, ym: string): boolean {
-  const gap = monthNumber(ym) - monthNumber(item.start)
-  return item.every === 0 ? gap === 0 : gap >= 0 && gap % item.every === 0
-}
-export const itemsByCategory = derived((s) => {
-  const map = new Map<number, Item[]>()
-  for (const item of s.items) {
-    const list = map.get(item.categoryId)
-    if (list) list.push(item)
-    else map.set(item.categoryId, [item])
+export const postMap = derived((s) => new Map(s.posts.map((p) => [p.id, p])))
+/** Per categorie de posten: terugkerend en eenmalig in hun eigen volgorde, Overig als laatste. */
+export const postsByCategory = derived((s) => {
+  const map = new Map<number, Post[]>()
+  for (const p of s.posts) {
+    const list = map.get(p.categoryId)
+    if (list) list.push(p)
+    else map.set(p.categoryId, [p])
   }
+  for (const list of map.values()) list.sort((a, b) => (a.type === 'O' ? 1 : 0) - (b.type === 'O' ? 1 : 0) || a.sort - b.sort || a.id - b.id)
   return map
 })
-/** De vaste bedragen van een categorie die in [ym] vallen. */
-export const itemsDue = (s: State, categoryId: number, ym: string) => (itemsByCategory(s).get(categoryId) ?? []).filter((item) => itemDue(item, ym))
-/** Wat er in [ym] vast in het budget van een categorie valt, in centen. */
-export const dueCents = (s: State, categoryId: number, ym: string) => itemsDue(s, categoryId, ym).reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
+export const postsOf = (s: State, categoryId: number) => postsByCategory(s).get(categoryId) ?? []
+/** De post Overig van een categorie. */
+export const otherPost = (s: State, categoryId: number) => postsOf(s, categoryId).find((p) => p.type === 'O')
+export const activeBudget = (s: State): Budget | undefined => s.budgets.find((b) => b.active) ?? s.budgets[0]
+export const budgetMap = derived((s) => new Map(s.budgets.map((b) => [b.id, b])))
 
-/** Het budget van een categorie in één maand, in centen: het wisselende bedrag plus wat er die maand vast valt. Bij een jaarbudget 0. */
-export function monthBudget(s: State, c: Category, ym: string): number {
-  if (c.kind !== 'EXPENSE' || c.period === 'Y') return 0
-  return Math.round((c.budget ?? 0) * 100) + dueCents(s, c.id, ym)
-}
-/** Het jaarbudget van een categorie, in centen: het jaarbedrag plus alles wat er dat jaar vast valt. Bij een maandbudget 0. */
-export function yearBudget(s: State, c: Category, year: string): number {
-  if (c.kind !== 'EXPENSE' || c.period !== 'Y') return 0
-  let total = Math.round((c.budget ?? 0) * 100)
-  for (let m = 1; m <= 12; m++) total += dueCents(s, c.id, `${year}-${String(m).padStart(2, '0')}`)
+/** Welke maand van het budget bij [ym] hoort: een budget gaat over januari tot en met december. */
+export const monthIndex = (ym: string) => Number(ym.slice(5, 7)) - 1
+/** Per budget per post de twaalf bedragen in centen. */
+const lineMaps = derived((s) => new Map(s.budgets.map((b) => [b.id, new Map(b.lines.map((l) => [l.postId, l.months.map((m) => Math.round(m * 100))]))])))
+/** De twaalf bedragen (centen) van een post in een budget, of `undefined` als hij er niet in staat. */
+export const lineOf = (s: State, budget: Budget | undefined, postId: number): number[] | undefined =>
+  budget ? lineMaps(s).get(budget.id)?.get(postId) : undefined
+export const postBudget = (s: State, budget: Budget | undefined, postId: number, ym: string) => lineOf(s, budget, postId)?.[monthIndex(ym)] ?? 0
+/** Wat een budget in [ym] voor een hele categorie reserveert, in centen: de som van zijn posten. */
+export function categoryBudget(s: State, budget: Budget | undefined, categoryId: number, ym: string): number {
+  let total = 0
+  for (const p of postsOf(s, categoryId)) total += postBudget(s, budget, p.id, ym)
   return total
 }
-/** Wat er in een categorie vast terugkomt, omgerekend naar een bedrag per maand, in centen. Eenmalige bedragen tellen niet mee. */
-export function postsPerMonth(s: State, categoryId: number): number {
-  return (itemsByCategory(s).get(categoryId) ?? []).reduce((sum, item) => sum + (item.every > 0 ? (item.amount * 100) / item.every : 0), 0)
+/** Som van een budget over een reeks maanden, voor een post of een hele categorie. */
+export const budgetOver = (s: State, budget: Budget | undefined, months: string[], what: { post?: number; category?: number }) =>
+  months.reduce((sum, ym) => sum + (what.post !== undefined ? postBudget(s, budget, what.post, ym) : categoryBudget(s, budget, what.category!, ym)), 0)
+
+/** Het budget van een uitgavencategorie in één maand volgens het actieve budget, in centen. */
+export function monthBudget(s: State, c: Category, ym: string): number {
+  return c.kind === 'EXPENSE' ? categoryBudget(s, activeBudget(s), c.id, ym) : 0
+}
+/** Wat er in een maand begroot is in het actieve budget, voor uitgaven en voor inkomsten. */
+export function planned(s: State, c: Category, ym: string): number {
+  return c.kind === 'EXCLUDED' ? 0 : categoryBudget(s, activeBudget(s), c.id, ym)
 }
 /**
- * Bestaat deze categorie uit vaste lasten? Zelf gekozen bij de categorie, en anders afgeleid: vast als de
- * terugkerende vaste bedragen samen minstens zo groot zijn als het wisselende bedrag. De backend rekent hetzelfde voor de meldingen.
+ * Bestaat deze categorie uit vaste lasten? Ja als de terugkerende en eenmalige posten in het actieve
+ * budget samen minstens zo groot zijn als Overig. De backend rekent hetzelfde (per maand) voor de meldingen.
  */
 export function isFixed(s: State, c: Category): boolean {
   if (c.kind !== 'EXPENSE') return false
-  if (c.nature) return c.nature === 'F'
-  const posts = postsPerMonth(s, c.id)
-  const base = ((c.budget ?? 0) * 100) / (c.period === 'Y' ? 12 : 1)
-  return posts > 0 && posts >= base
-}
-
-/**
- * Wat er in een maand begroot is, voor uitgaven en voor inkomsten: het maandbedrag, of bij een bedrag
- * per jaar een twaalfde deel, plus wat er die maand vast valt.
- */
-export function planned(s: State, c: Category, ym: string): number {
-  if (c.kind === 'EXCLUDED') return 0
-  return Math.round(((c.budget ?? 0) * 100) / (c.period === 'Y' ? 12 : 1)) + dueCents(s, c.id, ym)
-}
-
-// ---------------------------------------------------------------- bezuinigingsplannen
-
-let viewsOf = -1
-const views = new Map<number, State>()
-/**
- * Het budget zoals het met een plan zou zijn: gestopte vaste bedragen weg, verlaagde lager, en per
- * categorie het wisselende bedrag van het plan. Alles wat over het budget rekent ([planned],
- * [dueCents], [postsPerMonth]) werkt er gewoon op; de betalingen zijn die van [s].
- */
-export function planView(s: State, plan: SavingPlan): State {
-  if (viewsOf !== s.rev) {
-    views.clear()
-    viewsOf = s.rev
+  const budget = activeBudget(s)
+  let fixed = 0
+  let other = 0
+  for (const p of postsOf(s, c.id)) {
+    const total = (lineOf(s, budget, p.id) ?? []).reduce((sum, m) => sum + m, 0)
+    if (p.type === 'O') other += total
+    else fixed += total
   }
-  let view = views.get(plan.id)
-  if (!view) {
-    const amounts = new Map(plan.items.map((i) => [i.itemId, i.amount]))
-    const budgets = new Map(plan.categories.map((c) => [c.categoryId, c]))
-    const items = s.items.flatMap((item) => {
-      const amount = amounts.get(item.id)
-      return amount === undefined ? [item] : amount <= 0 ? [] : [{ ...item, amount }]
-    })
-    const categories = s.categories.map((c) => {
-      const own = budgets.get(c.id)
-      return own ? { ...c, budget: own.budget > 0 ? own.budget : null, period: own.period } : c
-    })
-    // Een eigen nummer, zodat afgeleide lijsten van het plan niet door die van het budget heen lopen.
-    view = { ...s, items, categories, rev: s.rev + 1 / (plan.id + 1) }
-    views.set(plan.id, view)
-  }
-  return view
+  return fixed > 0 && fixed >= other
 }
-
-/** Wat er in [months] samen aan uitgaven begroot is, in centen. */
-export function plannedOut(s: State, months: string[]): number {
-  let total = 0
-  for (const c of s.categories) if (c.kind === 'EXPENSE') for (const ym of months) total += planned(s, c, ym)
-  return total
-}
-
-/** Wat een plan verandert, in aantallen: hoeveel vaste bedragen stoppen, hoeveel lager worden en hoeveel categorieën een ander wisselend bedrag krijgen. */
-export function planCounts(s: State, plan: SavingPlan) {
-  // Wat inmiddels uit het budget is, of er nu net zo in staat als in het plan, is geen verandering meer.
-  const amounts = new Map(s.items.map((item) => [item.id, item.amount]))
-  const items = plan.items.filter((i) => amounts.has(i.itemId) && amounts.get(i.itemId) !== i.amount)
-  const own = categoryMap(s)
-  const categories = plan.categories.filter((c) => {
-    const category = own.get(c.categoryId)
-    return !!category && ((category.budget ?? 0) !== c.budget || (c.budget > 0 && category.period !== c.period))
+/**
+ * Posten die in [ym] meer vragen dan in een gewone maand (een kwartaalnota, een jaarpremie), volgens
+ * het actieve budget; met het bedrag van die maand in centen.
+ */
+export function extrasDue(s: State, categoryId: number, ym: string): { name: string; cents: number }[] {
+  const budget = activeBudget(s)
+  const i = monthIndex(ym)
+  return postsOf(s, categoryId).flatMap((p) => {
+    const line = lineOf(s, budget, p.id)
+    if (!line || p.type === 'O') return []
+    const seen = new Map<number, number>()
+    for (const value of line) seen.set(value, (seen.get(value) ?? 0) + 1)
+    const common = [...seen].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]
+    return line[i] > common ? [{ name: p.name, cents: line[i] }] : []
   })
-  return { stopped: items.filter((i) => i.amount <= 0).length, lowered: items.filter((i) => i.amount > 0).length, categories: categories.length }
+}
+/** Is een post voorbij: een einde in het verleden, of eenmalig en de maand is om. */
+export function isPast(p: Post, current = today().slice(0, 7)): boolean {
+  if (p.type === 'O') return false
+  if (p.end && p.end < current) return true
+  return p.type === 'E' && !!p.start && p.start < current && !p.end
 }
 
 // ---------------------------------------------------------------- zoeken en regels
@@ -844,7 +852,7 @@ function groupOf(id: string, txns: Txn[], single: boolean, everything: Txn[], ca
   const dual = !single && moneyIn > 0 && moneyOut > 0 && moneyIn > moneyOut
   const buckets = new Map<string, Option>()
   for (const t of txns) {
-    // Een onbekende betaling staat hooguit in de restpost; dat is geen idee over de categorie.
+    // Een onbekende betaling heeft nog geen categorie; dat is geen idee over de categorie.
     let categoryId = isOpen(t) ? null : t.cat
     const dir = dual ? (t.cents > 0 ? 'BIJ' : 'AF') : ''
     if (dual && categoryId !== null) {
@@ -983,9 +991,10 @@ export interface Move {
  * losse keuze. De rest krijgt de regel "tegenpartij is ...", tenzij die ook betalingen zou
  * verplaatsen die ergens anders staan: dan volgt een preciezere regel, of een keuze per betaling.
  */
-export function planMove(s: State, key: string, from: number, to: number): Move {
+export function planMove(s: State, key: string, from: number, to: number, posts: { from?: number; to?: number } = {}): Move {
   const all = byMerchant(s).get(key) ?? []
-  const here = all.filter((t) => t.cat === from)
+  const here = all.filter((t) => t.cat === from && (posts.from === undefined || t.post === posts.from))
+  const postId = posts.to
   const known = ruleMap(s)
   const ruleOf = (t: Txn) => (t.src === 'R' && t.rule !== null ? known.get(t.rule) : undefined)
   const manual: number[] = []
@@ -998,7 +1007,7 @@ export function planMove(s: State, key: string, from: number, to: number): Move 
     else if (rule?.merchantKey === key) moved.add(rule.id)
     // Een regel op alleen tekst geldt ook voor andere tegenpartijen: die blijft staan en krijgt hier een uitzondering.
     else if (rule?.contains) {
-      copies.set(rule.id, { categoryId: to, merchantKey: key, contains: rule.contains, direction: rule.direction, amountMin: rule.amountMin, amountMax: rule.amountMax, account: rule.account })
+      copies.set(rule.id, { categoryId: to, postId, merchantKey: key, contains: rule.contains, direction: rule.direction, amountMin: rule.amountMin, amountMax: rule.amountMax, account: rule.account })
     } else loose.push(t)
   }
   const items: AssignItem[] = []
@@ -1009,14 +1018,14 @@ export function planMove(s: State, key: string, from: number, to: number): Move 
     // De regel op de naam vangt alles wat nog geen eigen regel heeft, ook wat nu ergens anders staat.
     const free = (t: Txn) => t.src === 'S' || t.src === 'N' || t.src === 'I' || (t.src === 'R' && !ruleOf(t)?.merchantKey && !ruleOf(t)?.contains)
     const mixed = s.mixed.has(key)
-    const elsewhere = all.some((t) => !chosen.has(t) && t.cat !== to && free(t))
+    const elsewhere = all.some((t) => !chosen.has(t) && (postId === undefined ? t.cat !== to : t.post !== postId) && free(t))
     // Wat zelf gekozen is of onder een regel met tekst valt, wint altijd van een regel op alleen de richting.
     const precise = !mixed && elsewhere ? deriveRules(all, loose, to, (t) => t.src === 'M' || !!ruleOf(t)?.contains) : null
-    if (!mixed && !elsewhere) items.push({ merchantKey: key, categoryId: to })
-    else if (precise) rules.push(...precise)
+    if (!mixed && !elsewhere) items.push({ merchantKey: key, categoryId: to, postId })
+    else if (precise) rules.push(...precise.map((r) => ({ ...r, postId })))
     else manual.push(...loose.map((t) => t.n))
     lasting = !mixed && (!elsewhere || precise !== null)
   }
-  if (manual.length > 0) items.push({ txns: manual, categoryId: to })
-  return { items, rules, moves: [...moved].map((id) => ({ id, categoryId: to })), lasting }
+  if (manual.length > 0) items.push({ txns: manual, categoryId: to, postId })
+  return { items, rules, moves: [...moved].map((id) => ({ id, categoryId: to, postId })), lasting }
 }

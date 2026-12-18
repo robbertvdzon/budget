@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { assign, byMerchant, categoryMap, explain, ruleMatches, saveRule, setMixed, tokens, useStore, type Category, type Txn } from '../store'
+import { assign, byMerchant, categoryMap, explain, postMap, ruleMatches, saveRule, setMixed, tokens, useStore, type Category, type Txn } from '../store'
 import { amount, day, plural } from '../format'
 import { CategoryBadge, CategoryPicker, go, Icon, Sheet, showTxn } from '../ui'
 
@@ -12,6 +12,7 @@ export function TxnSheet({ n }: { n: number }) {
   const [showRaw, setShowRaw] = useState(false)
   if (!t) return null
   const category = t.cat !== null ? categoryMap(s).get(t.cat) : undefined
+  const post = t.post !== null ? postMap(s).get(t.post) : undefined
   const account = s.accounts.find((a) => a.id === t.acc)
   const siblings = byMerchant(s).get(t.key) ?? [t]
   const mixed = s.mixed.has(t.key)
@@ -42,11 +43,23 @@ export function TxnSheet({ n }: { n: number }) {
       <button className="row row-button" onClick={() => setPicking(true)}>
         <CategoryBadge category={category} />
         <span className="row-main">
-          <span className="row-title">{category?.name ?? 'Nog te beoordelen'}</span>
+          <span className="row-title">{category?.name ?? 'Nog niet ingedeeld'}</span>
           <span className="row-sub">{t.src === 'N' ? 'De app herkent dit niet. Tik om een categorie te kiezen.' : explain(s, t)}</span>
         </span>
         <span className="link">{t.src === 'N' ? 'Kies' : 'Wijzig'}</span>
       </button>
+      {post && (
+        <button className="row row-button" onClick={() => {
+          close()
+          go(`#/post/${post.id}`)
+        }}>
+          <span className="row-main">
+            <span className="row-title">Post: {post.type === 'O' ? 'Overig' : post.name}</span>
+            <span className="row-sub">Bekijk de post, zijn regels en het budget ervoor</span>
+          </span>
+          <Icon name="right" size={18} />
+        </button>
+      )}
       {t.src === 'M' && (
         <button className="button button-block" onClick={async () => {
           await assign([{ txns: [t.n], categoryId: null }], [], 'Eigen keuze gewist.')

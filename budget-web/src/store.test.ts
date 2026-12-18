@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { averages, deriveRules, describeRule, explain, fullMonths, holdings, isCard, isFixed, itemDue, monthBudget, plan, planCounts, planMove, planned, plannedOut, planView, postsPerMonth, review, ruleMatches, siblingCategory, span, squash, tokens, yearBudget, type Category, type Item, type Rule, type State, type Txn } from './store'
+import { averages, categoryBudget, deriveRules, describeRule, explain, extrasDue, fullMonths, holdings, isCard, isFixed, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, span, squash, tokens, type Budget, type Category, type Post, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
-  n: next++, acc: 'a', date: '2026-11-01', ym: '2026-11', cents, key, name: 'Belastingdienst', detail, cp: 'Belastingdienst', desc: `Naam: Belastingdienst Omschrijving: ${detail}`, cat: null, src: 'S', rule: null,
+  n: next++, acc: 'a', date: '2026-11-01', ym: '2026-11', cents, key, name: 'Belastingdienst', detail, cp: 'Belastingdienst', desc: `Naam: Belastingdienst Omschrijving: ${detail}`, post: null, cat: null, src: 'S', rule: null,
 })
 
 describe('regels afleiden uit een deel van de betalingen', () => {
@@ -49,14 +49,14 @@ describe('tekst vergelijken', () => {
 })
 
 describe('indelen: alleen wat de app niet herkent', () => {
-  const category = (id: number, name: string, kind: Category['kind'], sys = ''): Category => ({ id, name, icon: '', color: '', kind, sort: id, budget: null, period: 'M', sys, description: '', nature: '' })
+  const category = (id: number, name: string, kind: Category['kind'], sys = ''): Category => ({ id, name, icon: '', color: '', kind, sort: id, sys, description: '' })
   const categories = [category(1, 'Boodschappen', 'EXPENSE'), category(2, 'Belastingen', 'EXPENSE'), category(3, 'Vervoer', 'EXPENSE'), category(9, 'Nog te beoordelen', 'EXPENSE', 'ONBEKEND')]
   let rev = 100
   const state = (txns: Txn[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
-    categories, rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+    categories, rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
   })
 
   it('legt uit dat de afrekening van een ingelezen creditcardafschrift niet meetelt', () => {
@@ -110,7 +110,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
   const ZAKELIJK = 4
   let rev = 500
   const rule = (id: number, categoryId: number, merchantKey: string, extra: Partial<Rule> = {}): Rule => ({
-    id, categoryId, merchantKey, contains: '', direction: '', amountMin: null, amountMax: null, createdBy: '', merchantOnly: !!merchantKey && Object.keys(extra).length === 0, account: '', ...extra,
+    id, postId: categoryId, categoryId, merchantKey, contains: '', direction: '', amountMin: null, amountMax: null, createdBy: '', merchantOnly: !!merchantKey && Object.keys(extra).length === 0, account: '', ...extra,
   })
   const state = (txns: Txn[], rules: Rule[] = [], mixed: string[] = []): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
@@ -118,8 +118,8 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
       { id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null },
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
     ],
-    categories: [], rules, items: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+    categories: [], rules, posts: [], budgets: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
 
@@ -225,74 +225,48 @@ describe('een regel voor een hele rekening', () => {
 })
 
 describe('posten in het budget', () => {
-  const category = (id: number, budget: number | null, period: 'M' | 'Y'): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, budget, period, sys: '', description: '', nature: '' })
-  const item = (id: number, categoryId: number, amount: number, every: number, start: string): Item => ({ id, categoryId, name: `P${id}`, amount, every, start, merchantKey: '' })
-  let rev = 500
-  const state = (categories: Category[], items: Item[]): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], items, mixed: new Set(),
-    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+  const category = (id: number): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, sys: '', description: '' })
+  const post = (id: number, categoryId: number, type: Post['type'], every = 1): Post =>
+    ({ id, categoryId, name: `P${id}`, description: '', type, level: '', payment: '', every, start: '', end: '', sort: id, householdAmount: null, householdAt: null })
+  /** Twaalf maanden in euro's: hetzelfde bedrag, of alleen in de genoemde maanden (1 = januari). */
+  const months = (euros: number, only?: number[]) => Array.from({ length: 12 }, (_, i) => (!only || only.includes(i + 1) ? euros : 0))
+  let rev = 700
+  const state = (categories: Category[], posts: Post[], budgets: Budget[]): State => ({
+    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], posts, budgets, mixed: new Set(),
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+  })
+  const housing = category(1)
+  const transport = category(2)
+  const holiday = category(3)
+  const posts = [post(11, 1, 'O'), post(12, 1, 'R'), post(13, 1, 'R', 3), post(21, 2, 'O'), post(22, 2, 'R', 3), post(31, 3, 'O'), post(32, 3, 'E')]
+  const main: Budget = {
+    id: 1, name: 'Budget 2027', year: 2027, active: true, basedOn: null, lines: [
+      { postId: 11, months: months(360) }, { postId: 12, months: months(736) }, { postId: 13, months: months(570, [2, 5, 8, 11]) },
+      { postId: 21, months: months(600) }, { postId: 22, months: months(300, [1, 4, 7, 10]) }, { postId: 32, months: months(3000, [7]) },
+    ],
+  }
+  const saving: Budget = { id: 2, name: 'Besparing', year: 2027, active: false, basedOn: 1, lines: [{ postId: 11, months: months(300) }] }
+  const s = state([housing, transport, holiday], posts, [main, saving])
+
+  it('telt per maand de posten van een categorie op', () => {
+    expect(['2027-01', '2027-02', '2027-07'].map((ym) => monthBudget(s, housing, ym))).toEqual([109600, 166600, 109600])
+    expect(['2027-06', '2027-07'].map((ym) => monthBudget(s, holiday, ym))).toEqual([0, 300000])
+    expect(planned(s, transport, '2027-04')).toBe(90000)
   })
 
-  it('weet in welke maanden een post valt', () => {
-    expect(['2026-06', '2026-07', '2026-08', '2027-07'].map((ym) => itemDue({ every: 0, start: '2026-07' }, ym))).toEqual([false, true, false, false])
-    expect(['2026-01', '2026-02', '2026-05', '2026-08', '2027-02'].map((ym) => itemDue({ every: 3, start: '2026-02' }, ym))).toEqual([false, true, true, true, true])
-    expect(['2026-03', '2027-03', '2027-04'].map((ym) => itemDue({ every: 12, start: '2026-03' }, ym))).toEqual([true, true, false])
+  it('rekent een post die niet in een budget staat als nul', () => {
+    expect(categoryBudget(s, saving, housing.id, '2027-02')).toBe(30000)
+    expect(categoryBudget(s, saving, transport.id, '2027-02')).toBe(0)
   })
 
-  it('telt posten in hun maand bij het maandbedrag op', () => {
-    const transport = category(1, 600, 'M')
-    const holiday = category(2, null, 'M')
-    const s = state([transport, holiday], [item(1, 1, 300, 3, '2026-01'), item(2, 2, 3000, 0, '2026-07'), item(3, 1, 58.5, 1, '2026-06')])
-    expect(['2026-01', '2026-02', '2026-07'].map((ym) => monthBudget(s, transport, ym))).toEqual([90000, 60000, 95850])
-    expect(['2026-06', '2026-07'].map((ym) => monthBudget(s, holiday, ym))).toEqual([0, 300000])
-    expect(planned(s, holiday, '2026-07')).toBe(300000)
+  it('noemt een categorie vast als de terugkerende posten minstens zo groot zijn als Overig', () => {
+    // Wonen: 736 per maand en 570 per kwartaal tegenover 360 overig. Vervoer: 100 per maand tegenover 600.
+    expect([housing, transport, holiday].map((c) => isFixed(s, c))).toEqual([true, false, true])
   })
 
-  it('noemt een categorie vast als de terugkerende posten het grootste deel van het budget zijn', () => {
-    const housing = category(1, 360, 'M')
-    const transport = category(2, 600, 'M')
-    const holiday = category(3, null, 'M')
-    const items = [item(1, 1, 736, 1, '2026-01'), item(2, 1, 570, 3, '2026-02'), item(3, 2, 300, 3, '2026-01'), item(4, 3, 3000, 0, '2026-07')]
-    const s = state([housing, transport, holiday], items)
-    // Wonen: 926 per maand in posten tegenover 360 los. Vervoer: 100 tegenover 600. Een eenmalige vakantie is geen vaste last.
-    expect([housing, transport, holiday].map((c) => isFixed(s, c))).toEqual([true, false, false])
-    // Een eigen keuze gaat voor wat de app afleidt.
-    expect(isFixed(s, { ...housing, nature: 'V' })).toBe(false)
-    expect(isFixed(s, { ...transport, nature: 'F' })).toBe(true)
-  })
-
-  it('rekent bij een jaarbudget de posten bij het jaar en spreidt de rest over de maanden', () => {
-    const trips = category(3, 1200, 'Y')
-    const s = state([trips], [item(1, 3, 2000, 0, '2026-07'), item(2, 3, 500, 0, '2027-02')])
-    expect([yearBudget(s, trips, '2026'), yearBudget(s, trips, '2027'), monthBudget(s, trips, '2026-07')]).toEqual([320000, 170000, 0])
-    expect([planned(s, trips, '2026-06'), planned(s, trips, '2026-07')]).toEqual([10000, 210000])
-  })
-
-  it('rekent een bezuinigingsplan door zonder het budget te veranderen', () => {
-    const subscriptions = category(1, 48, 'M')
-    const groceries = category(2, 700, 'M')
-    const items = [item(1, 1, 38, 1, '2026-01'), item(2, 1, 34, 1, '2026-01'), item(3, 1, 183, 3, '2026-02')]
-    const s = state([subscriptions, groceries], items)
-    const year = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)
-    // Stoppen met het eerste bedrag, het tweede verlagen, en op boodschappen 50 euro minder.
-    const saving = { id: 7, name: 'Voorzichtig', items: [{ itemId: 1, amount: 0 }, { itemId: 2, amount: 25 }], categories: [{ categoryId: 2, budget: 650, period: 'M' as const }] }
-    const view = planView(s, saving)
-    expect(planned(view, view.categories[0], '2026-01')).toBe(4800 + 2500)
-    expect(planned(view, view.categories[0], '2026-02')).toBe(4800 + 2500 + 18300)
-    expect(planned(view, view.categories[1], '2026-01')).toBe(65000)
-    expect(plannedOut(s, year) - plannedOut(view, year)).toBe((3800 + 900 + 5000) * 12)
-    expect(postsPerMonth(view, 1)).toBe(2500 + 6100)
-    // Het budget zelf is niet veranderd, en een tweede plan loopt er niet doorheen.
-    expect(planned(s, subscriptions, '2026-01')).toBe(4800 + 3800 + 3400)
-    const other = planView(s, { id: 8, name: 'Stevig', items: [{ itemId: 3, amount: 0 }], categories: [{ categoryId: 1, budget: 0, period: 'M' as const }] })
-    expect(planned(other, other.categories[0], '2026-02')).toBe(3800 + 3400)
-    expect(planned(view, view.categories[0], '2026-02')).toBe(4800 + 2500 + 18300)
-    expect(planView(s, saving)).toBe(view)
-    // Een bedrag dat inmiddels uit het budget is, telt niet meer mee in wat het plan verandert.
-    expect(planCounts(s, { ...saving, items: [...saving.items, { itemId: 99, amount: 0 }] })).toEqual({ stopped: 1, lowered: 1, categories: 1 })
-    // Net zo min als wat er in het budget inmiddels net zo staat als in het plan.
-    const same = { ...saving, items: [{ itemId: 3, amount: 183 }], categories: [{ categoryId: 1, budget: 48, period: 'M' as const }] }
-    expect(planCounts(s, same)).toEqual({ stopped: 0, lowered: 0, categories: 0 })
+  it('noemt wat in een maand meer vraagt dan gewoonlijk', () => {
+    expect(extrasDue(s, housing.id, '2027-02')).toEqual([{ name: 'P13', cents: 57000 }])
+    expect(extrasDue(s, housing.id, '2027-03')).toEqual([])
   })
 })
 
@@ -310,8 +284,8 @@ describe('twaalf maanden van een categorie', () => {
   const state = (txns: Txn[]): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
-    categories: [], rules: [], items: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], plans: [], stopped: [], cardStatements: [],
+    categories: [], rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
   })
   const s = state([
     at('2025-11-21', -5000), at('2025-12-05', -9900), at('2026-01-10', -30000), at('2026-06-10', -3000), at('2026-06-20', 500),

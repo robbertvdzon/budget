@@ -17,7 +17,7 @@ export function TxnRow({ s, t, showCategory = true }: { s: State; t: Txn; showCa
         </span>
         {showCategory && (
           <span className={`row-sub txn-cat${open ? ' is-open' : ''}`}>
-            {category ? category.name : 'Nog te beoordelen'}
+            {category ? category.name : 'Nog niet ingedeeld'}
           </span>
         )}
       </span>

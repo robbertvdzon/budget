@@ -72,7 +72,7 @@ export function Transactions({ route }: { route: Route }) {
         </select>
         <select value={unknownOnly ? 'open' : category} onChange={(event) => setFilter('c', event.target.value)} aria-label="Categorie">
           <option value="">Alle categorieën</option>
-          <option value="open">❓ Nog te beoordelen</option>
+          <option value="open">❓ Nog niet ingedeeld</option>
           {s.categories.filter(pickable).map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
         </select>
         {s.accounts.length > 1 && (
