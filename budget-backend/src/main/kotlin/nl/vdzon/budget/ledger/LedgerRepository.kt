@@ -35,7 +35,8 @@ data class Rule(val id: Long, val postId: Long, val categoryId: Long = 0, val me
 /**
  * Een post: één soort kosten (of inkomsten) binnen een categorie. Elke categorie heeft precies één post
  * "Overig" ([type] O) voor alles wat nergens anders bij hoort. Verder terugkerend (R, om de [every]
- * maanden, 0 = elke maand een ander bedrag) of eenmalig (E).
+ * maanden, 0 = elke maand een ander bedrag) of eenmalig (E). Een terugkerende post zonder vaste maanden
+ * heeft [times]: zoveel keer per jaar (de kapper, 10 keer), op wisselende momenten; 0 = niet van toepassing.
  */
 data class Post(val id: Long, val categoryId: Long, val name: String, val description: String = "", val type: String = RECURRING,
     /** Verplicht, basis, comfort, luxe of zeer luxe; leeg = niet ingevuld. */
@@ -46,7 +47,8 @@ data class Post(val id: Long, val categoryId: Long, val name: String, val descri
     /** Wat een modaal gezin hieraan kwijt is, per maand, met de datum waarop dat is bepaald. */
     val householdAmount: BigDecimal? = null, val householdAt: LocalDate? = null,
     /** Tot wanneer betalingen na het einde al gemeld zijn. */
-    val notifiedOn: LocalDate? = null) {
+    val notifiedOn: LocalDate? = null,
+    val times: Int = 0) {
     companion object {
         const val RECURRING = "R"
         const val ONCE = "E"
@@ -125,14 +127,14 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     private val postMapper = RowMapper { rs, _ ->
         Post(rs.getLong("id"), rs.getLong("category_id"), rs.getString("name"), rs.getString("description"), rs.getString("post_type"),
             rs.getString("post_level"), rs.getString("payment"), rs.getInt("every_months"), rs.getString("start_month"), rs.getString("end_month"),
-            rs.getInt("sort"), rs.getBigDecimal("household_amount"), rs.getDate("household_at")?.toLocalDate(), rs.getDate("notified_on")?.toLocalDate())
+            rs.getInt("sort"), rs.getBigDecimal("household_amount"), rs.getDate("household_at")?.toLocalDate(), rs.getDate("notified_on")?.toLocalDate(), rs.getInt("times_per_year"))
     }
     fun posts(): List<Post> = jdbc.query("select * from post order by category_id, sort, id", postMapper)
     /** Met [Post.id] 0 krijgt de post een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
     fun insertPost(p: Post): Long {
-        val columns = "category_id, name, description, post_type, post_level, payment, every_months, start_month, end_month, sort, household_amount, household_at, notified_on"
+        val columns = "category_id, name, description, post_type, post_level, payment, every_months, start_month, end_month, sort, household_amount, household_at, notified_on, times_per_year"
         val values = arrayOf<Any?>(p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort,
-            p.householdAmount, p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf))
+            p.householdAmount, p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.times)
         if (p.id != 0L) {
             jdbc.update("insert into post (id, $columns) values (?, ${values.joinToString(", ") { "?" }})", p.id, *values)
             return p.id
@@ -146,9 +148,9 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         return keys.key!!.toLong()
     }
     fun updatePost(p: Post) = jdbc.update(
-        "update post set category_id = ?, name = ?, description = ?, post_type = ?, post_level = ?, payment = ?, every_months = ?, start_month = ?, end_month = ?, sort = ?, household_amount = ?, household_at = ?, notified_on = ? where id = ?",
+        "update post set category_id = ?, name = ?, description = ?, post_type = ?, post_level = ?, payment = ?, every_months = ?, start_month = ?, end_month = ?, sort = ?, household_amount = ?, household_at = ?, notified_on = ?, times_per_year = ? where id = ?",
         p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort, p.householdAmount,
-        p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.id)
+        p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.times, p.id)
     fun deletePost(id: Long) {
         jdbc.update("delete from budget_line where post_id = ?", id)
         jdbc.update("delete from post where id = ?", id)

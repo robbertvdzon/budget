@@ -245,6 +245,16 @@ class BudgetApiTest {
         assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Geen maand", "type" to "R", "start" to "volgend jaar")))
         assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Nog een Overig", "type" to "O")))
 
+        // Zoveel keer per jaar op wisselende momenten; bij eenmalig telt dat niet.
+        val kapper = post("/posts", mapOf("categoryId" to vakantie, "name" to "Kapper", "type" to "R", "every" to 0, "times" to 10))
+            .path("meta").post("Kapper")!!
+        assertEquals(10, kapper.path("times").asInt())
+        val once = post("/posts", mapOf("id" to kapper.path("id").asLong(), "categoryId" to vakantie, "name" to "Kapper", "type" to "E", "times" to 10,
+            "start" to month.toString(), "end" to month.toString())).path("meta").post("Kapper")!!
+        assertEquals(0, once.path("times").asInt())
+        assertEquals(400, status(HttpMethod.POST, "/posts", mapOf("categoryId" to vakantie, "name" to "Te vaak", "type" to "R", "times" to 53)))
+        rest.exchange("/api/v1/posts/${kapper.path("id").asLong()}", HttpMethod.DELETE, null, String::class.java)
+
         // Een post met een regel krijgt zijn betalingen; weghalen zet regel en betalingen terug op Overig.
         val boodschappen = ledger.category("BOODSCHAPPEN")
         val ah = post("/posts", mapOf("categoryId" to boodschappen, "name" to "Supermarkt", "type" to "R",

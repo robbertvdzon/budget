@@ -34,6 +34,8 @@ data class LineInput(val budgetId: Long = 0, val postId: Long = 0, val months: L
 data class PostInput(val id: Long? = null, val categoryId: Long = 0, val name: String = "", val description: String = "",
     val type: String = Post.RECURRING, val level: String = "", val payment: String = "", val every: Int = 1,
     val start: String = "", val end: String = "", val householdAmount: BigDecimal? = null,
+    /** Zoveel keer per jaar op wisselende momenten (1 tot en met 52); 0 = vaste maanden volgens [every]. */
+    val times: Int = 0,
     val lines: List<LineInput> = emptyList(), val rules: List<RuleInput> = emptyList(), val moveRules: List<Long> = emptyList(),
     val txns: List<Long> = emptyList())
 /** Een nieuw budget (leeg, of een kopie van [copyOf]) of met [id] een andere naam of een ander jaar. */
@@ -243,7 +245,7 @@ class LedgerService(
             "categories" to repo.categories(),
             "posts" to repo.posts().map { p -> mapOf("id" to p.id, "categoryId" to p.categoryId, "name" to p.name, "description" to p.description,
                 "type" to p.type, "level" to p.level, "payment" to p.payment, "every" to p.every, "start" to p.start, "end" to p.end,
-                "sort" to p.sort, "householdAmount" to p.householdAmount, "householdAt" to p.householdAt?.toString()) },
+                "sort" to p.sort, "householdAmount" to p.householdAmount, "householdAt" to p.householdAt?.toString(), "times" to p.times) },
             "budgets" to repo.budgets().map { b -> mapOf("id" to b.id, "name" to b.name, "year" to b.year, "active" to b.active,
                 "basedOn" to b.basedOn, "lines" to b.lines.map { mapOf("postId" to it.postId, "months" to it.months) }) },
             "rules" to repo.rules(),
@@ -494,6 +496,8 @@ class LedgerService(
         require(input.level in Post.LEVELS) { "Onbekend niveau" }
         require(input.payment in setOf("", "AUTO", "MANUAL")) { "Onbekende betaalwijze" }
         require(input.every in setOf(0, 1, 3, 6, 12)) { "Onbekende herhaling" }
+        require(input.times in 0..52) { "Kies 1 tot en met 52 keer per jaar" }
+        val times = if (input.type == Post.RECURRING) input.times else 0
         require(input.start.isEmpty() || month.matches(input.start)) { "Kies een beginmaand" }
         require(input.end.isEmpty() || month.matches(input.end)) { "Kies een eindmaand" }
         require(input.start.isEmpty() || input.end.isEmpty() || input.start <= input.end) { "De eindmaand ligt voor de beginmaand" }
@@ -506,7 +510,7 @@ class LedgerService(
             require(input.type in setOf(Post.RECURRING, Post.ONCE)) { "Kies terugkerend of eenmalig" }
             val sort = (posts.filter { it.categoryId == category.id && it.type != Post.OTHER }.maxOfOrNull { it.sort } ?: 0) + 10
             id = repo.insertPost(Post(0, category.id, name, description, input.type, input.level, input.payment, input.every,
-                input.start, input.end, sort, input.householdAmount?.setScale(2, RoundingMode.HALF_UP), input.householdAmount?.let { LocalDate.now(zone) }))
+                input.start, input.end, sort, input.householdAmount?.setScale(2, RoundingMode.HALF_UP), input.householdAmount?.let { LocalDate.now(zone) }, times = times))
             undo += { repo.movePostUse(id, null); repo.deletePost(id) }
         } else {
             val before = posts.firstOrNull { it.id == input.id } ?: throw IllegalArgumentException("Deze post bestaat niet meer")
@@ -519,7 +523,7 @@ class LedgerService(
             }
             val after = before.copy(categoryId = category.id, name = if (before.type == Post.OTHER) before.name else name, description = description,
                 type = before.type.takeIf { it == Post.OTHER } ?: input.type, level = input.level, payment = input.payment, every = input.every,
-                start = input.start, end = input.end, householdAmount = household,
+                start = input.start, end = input.end, householdAmount = household, times = if (before.type == Post.OTHER) 0 else times,
                 householdAt = if (household == null) null else if (household === before.householdAmount) before.householdAt else LocalDate.now(zone),
                 notifiedOn = if (input.end != before.end) null else before.notifiedOn)
             repo.updatePost(after)
