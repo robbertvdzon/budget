@@ -153,7 +153,7 @@ class InsightService(
     private fun run(id: Long, categoryId: Long, period: YearMonth, notify: Boolean, runtime: AgentRuntime) {
         try {
             val data = data(categoryId, period)
-            val result = runtime.run("budget:analysis:$id", InsightPrompt.instruction(mapper, data), InsightPrompt.schema(mapper))
+            val result = runtime.run("budget:analysis:$id:${java.util.UUID.randomUUID()}", InsightPrompt.instruction(mapper, data), InsightPrompt.schema(mapper))
             analyses.finish(id, result)
             storeBenchmarks(categoryId, result)
             val category = repo.categories().firstOrNull { it.id == categoryId }

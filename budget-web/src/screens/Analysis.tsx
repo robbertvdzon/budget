@@ -7,7 +7,7 @@ import { spread } from '../fill'
 // ---------------------------------------------------------------- wat de server teruggeeft
 
 interface Point { tone: 'up' | 'down' | 'same' | 'good'; title: string; text: string; postId: number | null; amountPerYear: number | null; respect: boolean }
-interface Row { label: string; postId: number | null; ours: number; typical: number }
+interface Row { label: string; postId: number | null; ours: number; typical: number; source?: string; estimate?: boolean }
 interface Comparison { group: string; source: string; rows: Row[]; text: string }
 interface Idea { id: string; title: string; text: string; savingMin: number; savingMax: number; postId: number | null; newYearAmount: number | null }
 interface Question { id: string; text: string }
@@ -143,6 +143,12 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
 
       <div className="an-side-col">
         <NoteCard key={`note-${category.id}`} categoryId={category.id} note={data.note} onSaved={setData} />
+        {!Object.values(data.household).some(Boolean) && (
+          <div className="card an-side an-warn">
+            <b>Vul eerst jullie huishouden in</b>
+            <p className="small">Zonder samenstelling, leeftijd en inkomen kan de AI alleen vergelijken met het gemiddelde van álle Nederlanders.</p>
+          </div>
+        )}
         <HouseholdCard household={data.household} onSaved={(household) => setData({ ...data, household })} />
         <div className="card an-side">
           <h3>Elke maand</h3>
@@ -324,9 +330,12 @@ function Benchmark({ comparison, profile, posts }: { comparison: Comparison; pro
         <div className="bm-row bm-h"><span>Per maand</span><span>Jullie</span><span>Vergelijkbaar</span><span /></div>
         {comparison.rows.map((r, i) => (
           <div key={i} className="bm-row">
-            <span title={r.postId != null ? posts.get(r.postId)?.name : undefined}>{r.label}</span>
+            <span className="bm-label" title={r.postId != null ? posts.get(r.postId)?.name : undefined}>
+              {r.label}
+              {(r.source || r.estimate) && <small>{r.estimate && <span className="an-tag">schatting</span>} {r.source}</small>}
+            </span>
             <span>{euro(cents(r.ours))}</span>
-            <span>{euro(cents(r.typical))}</span>
+            <span>{r.estimate ? '≈ ' : ''}{euro(cents(r.typical))}</span>
             <span className="bm-bar" aria-hidden><i className={r.ours <= r.typical * 1.1 ? 'ok' : ''} style={{ width: pct(r.ours) }} /><b style={{ left: pct(r.typical) }} /></span>
           </div>
         ))}

@@ -1020,3 +1020,8 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-save { font-size: 7pt; }
   .pr-list { font-size: 8pt; }
 }
+.bm-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bm-label small { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bm-label .an-tag { height: 18px; font-size: 11px; }
+.an-warn { background: var(--meter-warn-track); color: var(--warn-text); }
+.an-warn p { color: var(--warn-text); }

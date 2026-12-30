@@ -103,7 +103,8 @@ class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
                 .takeIf { it.isNotEmpty() }?.let { top ->
                     mapOf("group" to "Proefgroep (zonder AI)", "source" to "proefcijfers, geen echte bron", "text" to "Zo ziet de vergelijking eruit; de echte analyse zoekt cijfers op bij het CBS en het Nibud.",
                         "rows" to top.mapIndexed { i, p -> mapOf("label" to p.path("name").asText(), "postId" to p.path("id").asLong(),
-                            "ours" to total(p, "thisYear") / 12, "typical" to total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2)) })
+                            "ours" to total(p, "thisYear") / 12, "typical" to total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2),
+                            "source" to "proef", "estimate" to (i % 2 == 1)) })
                 },
             "ideas" to listOfNotNull(biggest?.let {
                 mapOf("id" to "proef-${it.path("id").asLong()}", "title" to "${it.path("name").asText()} 10% lager", "text" to "Een voorbeeldidee om de knoppen te proberen.",

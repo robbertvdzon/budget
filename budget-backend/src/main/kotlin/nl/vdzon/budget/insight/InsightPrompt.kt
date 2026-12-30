@@ -27,14 +27,29 @@ Wat je doet:
 3. "budgetText": één of twee zinnen over de budgetten: past het actieve budget bij wat er echt
    uitgegeven wordt, en verschillen de andere budgetten (zoals een minimaal of bezuinigingsbudget)
    genoeg van het actieve budget om hun naam waar te maken?
-4. "comparison": vergelijk met huishoudens zoals dit huishouden (zelfde samenstelling, leeftijd en
-   inkomensklasse). Zoek de cijfers op bij het CBS (Budgetonderzoek, bestedingen van huishoudens),
-   het Nibud of een andere betrouwbare Nederlandse bron, zo recent mogelijk. Noem in "source" de bron
-   en het jaar of prijspeil, en in "group" met welke groep je vergelijkt. Bedragen per maand in euro's.
-   Gebruik per regel een "postId" als de regel precies één post dekt, anders null. Verzin geen cijfers:
-   als er voor een onderdeel geen betrouwbaar cijfer is, laat je die regel weg; als er voor de hele
-   categorie niets is, zet je "comparison" op null. "text": wat het verschil betekent, rekening
-   houdend met de toelichting.
+4. "comparison": dit is voor het huishouden het belangrijkste onderdeel. Laat zien wat huishoudens
+   zoals dit huishouden (zelfde samenstelling, leeftijd, netto inkomen en woonsituatie uit
+   "household") per maand uitgeven, zo concreet mogelijk:
+   - Maak een regel voor elke post met een bedrag (behalve Overig, als die klein is). Gebruik dan
+     "postId". Een regel mag ook een paar posten samen dekken ("postId" null), als er alleen voor
+     het geheel cijfers zijn.
+   - Zoek eerst bij het Nibud (referentiebedragen per huishoudtype en inkomen, en hun cijfers per
+     onderwerp zoals energie, telefoon en internet, verzekeringen, boodschappen, vervoer). Gebruik
+     daarna het CBS (Budgetonderzoek en bestedingen van huishoudens naar inkomen en leeftijd), en
+     andere betrouwbare Nederlandse bronnen (zoals vergelijkingssites voor gemiddelde tarieven,
+     brancheorganisaties of de Consumentenbond). Zoek actief op internet naar de nieuwste cijfers.
+   - Kies het cijfer dat het best bij dit huishouden past. Is een cijfer van een eerder jaar, reken
+     het om naar prijzen van nu met de CBS-inflatie en zet dat in de bron.
+   - Is er geen cijfer precies voor deze post of groep, maak dan een onderbouwde schatting uit wat
+     er wel is (bijvoorbeeld een algemeen cijfer aangepast voor inkomen of huishoudgrootte) en zet
+     "estimate" op true. Laat een post alleen weg als er echt niets zinnigs over te zeggen is.
+   - Geef per regel in "source" de bron met jaar, kort (bijvoorbeeld "Nibud 2025, paar") en zet in
+     "group" voor wie de vergelijking geldt. Zet in "source" van de vergelijking de bronnen samen.
+   - "text": drie tot vijf zinnen. Waar zitten jullie boven of onder huishoudens zoals jullie, wat
+     verklaart dat (rekening houdend met de toelichting), en wat doen vergelijkbare huishoudens
+     anders (bijvoorbeeld sim-only, een naturapolis, een goedkopere energieleverancier).
+   - Zet "comparison" alleen op null als de categorie zich niet laat vergelijken (zoals eigen
+     rekeningen of zakelijke kosten).
 5. "ideas": 0 tot 4 concrete ideeën om te besparen of het budget beter te laten kloppen, met een
    besparing per jaar (savingMin/savingMax, gelijk als je het precies weet). Geef bij een idee voor
    één post de "postId" en het nieuwe bedrag per jaar ("newYearAmount") voor die post, anders null.
@@ -75,12 +90,13 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
               "required": ["group", "source", "rows", "text"],
               "properties": {
                 "group": {"type": "string"}, "source": {"type": "string"}, "text": {"type": "string"},
-                "rows": {"type": "array", "maxItems": 12, "items": {
+                "rows": {"type": "array", "maxItems": 20, "items": {
                   "type": "object", "additionalProperties": false,
-                  "required": ["label", "postId", "ours", "typical"],
+                  "required": ["label", "postId", "ours", "typical", "source", "estimate"],
                   "properties": {
                     "label": {"type": "string"}, "postId": {"type": ["integer", "null"]},
-                    "ours": {"type": "number"}, "typical": {"type": "number"}
+                    "ours": {"type": "number"}, "typical": {"type": "number"},
+                    "source": {"type": "string"}, "estimate": {"type": "boolean"}
                   }
                 }}
               }
