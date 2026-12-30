@@ -28,7 +28,7 @@ import java.time.LocalDate
     // Standaard een H2-database in het geheugen; met TEST_DB_URL draait dezelfde test tegen een echte (lege) PostgreSQL.
     "spring.datasource.url=\${TEST_DB_URL:jdbc:h2:mem:budgettest;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1}",
     "spring.datasource.username=\${TEST_DB_USER:sa}", "spring.datasource.password=\${TEST_DB_PASSWORD:}",
-    "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH=true", "BUDGET_ASSISTANT_BASE_URL=", "BUDGET_VAPID_PUBLIC=", "BUDGET_VAPID_PRIVATE=",
+    "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH=true", "BUDGET_ASSISTANT_BASE_URL=", "BUDGET_VAPID_PUBLIC=", "BUDGET_VAPID_PRIVATE=", "BUDGET_AGENT_RUNTIME_TOKEN=",
 ])
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class BudgetApiTest {
