@@ -3,7 +3,7 @@ import {
   activeBudget, categoryMap, isPast, lineOf, period, postsOf, saveLines, savePost, useStore, type Budget, type Category, type LineChange, type Post, type PostDraft, type State,
 } from '../store'
 import { pastOf, setLook, useLook } from '../outlook'
-import { isMonthly, money, pattern, shape, timesPerYear, uniform, type Pattern, type Rhythm } from '../fill'
+import { isMonthly, isTimes, money, pattern, shape, timesPerYear, uniform, type Pattern, type Rhythm } from '../fill'
 import { euro, monthShort, parseEuro, plural, today } from '../format'
 import { Empty, PageHeader } from '../ui'
 
@@ -11,7 +11,8 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => i)
 const SHORT = MONTHS.map((i) => monthShort(`2000-${String(i + 1).padStart(2, '0')}`))
 const RHYTHMS: { value: string; label: string }[] = [
   { value: 'R1', label: 'elke maand' }, { value: 'R3', label: 'elk kwartaal' }, { value: 'R6', label: 'elk halfjaar' },
-  { value: 'R12', label: 'elk jaar' }, { value: 'R0', label: 'wisselend per maand' }, { value: 'E', label: 'eenmalig' },
+  { value: 'R12', label: 'elk jaar' }, { value: 'T', label: '… keer per jaar' }, { value: 'R0', label: 'wisselend per maand' },
+  { value: 'E', label: 'eenmalig' },
 ]
 /** Een bedrag in centen als invoertekst: "117,60", "183". */
 const text = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2).replace('.', ','))
@@ -44,8 +45,10 @@ interface History {
 }
 
 /** In welke maand een post valt: zijn startmaand, anders de eerste maand in het actieve budget of met een betaling. */
-function rhythmOf(p: Post, line: number[] | undefined, history: History): Rhythm {
+function rhythmOf(p: Post, line: number[] | undefined, history: History, year: number): Rhythm {
   const type = p.type
+  // Zoveel keer per jaar: elke maand een gelijk deel, vanaf de startmaand als de post pas in het budgetjaar begint.
+  if (type === 'R' && p.times > 0) return { type, every: 0, times: p.times, month: p.start.slice(0, 4) === String(year) ? Number(p.start.slice(5, 7)) - 1 : 0 }
   const every = type === 'R' ? p.every : 1
   let month = p.start ? Number(p.start.slice(5, 7)) - 1 : -1
   if (month < 0 && line) month = line.findIndex((v) => v > 0)
@@ -53,7 +56,10 @@ function rhythmOf(p: Post, line: number[] | undefined, history: History): Rhythm
   if (type === 'R' && every > 1 && month >= every) month %= every
   return { type, every, month: Math.max(0, month) }
 }
-const rhythmValue = (r: Rhythm) => (r.type === 'E' ? 'E' : `R${r.every}`)
+const rhythmValue = (r: Rhythm) => (r.type === 'E' ? 'E' : isTimes(r) ? 'T' : `R${r.every}`)
+const rhythmLabel = (r: Rhythm) => (isTimes(r) ? `${r.times}× per jaar` : RHYTHMS.find((x) => x.value === rhythmValue(r))!.label)
+/** Wordt een bedrag gemiddeld per maand vergeleken (elke maand, wisselend), of per keer? */
+const perMonth = (r: Rhythm) => isMonthly(r) || (r.every === 0 && !isTimes(r))
 
 /**
  * Budgetten invullen voor een hele categorie in één keer: per post een regel, met ernaast wat er het
@@ -97,7 +103,7 @@ function Fill({ s, category }: { s: State; category: Category }) {
 
   const original = useMemo(() => new Map(posts.map((p): [number, Draft] => {
     const lines = budgets.map((b) => lineOf(s, b, p.id) ?? null)
-    return [p.id, { rhythm: rhythmOf(p, lines[0] ?? lines.find(Boolean) ?? undefined, histories.get(p.id)!), lines }]
+    return [p.id, { rhythm: rhythmOf(p, lines[0] ?? lines.find(Boolean) ?? undefined, histories.get(p.id)!, current.year), lines }]
   })), [s.rev, posts, histories])
   const [drafts, setDrafts] = useState(original)
   useEffect(() => setDrafts(original), [original])
@@ -114,7 +120,12 @@ function Fill({ s, category }: { s: State; category: Category }) {
   /** Een ander ritme: het jaarbedrag blijft gelijk en valt voortaan in de maanden van het nieuwe ritme. */
   const setRhythm = (postId: number, rhythm: Rhythm) => update(postId, (d) => ({
     rhythm,
-    lines: d.lines.map((line) => (line ? shape(Math.round(sum(line) / timesPerYear(rhythm)), rhythm) : null)),
+    lines: d.lines.map((line) => {
+      if (!line) return null
+      // Alleen een ander aantal keer: het bedrag per keer blijft, het jaarbedrag groeit of krimpt mee.
+      const perTime = isTimes(d.rhythm) && isTimes(rhythm) ? uniform(line, d.rhythm) : null
+      return shape(perTime ?? Math.round(sum(line) / timesPerYear(rhythm)), rhythm)
+    }),
   }))
   const copyColumn = (column: number) => setDrafts((all) => new Map([...all].map(([postId, d]) => [postId, { ...d, lines: d.lines.map((line, c) => (c === column ? d.lines[0] : line)) }])))
 
@@ -133,12 +144,13 @@ function Fill({ s, category }: { s: State; category: Category }) {
         const firstPaid = histories.get(p.id)!.amounts.findIndex((v) => v > 0)
         // Eenmalig zonder datum valt in het jaar van het actieve budget; een ritme loopt vanaf de eerste betaling.
         const year = (p.start || (r.type === 'E' ? String(current.year) : firstPaid >= 0 ? past.months[firstPaid] : today())).slice(0, 4)
-        const start = r.type === 'E' || r.every > 1 || p.start ? `${year}-${String(r.month + 1).padStart(2, '0')}` : ''
+        const start = isTimes(r) ? (r.month > 0 ? `${current.year}-${String(r.month + 1).padStart(2, '0')}` : p.start)
+          : r.type === 'E' || r.every > 1 || p.start ? `${year}-${String(r.month + 1).padStart(2, '0')}` : ''
         const draft: PostDraft = {
           id: p.id, categoryId: p.categoryId, name: p.name, description: p.description, type: r.type, level: p.level, payment: p.payment,
-          every: r.type === 'E' ? 1 : r.every, start, end: r.type === 'E' ? start : p.type === 'E' ? '' : p.end, householdAmount: p.householdAmount,
+          every: r.type === 'E' ? 1 : r.every, times: isTimes(r) ? r.times! : 0, start, end: r.type === 'E' ? start : p.type === 'E' ? '' : p.end, householdAmount: p.householdAmount,
         }
-        if ((await savePost(draft, {}, `${p.name}: ${RHYTHMS.find((x) => x.value === rhythmValue(r))!.label}.`)) === null) return
+        if ((await savePost(draft, {}, `${p.name}: ${rhythmLabel(r)}.`)) === null) return
       }
       if (lineChanges.length > 0) await saveLines(lineChanges, plural(lineChanges.length, 'bedrag opgeslagen.', 'bedragen opgeslagen.'))
     } finally {
@@ -247,7 +259,7 @@ function PostRow({ post, budgets, draft, original, history, perYear, income, ope
   const activeValue = draft.lines[0] ? uniform(draft.lines[0], r) : null
   const suggestions: [string, number][] = other
     ? [['Gemiddeld', history.average], ['Laatste 3 mnd', history.lastThree], ['Hoogste maand', history.highest]]
-    : [['Laatste', history.last], ['Gemiddeld', isMonthly(r) || r.every === 0 ? history.average : history.perTime]]
+    : [['Laatste', history.last], ['Gemiddeld', perMonth(r) ? history.average : history.perTime]]
   const month = (value: number) => onRhythm({ ...r, month: value })
 
   return (
@@ -262,10 +274,19 @@ function PostRow({ post, budgets, draft, original, history, perYear, income, ope
             <>
               <select value={rhythmValue(r)} aria-label={`Hoe vaak, ${post.name}`} onChange={(event) => {
                 const v = event.target.value
-                onRhythm(v === 'E' ? { type: 'E', every: 1, month: r.month } : { type: 'R', every: Number(v.slice(1)), month: r.month % Math.max(1, Number(v.slice(1))) })
+                onRhythm(v === 'E' ? { type: 'E', every: 1, month: r.month }
+                  : v === 'T' ? { type: 'R', every: 0, times: Math.max(1, history.amounts.filter((a) => a > 0).length) || 10, month: 0 }
+                    : { type: 'R', every: Number(v.slice(1)), month: r.month % Math.max(1, Number(v.slice(1))) })
               }}>
                 {RHYTHMS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
               </select>
+              {isTimes(r) && (
+                <span className="bf-times">
+                  <input value={r.times} inputMode="numeric" aria-label={`Keer per jaar, ${post.name}`}
+                    onChange={(event) => onRhythm({ ...r, times: Math.max(1, Math.min(52, Number(event.target.value.replace(/\D/g, '')) || 1)) })} />
+                  × per jaar
+                </span>
+              )}
               {!isMonthly(r) && r.every !== 0 && (
                 <select value={r.month} aria-label={`Maand, ${post.name}`} onChange={(event) => month(Number(event.target.value))}>
                   {MONTHS.filter((i) => r.type === 'E' || i < r.every).map((i) => <option key={i} value={i}>{r.type === 'E' ? 'in' : 'vanaf'} {SHORT[i]}</option>)}
@@ -285,14 +306,14 @@ function PostRow({ post, budgets, draft, original, history, perYear, income, ope
           {history.amounts.map((v, i) => (
             <i key={i} className={!v ? 'is-zero' : (p.from !== null && i >= p.from) || p.odd === i ? 'is-new' : ''} style={{ height: `${Math.max(2, (v / max) * 40)}px` }} title={`${SHORT[i]}: ${euro(v)}`} />
           ))}
-          {activeValue !== null && activeValue > 0 && (isMonthly(r) || r.every === 0) && <span className="bf-line" style={{ bottom: `${(activeValue / max) * 40}px` }} />}
+          {activeValue !== null && activeValue > 0 && perMonth(r) && <span className="bf-line" style={{ bottom: `${(activeValue / max) * 40}px` }} />}
         </div>
         <div className="bf-axis"><span>{history.months[0] && monthShort(history.months[0])}</span><span>{history.months.at(-1) && monthShort(history.months.at(-1)!)}</span></div>
       </div>
 
       <div className="bf-num bf-real">
-        <strong>{money(perYear ? history.total : isMonthly(r) || r.every === 0 ? history.average : history.perTime)}</strong>
-        <small>{perYear ? 'in 12 maanden' : isMonthly(r) || r.every === 0 ? 'per maand' : 'per keer'}</small>
+        <strong>{money(perYear ? history.total : perMonth(r) ? history.average : history.perTime)}</strong>
+        <small>{perYear ? 'in 12 maanden' : perMonth(r) ? 'per maand' : isTimes(r) ? `per keer · ${history.amounts.filter((a) => a > 0).length}×` : 'per keer'}</small>
       </div>
 
       {budgets.map((b, c) => {

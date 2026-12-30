@@ -841,3 +841,22 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .bf-foot .bf-real::before { content: none; }
   .bf-months { grid-template-columns: 70px repeat(12, minmax(34px, 1fr)); overflow-x: auto; }
 }
+
+/* ---------------------------------------------------------------- nieuwe post: zoveel keer per jaar */
+.np-times { display: flex; align-items: center; gap: 12px; }
+.np-step { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.np-step button { width: 44px; height: 44px; border: 0; background: var(--surface-2); font-size: 20px; font-weight: 600; color: var(--text); }
+.np-step input { width: 56px; height: 44px; border: 0; background: none; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.np-hint { padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); font-size: 14px; font-weight: 500; }
+.np-months { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; }
+.np-months button { display: flex; flex-direction: column; align-items: center; padding: 6px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.np-months button b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.np-months button.is-on { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-strong); }
+.np-months button:disabled { cursor: default; }
+.np-year { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.np-sum { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.np-sum strong { font-size: 18px; }
+.bf-times { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.bf-times input { width: 44px; height: 28px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); text-align: center; font-weight: 650; color: var(--text); }
+.np-split { display: flex; max-width: 100%; }
+.np-split button { flex: 1; min-width: 0; padding: 0 8px; white-space: normal; line-height: 1.2; }

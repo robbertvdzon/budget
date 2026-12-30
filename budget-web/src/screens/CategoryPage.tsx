@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  activeBudget, assign, categoryMap, extrasDue, holdings, isFixed, monthBudget as monthBudgetOf, months, period, planMove, postMap, span, useStore,
+  activeBudget, assign, categoryMap, extrasDue, holdings, isFixed, monthBudget as monthBudgetOf, months, period, planMove, postMap, postsOf, span, useStore,
   type Category, type Holding, type Source, type State,
 } from '../store'
 import { pastOf, pastText, setLook, shownBudgets, spentIn, useLook, yearOf } from '../outlook'
@@ -8,7 +8,7 @@ import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort
 import { budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryPayments } from './CategoryPayments'
-import { CategoryPosts } from './Posts'
+import { AttachSheet, CategoryPosts, NewPostSheet } from './Posts'
 
 const how: Record<Source, string> = { R: 'jouw regel', S: 'door de app herkend', M: 'zelf gekozen', I: 'tussen eigen rekeningen', N: 'niet herkend' }
 /** Opengeklapt staan eerst alleen de laatste betalingen van een tegenpartij. */
@@ -146,6 +146,8 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   const id = category.id
   const [open, setOpen] = useState<string | null>(null)
   const [moving, setMoving] = useState<Holding | null>(null)
+  const [making, setMaking] = useState<Holding | null>(null)
+  const [attaching, setAttaching] = useState<Holding | null>(null)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(60)
   const current = today().slice(0, 7)
@@ -192,6 +194,7 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   }
   // Verplaatsen gaat over alles van de tegenpartij in deze categorie, niet alleen over de gekozen periode.
   const whole = moving ? holdings(s, id).find((h) => h.key === moving.key) ?? moving : null
+  const postsOfCategory = postsOf(s, id).filter((p) => p.type !== 'O')
   const postsOfHolding = (h: Holding) => [...new Set(h.txns.map((t) => t.post))].flatMap((pid) => (pid === null ? [] : posts.get(pid) ?? []))
   const move = (holding: Holding, target: Category) => {
     const p = planMove(s, holding.key, category.id, target.id)
@@ -336,6 +339,12 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
                             </p>
                           )}
                           <div className="review-links">
+                            {!unsorted && category.kind !== 'EXCLUDED' && (
+                              <>
+                                <button className="button button-small" onClick={() => setMaking(h)}><Icon name="plus" size={16} /> Maak post</button>
+                                {postsOfCategory.length > 0 && <button className="button button-small" onClick={() => setAttaching(h)}>Bij post…</button>}
+                              </>
+                            )}
                             {!unsorted && <button className="button button-small" onClick={() => setMoving(h)}>Andere categorie…</button>}
                             <button className="link" onClick={() => onPayments(h.key)}>Alle betalingen van {h.name}</button>
                           </div>
@@ -370,6 +379,8 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
           }}
           onClose={() => setMoving(null)} />
       )}
+      {making && <NewPostSheet s={s} category={category} holding={holdings(s, id).find((h) => h.key === making.key) ?? making} onClose={() => setMaking(null)} />}
+      {attaching && <AttachSheet s={s} category={category} holding={holdings(s, id).find((h) => h.key === attaching.key) ?? attaching} onClose={() => setAttaching(null)} />}
     </>
   )
 }

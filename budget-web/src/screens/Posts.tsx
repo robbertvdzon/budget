@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import {
-  activeBudget, assign, byMerchant, deriveRules, planMove, ruleMatches, postsOf, savePost, setNotFixed, type Category, type Move, type NewLine, type Post, type PostDraft, type PostType, type RuleDraft, type State,
+  activeBudget, assign, byMerchant, deriveRules, lastMonths, planMove, ruleMatches, postsOf, savePost, setNotFixed, type Category, type Holding, type Move, type NewLine, type Post, type PostDraft, type PostType, type RuleDraft, type State,
 } from '../store'
 import { pastYears, shownBudgets, spentOnPost, useLook, yearOf, type Past } from '../outlook'
 import { euro, monthName, parseEuro, plural, today } from '../format'
 import { go, Icon, Sheet } from '../ui'
 import { everyText, suggestions, type Recurring } from '../recurring'
+import { money, shape } from '../fill'
 
 type Filter = 'alles' | 'maand' | 'anders' | 'eenmalig'
 const filters: { id: Filter; label: string }[] = [
@@ -18,7 +19,7 @@ const fits = (p: Post, filter: Filter) =>
 export function postWhen(p: Post): string {
   if (p.type === 'O') return 'al het andere in deze categorie'
   if (p.type === 'E') return p.start ? `eenmalig, ${monthName(p.start)}` : 'eenmalig'
-  const rhythm = p.every === 0 ? 'wisselend' : everyText(p.every)
+  const rhythm = p.times > 0 ? `${p.times}× per jaar` : p.every === 0 ? 'wisselend' : everyText(p.every)
   if (p.end) return `${rhythm}, ${p.end < today().slice(0, 7) ? 'gestopt' : 'stopt'} na ${monthName(p.end)}`
   return p.start && p.start > today().slice(0, 7) ? `${rhythm}, vanaf ${monthName(p.start)}` : rhythm
 }
@@ -196,39 +197,81 @@ export function spread(cents: number, every: number, start: string): number[] {
   return Array.from({ length: 12 }, (_, i) => (every === 0 ? cents : every > 0 && ((i - first) % every + every) % every === 0 ? cents : 0) / 100)
 }
 
+/** Hoe vaak een nieuwe post valt: elke 1, 3, 6 of 12 maanden, zoveel keer per jaar ("x") of wisselend (0). */
+type Often = '1' | '3' | '6' | '12' | 'x' | '0'
+const SHORT_MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+
+/** Wat een tegenpartij de laatste twaalf maanden deed: hoe vaak, en wat per keer. */
+export function holdingStats(h: Holding, income: boolean) {
+  const since = lastMonths(today().slice(0, 7))[0]
+  const amounts = h.txns.filter((t) => t.ym >= since).map((t) => (income ? t.cents : -t.cents)).filter((c) => c > 0)
+  const total = amounts.reduce((a, b) => a + b, 0)
+  return { count: amounts.length, min: Math.min(...amounts), max: Math.max(...amounts), average: amounts.length ? total / amounts.length : 0 }
+}
+
 /**
- * Een nieuwe post, leeg of uit een voorstel van de app. Met een bedrag komt hij meteen in de gekozen
- * budgetten; uit een voorstel krijgt hij ook meteen zijn betalingen.
+ * Een nieuwe post: leeg, uit een voorstel van de app ([from]) of vanaf een tegenpartij ([holding]). Met een
+ * bedrag komt hij meteen in de gekozen budgetten; uit een voorstel of tegenpartij krijgt hij ook meteen
+ * zijn betalingen, en die van de volgende keer.
  */
-export function NewPostSheet({ s, category, from, onClose }: { s: State; category: Category; from?: Recurring; onClose: () => void }) {
+export function NewPostSheet({ s, category, from, holding, onClose }: { s: State; category: Category; from?: Recurring; holding?: Holding; onClose: () => void }) {
+  const income = category.kind === 'INCOME'
   const year = activeBudget(s)?.year ?? new Date().getFullYear() + 1
   const lastMonth = from ? Number(from.last.slice(5, 7)) : 1
-  const [name, setName] = useState(from ? (from.label ? `${from.name} · ${from.label}` : from.name).slice(0, 80) : '')
+  const stats = holding ? holdingStats(holding, income) : null
+  const [name, setName] = useState(from ? (from.label ? `${from.name} · ${from.label}` : from.name).slice(0, 80) : holding ? holding.name.slice(0, 80) : '')
   const [type, setType] = useState<PostType>('R')
-  const [every, setEvery] = useState(from ? everyOf(from.every) || 1 : 1)
+  const [often, setOften] = useState<Often>(() => (from ? String(everyOf(from.every) || 1) as Often : stats && stats.count >= 2 && stats.count < 12 ? 'x' : '1'))
+  const [times, setTimes] = useState(() => Math.max(1, Math.min(52, stats?.count || 10)))
   const [start, setStart] = useState(from && from.every !== 1 ? `${year}-${String(((lastMonth - 1) % (from.every || 12)) + 1).padStart(2, '0')}` : '')
-  const [amount, setAmount] = useState(from ? (Math.round(from.cents) / 100).toFixed(2).replace('.', ',') : '')
+  const [amount, setAmount] = useState(() => {
+    const cents = from ? Math.round(from.cents) : stats && stats.count > 0 ? Math.round(stats.average) : 0
+    return cents > 0 ? (cents / 100).toFixed(2).replace('.', ',') : ''
+  })
+  const [pick, setPick] = useState(false)
+  const [picked, setPicked] = useState<Set<number>>(() => new Set(Array.from({ length: 12 }, (_, i) => i)))
   const [into, setInto] = useState<Set<number>>(() => new Set(s.budgets.filter((b) => b.active).map((b) => b.id)))
   const cents = Math.round((parseEuro(amount) ?? 0) * 100)
   const once = type === 'E'
+  const counted = !once && often === 'x'
+  const every = once ? 1 : often === 'x' ? 0 : Number(often)
+  /** De eerste maand in het budgetjaar: alleen als de post pas in dat jaar begint. */
+  const first = start && start.slice(0, 4) === String(year) ? Number(start.slice(5, 7)) - 1 : start && start.slice(0, 4) > String(year) ? 12 : 0
+  const months = (): number[] => {
+    if (once) return spread(cents, 12, start || `${year}-01`)
+    if (!counted) return spread(cents, every, start)
+    const even = shape(cents, { type: 'R', every: 0, month: Math.min(first, 12), times })
+    if (!pick) return even.map((v) => v / 100)
+    const total = even.reduce((a, b) => a + b, 0)
+    const chosen = Array.from({ length: 12 }, (_, i) => i).filter((i) => i >= first && picked.has(i))
+    return Array.from({ length: 12 }, (_, i) => (chosen.includes(i) ? Math.round(total / chosen.length) : 0) / 100)
+  }
+  const line = months()
+  const yearTotal = Math.round(line.reduce((a, b) => a + b, 0) * 100)
+  const link = () => {
+    if (from) return linkOf(s, from, category.id)
+    if (holding) return extrasOf(planMove(s, holding.key, category.id, category.id), category.id)
+    return {}
+  }
   const save = async () => {
     const draft: PostDraft = {
-      categoryId: category.id, name, description: '', type, level: '', payment: '', every: once ? 1 : every,
+      categoryId: category.id, name, description: '', type, level: '', payment: '', every, times: counted ? times : 0,
       start: once ? start || `${year}-01` : start, end: once ? start || `${year}-01` : '', householdAmount: null,
     }
-    const months = once ? spread(cents, 12, start || `${year}-01`) : spread(cents, every, start)
-    const lines: NewLine[] = cents > 0 ? [...into].map((budgetId) => ({ budgetId, months })) : []
-    const id = await savePost(draft, { lines, ...(from ? linkOf(s, from, category.id) : {}) }, `${name} toegevoegd.`)
+    const lines: NewLine[] = cents > 0 ? [...into].map((budgetId) => ({ budgetId, months: line })) : []
+    const id = await savePost(draft, { lines, ...link() }, `${name} toegevoegd.`)
     if (id === null) return
     onClose()
     go(`#/post/${id}`)
   }
+  const source = from ?? holding
+  const paid = from ? from.txns.length : holding ? holding.txns.length : 0
   return (
-    <Sheet title={from ? `Post van ${from.name}` : `Nieuwe post in ${category.name}`} onClose={onClose}>
-      {from && <p className="sheet-sub">De {plural(from.txns.length, 'betaling', 'betalingen')} van {from.name} gaan naar deze post, ook de volgende keer.</p>}
+    <Sheet title={source ? `Post van ${source.name}` : `Nieuwe post in ${category.name}`} onClose={onClose}>
+      {source && <p className="sheet-sub">De {plural(paid, 'betaling', 'betalingen')} van {source.name} gaan naar deze post, ook de volgende keer.</p>}
       <label className="field">
         Naam
-        <input value={name} maxLength={80} autoFocus={!from} onChange={(event) => setName(event.target.value)} placeholder="Bijvoorbeeld Zorgverzekering" />
+        <input value={name} maxLength={80} autoFocus={!source} onChange={(event) => setName(event.target.value)} placeholder="Bijvoorbeeld Zorgverzekering" />
       </label>
       <div className="segmented" role="group" aria-label="Soort post">
         <button className={type === 'R' ? 'is-active' : ''} aria-pressed={type === 'R'} onClick={() => setType('R')}>Komt terug</button>
@@ -238,26 +281,68 @@ export function NewPostSheet({ s, category, from, onClose }: { s: State; categor
         {!once && (
           <label className="field">
             Hoe vaak
-            <select value={every} onChange={(event) => setEvery(Number(event.target.value))}>
-              <option value={1}>elke maand</option>
-              <option value={3}>elk kwartaal</option>
-              <option value={6}>elk halfjaar</option>
-              <option value={12}>elk jaar</option>
-              <option value={0}>wisselend</option>
+            <select value={often} onChange={(event) => setOften(event.target.value as Often)}>
+              <option value="1">elke maand</option>
+              <option value="3">elk kwartaal</option>
+              <option value="6">elk halfjaar</option>
+              <option value="12">elk jaar</option>
+              <option value="x">… keer per jaar</option>
+              <option value="0">wisselend</option>
             </select>
           </label>
         )}
-        {(once || (every !== 1 && every !== 0)) && (
+        {(once || counted || (every !== 1 && every !== 0)) && (
           <label className="field">
-            {once ? 'In de maand' : 'Eerste keer in'}
+            {once ? 'In de maand' : counted ? 'Vanaf (mag leeg)' : 'Eerste keer in'}
             <input type="month" value={start} onChange={(event) => setStart(event.target.value)} />
           </label>
         )}
       </div>
+      {counted && (
+        <div className="np-times">
+          <div className="np-step" role="group" aria-label="Keer per jaar">
+            <button onClick={() => setTimes(Math.max(1, times - 1))} aria-label="Minder keer">−</button>
+            <input value={times} inputMode="numeric" aria-label="Keer per jaar" onChange={(event) => setTimes(Math.max(1, Math.min(52, Number(event.target.value.replace(/\D/g, '')) || 1)))} />
+            <button onClick={() => setTimes(Math.min(52, times + 1))} aria-label="Meer keer">+</button>
+          </div>
+          <strong>keer per jaar</strong>
+        </div>
+      )}
+      {stats && stats.count > 0 && !once && (
+        <p className="np-hint">
+          Afgelopen 12 maanden: {stats.count}×{stats.count > 1 && `, ${money(stats.min)} tot ${money(stats.max)}`}, gemiddeld {money(Math.round(stats.average))} per keer.
+        </p>
+      )}
       <label className="field">
-        Bedrag {once ? '' : every === 0 ? 'per maand' : 'per keer'}
+        Bedrag {once ? '' : every === 0 && !counted ? 'per maand' : 'per keer'}
         <input value={amount} inputMode="decimal" onChange={(event) => setAmount(event.target.value)} placeholder="€ 0,00" />
       </label>
+      {counted && cents > 0 && (
+        <div className="field">
+          <span>Verdeling over het jaar</span>
+          <div className="segmented np-split" role="group" aria-label="Verdeling">
+            <button className={!pick ? 'is-active' : ''} aria-pressed={!pick} onClick={() => setPick(false)}>Gelijk over de maanden</button>
+            <button className={pick ? 'is-active' : ''} aria-pressed={pick} onClick={() => setPick(true)}>Ik kies de maanden</button>
+          </div>
+          <div className="np-months">
+            {SHORT_MONTHS.map((m, i) => {
+              const on = line[i] > 0
+              const toggle = () => {
+                const next = new Set(picked)
+                if (next.has(i)) next.delete(i)
+                else next.add(i)
+                setPicked(next)
+              }
+              return (
+                <button key={m} className={on ? 'is-on' : ''} disabled={!pick || i < first} aria-pressed={on} onClick={toggle}>
+                  {m}<b>{on ? euro(Math.round(line[i] * 100)).replace('€\u00a0', '') : '–'}</b>
+                </button>
+              )
+            })}
+          </div>
+          <small className="muted">{pick ? 'Tik op een maand om hem aan of uit te zetten.' : 'Je weet niet wanneer: elke maand een gelijk deel.'}</small>
+        </div>
+      )}
       {cents > 0 && s.budgets.length > 0 && (
         <fieldset className="field">
           <legend>In de budgetten</legend>
@@ -270,13 +355,43 @@ export function NewPostSheet({ s, category, from, onClose }: { s: State; categor
                 setInto(next)
               }} />
               {b.active && '★ '}{b.name}
+              <span className="np-year">{into.has(b.id) ? `${euro(yearTotal)} per jaar` : 'niet in dit budget'}</span>
             </label>
           ))}
         </fieldset>
       )}
+      {counted && cents > 0 && (
+        <p className="np-sum">
+          <span>{start && first > 0 ? `${Math.round((times * (12 - first)) / 12 * 10) / 10}` : times}× {money(cents)}</span>
+          <strong>{euro(yearTotal)} per jaar</strong>
+          <span className="muted">{euro(Math.round(yearTotal / 12))} per maand</span>
+        </p>
+      )}
       <div className="button-row">
         <button className="button" onClick={onClose}>Annuleren</button>
         <button className="button button-primary" disabled={!name.trim() || (once && !start) || s.busy > 0} onClick={save}>Maak de post</button>
+      </div>
+    </Sheet>
+  )
+}
+
+/** Een tegenpartij bij een post die er al is: zijn betalingen in deze categorie gaan daarheen, ook de volgende keer. */
+export function AttachSheet({ s, category, holding, onClose }: { s: State; category: Category; holding: Holding; onClose: () => void }) {
+  const posts = postsOf(s, category.id).filter((p) => p.type !== 'O')
+  const attach = async (post: Post) => {
+    const p = planMove(s, holding.key, category.id, category.id, { to: post.id })
+    if (await assign(p.items, p.rules, `${holding.name} → ${post.name}.`, [], p.moves)) onClose()
+  }
+  return (
+    <Sheet title={`${holding.name} bij een post`} onClose={onClose}>
+      <p className="sheet-sub">Kies de post. De {plural(holding.txns.length, 'betaling', 'betalingen')} van {holding.name} in {category.name} gaan daarheen, ook de volgende keer.</p>
+      <div className="card pick-list">
+        {posts.map((p) => (
+          <button key={p.id} className="mini-row" disabled={s.busy > 0} onClick={() => void attach(p)}>
+            <span className="mini-text">{p.name}<small className="muted"> · {postWhen(p)}</small></span>
+            <Icon name="right" size={18} />
+          </button>
+        ))}
       </div>
     </Sheet>
   )

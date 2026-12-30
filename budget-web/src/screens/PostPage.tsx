@@ -120,7 +120,7 @@ function PostView({ s, post, category }: { s: State; post: Post; category: Categ
 
 const draftOf = (p: Post): PostDraft => ({
   id: p.id, categoryId: p.categoryId, name: p.name, description: p.description, type: p.type, level: p.level, payment: p.payment,
-  every: p.every, start: p.start, end: p.end, householdAmount: p.householdAmount,
+  every: p.every, times: p.times, start: p.start, end: p.end, householdAmount: p.householdAmount,
 })
 
 /**
@@ -282,19 +282,29 @@ function PostEditor({ s, post, onClose }: { s: State; post: Post; onClose: () =>
         <>
           <div className="segmented" role="group" aria-label="Soort post">
             <button className={d.type === 'R' ? 'is-active' : ''} aria-pressed={d.type === 'R'} onClick={() => setD({ ...d, type: 'R' })}>Komt terug</button>
-            <button className={d.type === 'E' ? 'is-active' : ''} aria-pressed={d.type === 'E'} onClick={() => setD({ ...d, type: 'E', every: 1 })}>Eenmalig</button>
+            <button className={d.type === 'E' ? 'is-active' : ''} aria-pressed={d.type === 'E'} onClick={() => setD({ ...d, type: 'E', every: 1, times: 0 })}>Eenmalig</button>
           </div>
           <div className="field-row">
             {d.type === 'R' && (
               <label className="field">
                 Hoe vaak
-                <select value={d.every} onChange={(event) => setD({ ...d, every: Number(event.target.value) })}>
+                <select value={d.times > 0 ? 'x' : d.every} onChange={(event) => {
+                  const v = event.target.value
+                  setD(v === 'x' ? { ...d, every: 0, times: d.times || 10 } : { ...d, every: Number(v), times: 0 })
+                }}>
                   <option value={1}>elke maand</option>
                   <option value={3}>elk kwartaal</option>
                   <option value={6}>elk halfjaar</option>
                   <option value={12}>elk jaar</option>
+                  <option value="x">… keer per jaar</option>
                   <option value={0}>wisselend</option>
                 </select>
+              </label>
+            )}
+            {d.type === 'R' && d.times > 0 && (
+              <label className="field">
+                Keer per jaar
+                <input type="number" min={1} max={52} value={d.times} onChange={(event) => setD({ ...d, times: Math.max(1, Math.min(52, Number(event.target.value) || 1)) })} />
               </label>
             )}
             <label className="field">

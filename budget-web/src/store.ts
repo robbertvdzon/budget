@@ -62,6 +62,8 @@ export interface Post {
   payment: '' | 'AUTO' | 'MANUAL'
   /** Om de hoeveel maanden (1, 3, 6, 12); 0 = elke maand een ander bedrag. Alleen bij terugkerend. */
   every: number
+  /** Zoveel keer per jaar op wisselende momenten (de kapper, 10 keer); 0 = vaste maanden volgens [every]. Alleen bij terugkerend. */
+  times: number
   /** Eerste en laatste maand als "2026-07"; leeg = open. */
   start: string
   end: string

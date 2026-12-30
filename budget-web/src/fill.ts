@@ -9,23 +9,46 @@ export interface Rhythm {
   every: number
   /** De maand (0 = januari) waarin hij valt, of de eerste daarvan. */
   month: number
+  /**
+   * Zoveel keer per jaar op wisselende momenten (de kapper, 10 keer): dan valt elke maand een gelijk deel,
+   * vanaf [month]. Niet gezet of 0 = vaste maanden volgens [every].
+   */
+  times?: number
 }
+/** Een post die zoveel keer per jaar valt, op wisselende momenten. */
+export const isTimes = (r: Rhythm) => r.type === 'R' && (r.times ?? 0) > 0
 
 /** Hoe vaak per jaar een post betaald wordt. */
-export const timesPerYear = (r: Rhythm) => (r.type === 'E' ? 1 : r.type === 'O' || r.every <= 1 ? 12 : 12 / r.every)
+export const timesPerYear = (r: Rhythm) => (isTimes(r) ? r.times! : r.type === 'E' ? 1 : r.type === 'O' || r.every <= 1 ? 12 : 12 / r.every)
 /** Valt één keer per maand: dan is een bedrag "per maand", anders "per keer". */
-export const isMonthly = (r: Rhythm) => r.type === 'O' || (r.type === 'R' && r.every <= 1)
+export const isMonthly = (r: Rhythm) => r.type === 'O' || (r.type === 'R' && r.every <= 1 && !isTimes(r))
+/** Wat een post die [times] keer per jaar valt in één maand vraagt, bij [cents] per keer. */
+export const monthShare = (cents: number, times: number) => Math.round((cents * times) / 12)
 
 /** Twaalf bedragen (centen) als [cents] elke keer valt dat de post valt. */
 export function shape(cents: number, r: Rhythm): number[] {
   return Array.from({ length: 12 }, (_, i) => {
     if (r.type === 'E') return i === r.month ? cents : 0
+    if (isTimes(r)) return i >= r.month ? monthShare(cents, r.times!) : 0
     if (isMonthly(r)) return cents
     return ((i - r.month) % r.every + r.every) % r.every === 0 ? cents : 0
   })
 }
 /** Het bedrag per keer als de twaalf bedragen precies dat ritme volgen, anders `null`. */
 export function uniform(line: number[], r: Rhythm): number | null {
+  if (isTimes(r)) {
+    // Per maand staat een afgerond deel; het bedrag per keer is het bedrag dat precies die delen geeft.
+    const share = Math.max(0, ...line)
+    // Meerdere bedragen geven dezelfde afgeronde delen (€ 47,50 en € 47,51 bij 9 keer): dan het rondste.
+    const guess = Math.round((share * 12) / r.times!)
+    const fits = Array.from({ length: 2 * r.times! + 1 }, (_, k) => guess - r.times! + k).filter((value) => {
+      const expected = shape(value, r)
+      return value >= 0 && line.every((v, i) => v === expected[i])
+    })
+    const roundness = (value: number) => [100, 50, 10, 5].findIndex((step) => value % step === 0)
+    const rank = (value: number) => { const r = roundness(value); return r < 0 ? 9 : r }
+    return fits.sort((a, b) => rank(a) - rank(b) || Math.abs(a - guess) - Math.abs(b - guess))[0] ?? null
+  }
   const value = Math.max(0, ...line)
   const expected = shape(value, r)
   return line.every((v, i) => v === expected[i]) ? value : null

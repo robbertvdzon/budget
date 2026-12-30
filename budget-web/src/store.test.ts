@@ -227,7 +227,7 @@ describe('een regel voor een hele rekening', () => {
 describe('posten in het budget', () => {
   const category = (id: number): Category => ({ id, name: `C${id}`, icon: '', color: '', kind: 'EXPENSE', sort: id, sys: '', description: '' })
   const post = (id: number, categoryId: number, type: Post['type'], every = 1): Post =>
-    ({ id, categoryId, name: `P${id}`, description: '', type, level: '', payment: '', every, start: '', end: '', sort: id, householdAmount: null, householdAt: null })
+    ({ id, categoryId, name: `P${id}`, description: '', type, level: '', payment: '', every, times: 0, start: '', end: '', sort: id, householdAmount: null, householdAt: null })
   /** Twaalf maanden in euro's: hetzelfde bedrag, of alleen in de genoemde maanden (1 = januari). */
   const months = (euros: number, only?: number[]) => Array.from({ length: 12 }, (_, i) => (!only || only.includes(i + 1) ? euros : 0))
   let rev = 700

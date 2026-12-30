@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pattern, shape, timesPerYear, uniform } from './fill'
+import { isMonthly, pattern, shape, timesPerYear, uniform } from './fill'
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)
 const euros = (list: number[]) => list.map((v) => Math.round(v * 100))
@@ -41,5 +41,19 @@ describe('een bedrag over de maanden van een budget', () => {
     expect(uniform(shape(18300, r), r)).toBe(18300)
     expect(uniform([18300, 0, 0, 20000, 0, 0, 18300, 0, 0, 18300, 0, 0], r)).toBeNull()
     expect(uniform(Array(12).fill(0), r)).toBe(0)
+  })
+  it('verdeelt zoveel keer per jaar gelijk over de maanden, vanaf de startmaand', () => {
+    const kapper = { type: 'R' as const, every: 0, month: 0, times: 10 }
+    expect(timesPerYear(kapper)).toBe(10)
+    expect(isMonthly(kapper)).toBe(false)
+    expect(shape(4700, kapper)).toEqual(Array(12).fill(3917))
+    expect(uniform(shape(4700, kapper), kapper)).toBe(4700)
+    const fromApril = { ...kapper, month: 3 }
+    expect(shape(4700, fromApril)).toEqual([0, 0, 0, ...Array(9).fill(3917)])
+    expect(uniform(shape(4700, fromApril), fromApril)).toBe(4700)
+    expect(uniform([3917, 0, ...Array(10).fill(3917)], kapper)).toBeNull()
+    const nine = { ...kapper, times: 9 }
+    expect(uniform(shape(4750, nine), nine)).toBe(4750)
+    expect(uniform(shape(4683, nine), nine)).toBe(4683)
   })
 })

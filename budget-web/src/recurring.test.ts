@@ -116,7 +116,7 @@ describe('vaste inkomsten en het budget ernaast', () => {
   const category = (id: number, kind: Category['kind']): Category =>
     ({ id, name: `Categorie ${id}`, icon: '📦', color: '#888888', kind, sort: id, sys: '', description: '' })
   const post = (id: number, categoryId: number, type: Post['type']): Post =>
-    ({ id, categoryId, name: `Post ${id}`, description: '', type, level: '', payment: '', every: 1, start: '', end: '', sort: id, householdAmount: null, householdAt: null })
+    ({ id, categoryId, name: `Post ${id}`, description: '', type, level: '', payment: '', every: 1, times: 0, start: '', end: '', sort: id, householdAmount: null, householdAt: null })
   let rev = 5000
   const state = (txns: Txn[], posts: Post[] = [post(1, 1, 'O'), post(2, 2, 'O')], notFixed: NotFixed[] = []): State => ({
     status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
