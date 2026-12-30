@@ -1010,4 +1010,13 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-cat { border-top: 0; }
   .pr-cat + .pr-cat { break-before: page; margin-top: 0; padding-top: 0; }
   .pr-table thead { display: table-header-group; }
+  /* Kleiner dan op het scherm, zodat een categorie meestal op één pagina past. */
+  .pr-title { font-size: 15pt; }
+  .pr-sub, .pr-about { font-size: 8pt; }
+  .pr-cat h2 { font-size: 12pt; }
+  .pr-cat h3 { font-size: 7.5pt; margin: 9pt 0 3pt; }
+  .pr-table { font-size: 7.5pt; }
+  .pr-table th, .pr-table td { padding: 1.5pt 4pt; }
+  .pr-save { font-size: 7pt; }
+  .pr-list { font-size: 8pt; }
 }
