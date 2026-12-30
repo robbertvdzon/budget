@@ -40,6 +40,8 @@ Wat je doet:
    één post de "postId" en het nieuwe bedrag per jaar ("newYearAmount") voor die post, anders null.
    Geef elk idee een korte, vaste "id" (kleine letters en streepjes) zodat het later herkend wordt.
    Stel geen ideeën voor die al zijn afgewezen, en niets dat tegen de toelichting ingaat.
+   Posten met "wantToSave": true wil het huishouden zelf onderzoeken (zie "saveNote"): geef daar
+   altijd een concreet idee voor, met de goedkopere opties die er nu op de markt zijn.
 6. "questions": 0 tot 2 vragen waarvan het antwoord de volgende analyse beter maakt, met een korte "id".
 
 Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen van personen.

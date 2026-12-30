@@ -6,6 +6,7 @@ import { pastOf, setLook, useLook } from '../outlook'
 import { isMonthly, isTimes, money, pattern, shape, timesPerYear, uniform, type Pattern, type Rhythm } from '../fill'
 import { euro, monthShort, parseEuro, plural, today } from '../format'
 import { Empty, PageHeader } from '../ui'
+import { SavingChip } from './Saving'
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i)
 const SHORT = MONTHS.map((i) => monthShort(`2000-${String(i + 1).padStart(2, '0')}`))
@@ -230,7 +231,7 @@ function Fill({ s, category }: { s: State; category: Category }) {
 }
 
 /** Een invoerveld dat pas bij verlaten (of Enter) doorgeeft wat er staat, zodat je rustig kunt typen. */
-function Amount({ value, placeholder, label, className, onCommit }: { value: string; placeholder: string; label: string; className?: string; onCommit: (text: string) => void }) {
+export function Amount({ value, placeholder, label, className, onCommit }: { value: string; placeholder: string; label: string; className?: string; onCommit: (text: string) => void }) {
   const [edit, setEdit] = useState<string | null>(null)
   const commit = () => {
     if (edit !== null && edit !== value) onCommit(edit)
@@ -268,6 +269,7 @@ function PostRow({ post, budgets, draft, original, history, perYear, income, ope
         <div className="bf-title">
           <a className="bf-name" href={`#/post/${post.id}`}>{other ? 'Overig' : post.name}</a>
           <span className={`bf-tag${p.tone ? ` is-${p.tone}` : ''}`}>{p.text}</span>
+          {!income && <SavingChip post={post} busy={false} />}
         </div>
         <div className="bf-meta">
           {other ? <span className="bf-tag">al het andere in deze categorie</span> : (

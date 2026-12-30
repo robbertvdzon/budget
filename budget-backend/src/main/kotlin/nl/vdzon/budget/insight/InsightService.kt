@@ -218,6 +218,7 @@ class InsightService(
                 mapOf("id" to p.id, "name" to p.name, "description" to p.description,
                     "type" to p.type, "typeMeaning" to when (p.type) { "R" -> "terugkerend"; "E" -> "eenmalig"; else -> "overig (losse betalingen)" },
                     "level" to p.level, "every" to p.every, "timesPerYear" to p.times,
+                    "wantToSave" to p.saveCheck, "saveNote" to p.saveNote,
                     "thisYear" to series(p.id, 12), "lastYear" to series(p.id, 0),
                     "budgets" to budgets.mapNotNull { b -> b.lines.firstOrNull { it.postId == p.id }?.let { l -> mapOf("budget" to b.name, "months" to l.months) } })
             },

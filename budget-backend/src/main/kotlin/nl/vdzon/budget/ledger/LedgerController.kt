@@ -25,6 +25,7 @@ data class OrderRequest(val ids: List<Long> = emptyList())
 data class LinesRequest(val lines: List<LineInput> = emptyList())
 data class AccountRequest(val label: String = "", val included: Boolean = true)
 data class ReadRequest(val upTo: Long = 0)
+data class SavingRequest(val check: Boolean = false, val note: String = "")
 data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", val auth: String = "", val device: String = "")
 
 @RestController
@@ -80,6 +81,11 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     @PostMapping("/categories")
     fun saveCategory(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: CategoryInput): ResponseEntity<Mutation> {
         user(h); return private(ledger.saveCategory(request))
+    }
+
+    @PostMapping("/posts/{id}/saving")
+    fun saving(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long, @RequestBody request: SavingRequest): ResponseEntity<Mutation> {
+        user(h); return private(ledger.setSaving(id, request.check, request.note))
     }
 
     @DeleteMapping("/categories/{id}")

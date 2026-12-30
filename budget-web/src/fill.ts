@@ -100,3 +100,13 @@ export function pattern(amounts: number[], months: string[]): Pattern {
   }
   return result('', `Wisselt · ${money(Math.min(...values))} tot ${money(Math.max(...values))}`)
 }
+
+/**
+ * Spreidt een jaarbedrag (euro's) over de maanden zoals de post nu in een budget staat ([current], centen);
+ * zonder bestaande bedragen gelijk over twaalf maanden. Geeft twaalf bedragen in euro's.
+ */
+export function spread(current: number[] | undefined, year: number): number[] {
+  const total = (current ?? []).reduce((a, v) => a + v, 0)
+  if (!current || total <= 0) return Array.from({ length: 12 }, () => Math.round((year / 12) * 100) / 100)
+  return current.map((v) => Math.round((v / total) * year * 100) / 100)
+}

@@ -574,4 +574,21 @@ class BudgetApiTest {
         val cleared = post("/analysis/item/${done.path("id").asLong()}/decision", mapOf("key" to "idea:$idea", "value" to null))
         assertEquals(0, cleared.path("decisions").size())
     }
+
+    @Test @Order(41)
+    fun `een post op de lijst bezuinigen zetten en terug`() {
+        val ledger = get("/ledger")
+        val post = ledger.path("posts").first { it.path("type").asText() == "R" }
+        val id = post.path("id").asLong()
+        assertEquals(false, post.path("saveCheck").asBoolean())
+        val on = post("/posts/$id/saving", mapOf("check" to true, "note" to "  sim-only   bekijken "))
+        val after = on.path("meta").path("posts").first { it.path("id").asLong() == id }
+        assertEquals(true, after.path("saveCheck").asBoolean())
+        assertEquals("sim-only bekijken", after.path("saveNote").asText())
+        // Gewoon de post wijzigen laat het vinkje staan.
+        post("/posts", mapOf("id" to id, "categoryId" to post.path("categoryId").asLong(), "name" to post.path("name").asText(), "type" to "R"))
+        assertEquals(true, get("/ledger").path("posts").first { it.path("id").asLong() == id }.path("saveCheck").asBoolean())
+        post("/undo", mapOf("token" to post("/posts/$id/saving", mapOf("check" to false, "note" to "")).path("undo").asText()))
+        assertEquals(true, get("/ledger").path("posts").first { it.path("id").asLong() == id }.path("saveCheck").asBoolean())
+    }
 }

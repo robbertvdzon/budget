@@ -71,8 +71,11 @@ export interface Post {
   /** Wat een modaal gezin hieraan per maand kwijt is, in euro's, en wanneer dat is bepaald. */
   householdAmount: number | null
   householdAt: string | null
+  /** Op de lijst Bezuinigen: uitzoeken of hier op te besparen valt, met een notitie wat je wilt uitzoeken. */
+  saveCheck: boolean
+  saveNote: string
 }
-export type PostDraft = Omit<Post, 'id' | 'sort' | 'householdAt'> & { id?: number }
+export type PostDraft = Omit<Post, 'id' | 'sort' | 'householdAt' | 'saveCheck' | 'saveNote'> & { id?: number }
 /** Wat een budget voor een post reserveert: twaalf bedragen in euro's, januari tot en met december. */
 export interface BudgetLine {
   postId: number
@@ -388,6 +391,9 @@ export async function savePost(post: PostDraft, extra: { lines?: NewLine[]; rule
 export const deletePost = (post: Post, into?: Post) =>
   change(`/posts/${post.id}${into ? `?into=${into.id}` : ''}`, undefined, into ? `${post.name} samengevoegd met ${into.name}.` : `${post.name} weggehaald.`, 'DELETE')
 export const saveLines = (lines: LineChange[], message = 'Budget opgeslagen.') => change('/budget-lines', { lines }, message)
+/** Zet een post op de lijst Bezuinigen of haalt hem eraf. */
+export const setSaving = (post: Post, check: boolean, note: string, message?: string) =>
+  change(`/posts/${post.id}/saving`, { check, note }, message ?? (check === post.saveCheck ? 'Notitie bewaard.' : check ? `${post.name} staat op de lijst Bezuinigen.` : `${post.name} is van de lijst Bezuinigen.`))
 /** Maakt een budget (leeg, of een kopie van [copyOf]) of geeft een bestaand budget een andere naam of een ander jaar. Geeft het budget terug. */
 export async function saveBudget(input: { id?: number; name: string; year: number; copyOf?: number }, message?: string): Promise<Budget | null> {
   const done = await change('/budgets', input, message)

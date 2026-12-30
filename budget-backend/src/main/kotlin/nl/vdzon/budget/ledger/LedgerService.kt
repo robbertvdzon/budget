@@ -245,7 +245,8 @@ class LedgerService(
             "categories" to repo.categories(),
             "posts" to repo.posts().map { p -> mapOf("id" to p.id, "categoryId" to p.categoryId, "name" to p.name, "description" to p.description,
                 "type" to p.type, "level" to p.level, "payment" to p.payment, "every" to p.every, "start" to p.start, "end" to p.end,
-                "sort" to p.sort, "householdAmount" to p.householdAmount, "householdAt" to p.householdAt?.toString(), "times" to p.times) },
+                "sort" to p.sort, "householdAmount" to p.householdAmount, "householdAt" to p.householdAt?.toString(), "times" to p.times,
+                "saveCheck" to p.saveCheck, "saveNote" to p.saveNote) },
             "budgets" to repo.budgets().map { b -> mapOf("id" to b.id, "name" to b.name, "year" to b.year, "active" to b.active,
                 "basedOn" to b.basedOn, "lines" to b.lines.map { mapOf("postId" to it.postId, "months" to it.months) }) },
             "rules" to repo.rules(),
@@ -654,6 +655,15 @@ class LedgerService(
                 repo.updatePost(p.copy(householdAmount = amounts.getValue(p.id).setScale(2, RoundingMode.HALF_UP), householdAt = on))
             }
         }
+    }
+
+    /** Zet een post op de lijst om uit te zoeken of er op te besparen valt, of haalt hem eraf. */
+    fun setSaving(postId: Long, check: Boolean, note: String): Mutation = mutate { undo ->
+        val before = repo.posts().firstOrNull { it.id == postId } ?: throw IllegalArgumentException("Deze post bestaat niet meer")
+        val text = note.trim().replace(Regex("\\s+"), " ")
+        require(text.length <= 300) { "De notitie is te lang (meer dan 300 tekens)" }
+        repo.setSaving(postId, check, text)
+        undo += { repo.setSaving(postId, before.saveCheck, before.saveNote) }
     }
 
     /** Laat de app opnieuw ophalen, bijvoorbeeld na een nieuwe melding. */

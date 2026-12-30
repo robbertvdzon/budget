@@ -7,6 +7,7 @@ import { pastYears } from '../outlook'
 import { amount, count, day, euro, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, go, Icon, PageHeader, Sheet, showTxn } from '../ui'
 import { postWhen, spread } from './Posts'
+import { SavingCard } from './Saving'
 
 const sourceText: Record<Source, string> = { R: 'regel', M: 'handmatig', S: 'app', I: 'eigen rekening', N: 'niet herkend' }
 const MONTHS = Array.from({ length: 12 }, (_, i) => i)
@@ -67,6 +68,7 @@ function PostView({ s, post, category }: { s: State; post: Post; category: Categ
         {post.householdAmount !== null && ` · een gemiddeld gezin: ${euro(Math.round(post.householdAmount * 100))} per maand`}
       </p>
       {post.description && <p className="muted">{post.description}</p>}
+      {!income && <SavingCard key={post.id} s={s} post={post} />}
 
       <section>
         <h2 className="section-title">Herkend aan</h2>

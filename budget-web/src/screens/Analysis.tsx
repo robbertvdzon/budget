@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { active, lineOf, postMap, postsOf, saveLines, showToast, type Budget, type Category, type State } from '../store'
 import { addMonths, euro, monthName, monthShort } from '../format'
+import { spread } from '../fill'
 
 // ---------------------------------------------------------------- wat de server teruggeeft
 
@@ -336,13 +337,6 @@ function Benchmark({ comparison, profile, posts }: { comparison: Comparison; pro
       {comparison.text && <p className="muted an-note-text">{comparison.text}</p>}
     </>
   )
-}
-
-/** Spreidt een jaarbedrag over de maanden zoals de post nu in dat budget staat; anders gelijk over twaalf maanden. */
-function spread(current: number[] | undefined, year: number): number[] {
-  const total = (current ?? []).reduce((a, v) => a + v, 0)
-  if (!current || total <= 0) return Array.from({ length: 12 }, () => Math.round((year / 12) * 100) / 100)
-  return current.map((v) => Math.round(((v / total) * year) * 100) / 100)
 }
 
 function IdeaCard({ s, idea, decision, onDecide }: { s: State; idea: Idea; decision: Decision | undefined; onDecide: (value: Decision | null) => Promise<boolean> }) {
