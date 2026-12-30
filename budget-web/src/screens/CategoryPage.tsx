@@ -9,12 +9,13 @@ import { budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, Pag
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryPayments } from './CategoryPayments'
 import { AttachSheet, CategoryPosts, NewPostSheet } from './Posts'
+import { AnalysisTab } from './Analysis'
 
 const how: Record<Source, string> = { R: 'jouw regel', S: 'door de app herkend', M: 'zelf gekozen', I: 'tussen eigen rekeningen', N: 'niet herkend' }
 /** Opengeklapt staan eerst alleen de laatste betalingen van een tegenpartij. */
 const SHORT = 6
 
-type Tab = 'overzicht' | 'posten' | 'betalingen'
+type Tab = 'overzicht' | 'posten' | 'betalingen' | 'analyse'
 
 /**
  * De pagina van één categorie, om die helemaal uit te pluizen. Bovenaan staan de bedragen uit de
@@ -34,7 +35,7 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? (asked > current ? current : asked) : ''
   const merchant = route.query.get('t') ?? ''
   const wanted = route.query.get('v') ?? ''
-  const tab: Tab = wanted === 'betalingen' ? 'betalingen' : wanted === 'posten' || wanted === 'budget' ? 'posten' : 'overzicht'
+  const tab: Tab = wanted === 'betalingen' ? 'betalingen' : wanted === 'analyse' ? 'analyse' : wanted === 'posten' || wanted === 'budget' ? 'posten' : 'overzicht'
   /** Naar een ander tabblad of een andere keuze. Met [push] komt er een stap bij, zodat "terug" hier weer uitkomt. */
   const to = (change: { v?: string; m?: string; t?: string }, push = false) => {
     const query = new URLSearchParams(route.query)
@@ -77,10 +78,11 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
     { id: 'overzicht', label: 'Overzicht' },
     { id: 'posten', label: 'Posten' },
     { id: 'betalingen', label: 'Betalingen' },
+    ...(budgetable ? [{ id: 'analyse' as Tab, label: 'Analyse' }] : []),
   ]
 
   return (
-    <div className={`page page-wide${tab === 'betalingen' ? ' has-footer' : ''}`}>
+    <div className={`page page-wide${tab === 'betalingen' ? ' has-footer' : ''}${tab === 'analyse' ? ' page-analyse' : ''}`}>
       <PageHeader title={category.name} backTo="#/categorieen" wrap>
         <button className="button" aria-label="Naam en toelichting wijzigen" onClick={() => setEditing(true)}>
           <Icon name="edit" size={16} /><span className="wide-only"> Wijzig</span>
@@ -126,6 +128,7 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
 
       {tab === 'overzicht' && <Summary s={s} category={category} month={month} onMonth={(ym) => to({ m: ym })} onBudget={() => to({ v: 'posten' })} onPayments={(key) => to({ v: 'betalingen', t: key }, true)} />}
       {tab === 'posten' && <CategoryPosts s={s} category={category} past={past} onPast={(key) => setLook({ past: key })} />}
+      {tab === 'analyse' && <AnalysisTab s={s} category={category} />}
       {tab === 'betalingen' && <CategoryPayments s={s} category={category} month={month} merchant={merchant} onFilter={(change) => to(change)} />}
 
       {editing && <CategoryEditor s={s} category={category} onClose={() => setEditing(false)} />}

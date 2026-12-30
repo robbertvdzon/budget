@@ -28,6 +28,11 @@ data class AppSecrets(
     val vapidPrivate: String,
     /** Afzender in het VAPID-token, zoals de pushdiensten dat vragen: het adres van de app. */
     val vapidSubject: String,
+    /** De Agent Runtime (agent-factory) voor de AI-analyses; zonder token geen echte analyses. */
+    val agentRuntimeUrl: String = "",
+    val agentRuntimeToken: String = "",
+    val aiVendor: String = "anthropic",
+    val aiModel: String = "claude-sonnet-5",
 ) {
     val bankConfigured get() = assistantBaseUrl.isNotBlank() && serviceToken.length >= 32
 }
@@ -43,7 +48,8 @@ class AppConfig {
 object AppSecretsLoader {
     val keys = listOf("BUDGET_REMEMBER_SECRET", "BUDGET_GOOGLE_CLIENT_ID", "BUDGET_ALLOWED_EMAILS",
         "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH", "BUDGET_PREVIEW_IDENTITY", "BUDGET_SERVICE_TOKEN", "BUDGET_ASSISTANT_BASE_URL",
-        "BUDGET_VAPID_PUBLIC", "BUDGET_VAPID_PRIVATE", "BUDGET_VAPID_SUBJECT")
+        "BUDGET_VAPID_PUBLIC", "BUDGET_VAPID_PRIVATE", "BUDGET_VAPID_SUBJECT",
+        "BUDGET_AGENT_RUNTIME_URL", "BUDGET_AGENT_RUNTIME_TOKEN", "BUDGET_AI_VENDOR", "BUDGET_AI_MODEL")
 
     fun load(env: Map<String, String> = System.getenv()): AppSecrets {
         val values = fileValues(env) + env
@@ -61,6 +67,10 @@ object AppSecretsLoader {
             vapidPublic = value("BUDGET_VAPID_PUBLIC"),
             vapidPrivate = value("BUDGET_VAPID_PRIVATE"),
             vapidSubject = value("BUDGET_VAPID_SUBJECT", "https://budget.vdzonsoftware.nl"),
+            agentRuntimeUrl = value("BUDGET_AGENT_RUNTIME_URL", "https://agent-runtime.vdzonsoftware.nl").trimEnd('/'),
+            agentRuntimeToken = value("BUDGET_AGENT_RUNTIME_TOKEN"),
+            aiVendor = value("BUDGET_AI_VENDOR", "anthropic"),
+            aiModel = value("BUDGET_AI_MODEL", "claude-sonnet-5"),
         )
         if (!preview) {
             check(secrets.rememberSecret.length >= 32) { "BUDGET_REMEMBER_SECRET ontbreekt of is korter dan 32 tekens" }

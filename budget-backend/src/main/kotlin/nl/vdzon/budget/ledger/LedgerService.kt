@@ -646,6 +646,19 @@ class LedgerService(
 
     fun markRead(user: String, upTo: Long) = synchronized(lock) { repo.putSetting("read:$user", upTo.toString()) }
 
+    /** Wat een vergelijkbaar huishouden per maand aan een post kwijt is, zoals een analyse dat vond. */
+    fun setHousehold(amounts: Map<Long, BigDecimal>, on: LocalDate) {
+        if (amounts.isEmpty()) return touch()
+        mutate(undoable = false) {
+            repo.posts().filter { it.id in amounts }.forEach { p ->
+                repo.updatePost(p.copy(householdAmount = amounts.getValue(p.id).setScale(2, RoundingMode.HALF_UP), householdAt = on))
+            }
+        }
+    }
+
+    /** Laat de app opnieuw ophalen, bijvoorbeeld na een nieuwe melding. */
+    fun touch() = synchronized(lock) { bump() }
+
     companion object {
         private val zone: ZoneId = ZoneId.of("Europe/Amsterdam")
         /** Ophogen als [Merchants] anders gaat normaliseren; bestaande betalingen worden dan opnieuw benoemd. */

@@ -546,4 +546,32 @@ class BudgetApiTest {
         assertEquals(false, wrong.path("ok").asBoolean())
         assertTrue(wrong.path("message").asText().contains("ICS"))
     }
+
+    @Test @Order(40)
+    fun `analyse per categorie met toelichting, profiel en besluiten`() {
+        val ledger = get("/ledger")
+        val category = ledger.path("categories").first { it.path("kind").asText() == "EXPENSE" && ledger.path("posts").count { p -> p.path("categoryId").asLong() == it.path("id").asLong() } > 1 }.path("id").asLong()
+        val empty = get("/analysis/$category")
+        assertEquals(true, empty.path("configured").asBoolean())
+        assertEquals(true, empty.path("sample").asBoolean())
+        assertEquals(0, empty.path("analyses").size())
+
+        post("/household", mapOf("composition" to "Paar", "age" to "45 – 55 jaar", "income" to "€ 5.000 – 6.000", "housing" to "Koophuis", "work" to "Loondienst"))
+        assertEquals("Paar", post("/analysis/$category/note", mapOf("note" to "Sport vinden we belangrijk.")).path("household").path("composition").asText())
+        assertEquals(true, post("/analysis/$category/monthly", mapOf("on" to true)).path("monthly").asBoolean())
+
+        val started = post("/analysis/$category/run", emptyMap<String, Any>())
+        assertEquals("RUNNING", started.path("status").asText())
+        var done: JsonNode = started
+        repeat(100) { if (done.path("status").asText() == "RUNNING") { Thread.sleep(100); done = get("/analysis/$category").path("analyses")[0] } }
+        assertEquals("DONE", done.path("status").asText()) { done.toString() }
+        assertTrue(done.path("content").path("summary").asText().startsWith("Proefanalyse"))
+        assertEquals("Sport vinden we belangrijk.", get("/analysis/$category").path("note").asText())
+
+        val idea = done.path("content").path("ideas")[0].path("id").asText()
+        val decided = post("/analysis/item/${done.path("id").asLong()}/decision", mapOf("key" to "idea:$idea", "value" to mapOf("state" to "rejected")))
+        assertEquals("rejected", decided.path("decisions").path("idea:$idea").path("state").asText())
+        val cleared = post("/analysis/item/${done.path("id").asLong()}/decision", mapOf("key" to "idea:$idea", "value" to null))
+        assertEquals(0, cleared.path("decisions").size())
+    }
 }
