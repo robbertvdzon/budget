@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  active, assign, categoryMap, deletePost, deleteRule, describeRule, holdings, LEVELS, lineOf, planMove, postMap, postsOf, saveLines, savePost, saveRule, useStore,
-  type Category, type Level, type LineChange, type Post, type PostDraft, type Source, type State,
+  active, assign, categoryMap, deletePost, deleteRule, describeRule, holdings, lastMonths, LEVELS, lineOf, planMove, postMap, postsOf, saveLines, savePost, saveRule, useStore,
+  type Category, type Holding, type Level, type LineChange, type Post, type PostDraft, type Source, type State,
 } from '../store'
 import { pastYears } from '../outlook'
 import { amount, count, day, euro, monthName, monthShort, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, go, Icon, PageHeader, Sheet, showTxn } from '../ui'
-import { postWhen, spread } from './Posts'
+import { AttachSheet, holdingStats, NewPostSheet, postWhen, spread } from './Posts'
 import { SavingCard } from './Saving'
 
 const sourceText: Record<Source, string> = { R: 'regel', M: 'handmatig', S: 'app', I: 'eigen rekening', N: 'niet herkend' }
@@ -85,6 +85,8 @@ function PostView({ s, post, category }: { s: State; post: Post; category: Categ
         </div>
       </section>
 
+      {other && <OtherContents s={s} post={post} category={category} income={income} />}
+
       <BudgetTable s={s} post={post} income={income} />
 
       <section>
@@ -117,6 +119,82 @@ function PostView({ s, post, category }: { s: State; post: Post; category: Categ
       {merging && <MergeSheet s={s} post={post} payments={txns.length} onClose={() => setMerging(false)} />}
       {linking && <LinkSheet s={s} post={post} category={category} onClose={() => setLinking(false)} />}
     </div>
+  )
+}
+
+/**
+ * Wat er op Overig staat, per tegenpartij: hoeveel er de laatste twaalf maanden heen ging, hoe vaak,
+ * en wat per keer. Zo zie je wat eenmalig was en wat terugkomt, en maak je van dat laatste meteen
+ * een eigen post, of zet je het bij een post die er al is.
+ */
+function OtherContents({ s, post, category, income }: { s: State; post: Post; category: Category; income: boolean }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const [making, setMaking] = useState<Holding | null>(null)
+  const [attaching, setAttaching] = useState<Holding | null>(null)
+  const since = lastMonths(today().slice(0, 7))[0]
+  const list = useMemo(() => holdings(s, category.id, undefined, income)
+    .map((h) => {
+      const txns = h.txns.filter((t) => t.post === post.id)
+      return { ...h, txns, total: txns.reduce((sum, t) => sum + t.cents, 0), last: txns[0]?.date ?? h.last }
+    })
+    .filter((h) => h.txns.some((t) => t.ym >= since))
+    .map((h) => {
+      const recent = h.txns.filter((t) => t.ym >= since)
+      const year = recent.reduce((sum, t) => sum + (income ? t.cents : -t.cents), 0)
+      return { h, year, months: new Set(recent.map((t) => t.ym)).size, stats: holdingStats(h, income) }
+    })
+    .sort((a, b) => b.year - a.year || a.h.name.localeCompare(b.h.name, 'nl')), [s.rev, post.id, category.id, income, since])
+  const posts = postsOf(s, category.id).filter((p) => p.type !== 'O')
+  const rhythm = (n: number, months: number) => (n <= 1 ? 'eenmalig' : months >= 11 ? 'elke maand' : `${n}× in 12 maanden`)
+  const each = ({ count: n, min, max }: { count: number; min: number; max: number }) =>
+    n === 0 ? '' : min === max || n === 1 ? `${euro(min)} per keer` : `${euro(min)} tot ${euro(max)} per keer`
+  const total = list.reduce((sum, x) => sum + x.year, 0)
+
+  return (
+    <section>
+      <h2 className="section-title">Wat er in Overig zit <small className="muted">· laatste 12 maanden, {euro(total)}</small></h2>
+      {list.length === 0 ? (
+        <div className="card"><p className="muted center">De laatste twaalf maanden stond hier niets.</p></div>
+      ) : (
+        <div className="card bulk-card contents">
+          {list.map(({ h, year, months, stats }) => {
+            const isOpen = open === h.key
+            return (
+              <div key={h.key} className={`contents-item${isOpen ? ' is-open' : ''}`}>
+                <button className="bulk-row" onClick={() => setOpen(isOpen ? null : h.key)} aria-expanded={isOpen}>
+                  <span className="bulk-name">
+                    <span>{h.name}</span>
+                    <span className="muted small">{rhythm(stats.count, months)} · {each(stats)}{stats.count > 1 ? ` · laatste ${day(h.last)}` : ` · ${day(h.last)}`}</span>
+                  </span>
+                  <span className="bulk-amount">{euro(year)}</span>
+                  <span className="bulk-chevron"><Icon name="down" size={18} /></span>
+                </button>
+                {isOpen && (
+                  <div className="review-more">
+                    {h.txns.slice(0, 6).map((t) => (
+                      <button key={t.n} className="mini-row" onClick={() => showTxn(t.n)}>
+                        <span className="mini-date">{day(t.date)}</span>
+                        <span className="mini-text">{t.detail || t.name}</span>
+                        <span className={t.cents > 0 ? 'is-in' : ''}>{amount(t.cents)}</span>
+                      </button>
+                    ))}
+                    {h.txns.length > 6 && <p className="why">De laatste 6 van {count(h.txns.length)} betalingen.</p>}
+                    {category.kind !== 'EXCLUDED' && (
+                      <div className="review-links">
+                        <button className="button button-small" onClick={() => setMaking(h)}><Icon name="plus" size={16} /> Maak post</button>
+                        {posts.length > 0 && <button className="button button-small" onClick={() => setAttaching(h)}>Bij post…</button>}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {making && <NewPostSheet s={s} category={category} holding={making} onClose={() => setMaking(null)} />}
+      {attaching && <AttachSheet s={s} category={category} holding={attaching} onClose={() => setAttaching(null)} />}
+    </section>
   )
 }
 
