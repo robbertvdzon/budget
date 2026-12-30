@@ -33,8 +33,15 @@ data class AppSecrets(
     val agentRuntimeToken: String = "",
     val aiVendor: String = "anthropic",
     val aiModel: String = "claude-sonnet-5",
+    /** Enable Banking: de app-id en de private sleutel (PKCS#8, base64) waarmee de app zelf bij de bank ophaalt. */
+    val bankingAppId: String = "",
+    val bankingPrivateKey: String = "",
+    /** Waar de bank na het geven van toestemming naartoe terugkeert; moet in de Enable Banking-app staan. */
+    val bankingRedirectUrl: String = "https://budget.vdzonsoftware.nl/api/v1/bank/callback",
 ) {
     val bankConfigured get() = assistantBaseUrl.isNotBlank() && serviceToken.length >= 32
+    /** Haalt de app zelf bij de bank op? */
+    val bankingConfigured get() = bankingAppId.isNotBlank() && bankingPrivateKey.isNotBlank()
 }
 
 @Configuration
@@ -49,7 +56,8 @@ object AppSecretsLoader {
     val keys = listOf("BUDGET_REMEMBER_SECRET", "BUDGET_GOOGLE_CLIENT_ID", "BUDGET_ALLOWED_EMAILS",
         "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH", "BUDGET_PREVIEW_IDENTITY", "BUDGET_SERVICE_TOKEN", "BUDGET_ASSISTANT_BASE_URL",
         "BUDGET_VAPID_PUBLIC", "BUDGET_VAPID_PRIVATE", "BUDGET_VAPID_SUBJECT",
-        "BUDGET_AGENT_RUNTIME_URL", "BUDGET_AGENT_RUNTIME_TOKEN", "BUDGET_AI_VENDOR", "BUDGET_AI_MODEL")
+        "BUDGET_AGENT_RUNTIME_URL", "BUDGET_AGENT_RUNTIME_TOKEN", "BUDGET_AI_VENDOR", "BUDGET_AI_MODEL",
+        "BUDGET_BANKING_APP_ID", "BUDGET_BANKING_PRIVATE_KEY", "BUDGET_BANKING_REDIRECT_URL")
 
     fun load(env: Map<String, String> = System.getenv()): AppSecrets {
         val values = fileValues(env) + env
@@ -71,6 +79,9 @@ object AppSecretsLoader {
             agentRuntimeToken = value("BUDGET_AGENT_RUNTIME_TOKEN"),
             aiVendor = value("BUDGET_AI_VENDOR", "anthropic"),
             aiModel = value("BUDGET_AI_MODEL", "claude-sonnet-5"),
+            bankingAppId = value("BUDGET_BANKING_APP_ID"),
+            bankingPrivateKey = value("BUDGET_BANKING_PRIVATE_KEY"),
+            bankingRedirectUrl = value("BUDGET_BANKING_REDIRECT_URL", "https://budget.vdzonsoftware.nl/api/v1/bank/callback"),
         )
         if (!preview) {
             check(secrets.rememberSecret.length >= 32) { "BUDGET_REMEMBER_SECRET ontbreekt of is korter dan 32 tekens" }

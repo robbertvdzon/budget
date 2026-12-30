@@ -31,7 +31,7 @@ data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", 
 @RestController
 @RequestMapping("/api/v1")
 class LedgerController(private val auth: AuthService, private val ledger: LedgerService, private val repo: LedgerRepository,
-    private val alerts: AlertService) {
+    private val alerts: AlertService, private val bank: nl.vdzon.budget.bank.BankLinks?) {
     private fun <T> private(body: T) = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body)
     private fun user(header: String?) = auth.requireIdentity(header)
 
@@ -47,7 +47,10 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
 
     @PostMapping("/sync")
     fun sync(@RequestHeader("Authorization", required = false) h: String?): ResponseEntity<LedgerService.SyncSummary> {
-        user(h); return private(ledger.sync())
+        user(h)
+        // Zelf op "bijwerken" drukken haalt ook bij de bank op, maar niet vaker dan eens per uur.
+        runCatching { bank?.fetchIfStale(60) }.onFailure { org.slf4j.LoggerFactory.getLogger(javaClass).warn("Ophalen bij de bank mislukt: {}", it.message) }
+        return private(ledger.sync())
     }
 
     @PostMapping("/assign")
@@ -176,7 +179,7 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     }
 }
 
-/** Haalt elk halfuur de nieuwe boekingen op bij robberts-assistent; die praat zelf met de bank. */
+/** Werkt elk halfuur de boekingen bij uit wat er van de bank is opgehaald (of, zonder eigen koppeling, uit robberts-assistent). */
 @Component
 class LedgerScheduler(private val ledger: LedgerService) {
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)

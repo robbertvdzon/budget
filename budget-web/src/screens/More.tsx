@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { session } from '../api'
+import { api, session } from '../api'
 import {
   accountName, active, byMerchant, categoryMap, deleteRule, describeRule, importCards, isCard,
   ruleMatches, saveRule, saveSettings, showToast, syncNow, updateAccount, useStore,
@@ -394,8 +394,66 @@ function Accounts({ s }: { s: State }) {
       <div className="card list">
         {s.accounts.map((account) => <AccountRow key={account.id} s={s} account={account} count={s.txns.filter((t) => t.acc === account.id).length} />)}
       </div>
+      <BankLink />
       <CardStatements s={s} />
     </div>
+  )
+}
+
+type BankStatus = { direct: boolean; fetchedAt: string | null; warnings: string[]; accounts: { iban: string; name: string; validUntil: string }[] }
+
+/**
+ * De koppeling met de bank: de app haalt zelf vier keer per dag op. Elke paar maanden moet je bij
+ * ABN AMRO opnieuw toestemming geven; dat begint hier.
+ */
+function BankLink() {
+  const [status, setStatus] = useState<BankStatus | null>(null)
+  const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
+  const outcome = new URLSearchParams(location.hash.split('?')[1] ?? '').get('bank')
+  useEffect(() => { api<BankStatus>('/bank/status').then(setStatus, () => setStatus(null)) }, [])
+  if (!status?.direct) return null
+  const renew = async () => {
+    setWorking(true)
+    setError('')
+    try {
+      const { url } = await api<{ url: string }>('/bank/connect', {})
+      location.assign(url)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Dat lukte niet.')
+      setWorking(false)
+    }
+  }
+  const until = status.accounts.map((a) => a.validUntil).sort()[0]
+  const daysLeft = until ? Math.floor((new Date(until).getTime() - Date.now()) / 86_400_000) : -1
+  const dateOf = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })
+  return (
+    <section>
+      <h2 className="section-title">Bankkoppeling</h2>
+      <div className="card stack">
+        {outcome === 'gekoppeld' && <p className="small">Toestemming opgeslagen. De betalingen worden nu opgehaald.</p>}
+        {outcome === 'mislukt' && <p className="small error">De toestemming is niet gelukt of afgebroken. Probeer het opnieuw.</p>}
+        <p className="muted small">
+          De app haalt de betalingen zelf bij ABN AMRO op, vier keer per dag.
+          {status.fetchedAt ? ` Laatst opgehaald ${ago(status.fetchedAt)}.` : ' Nog niet opgehaald.'}
+        </p>
+        {status.accounts.length === 0
+          ? <p className="small">Er is nog geen toestemming bij de bank. Geef die hieronder.</p>
+          : (
+            <ul className="import-results">
+              {status.accounts.map((a) => <li key={a.iban}>{a.name} · toestemming tot {dateOf(a.validUntil)}</li>)}
+            </ul>
+          )}
+        {daysLeft >= 0 && daysLeft < 14 && <p className="small error">De toestemming verloopt over {plural(daysLeft, 'dag', 'dagen')}. Vernieuw hem op tijd.</p>}
+        {status.warnings.length > 0 && <p className="small error">Laatste keer ging niet alles goed: {status.warnings.join('; ')}</p>}
+        <div className="button-row button-row-left">
+          <button className="button" disabled={working} onClick={() => void renew()}>
+            {working ? 'Even geduld…' : status.accounts.length === 0 ? 'Toestemming geven' : 'Toestemming vernieuwen'}
+          </button>
+        </div>
+        {error && <p className="small error">{error}</p>}
+      </div>
+    </section>
   )
 }
 

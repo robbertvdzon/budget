@@ -108,6 +108,8 @@ class LedgerService(
                     val fresh = Txn(row.id, 0, row.accountId, row.date, row.amount.setScale(2, RoundingMode.HALF_UP), row.counterparty.take(300),
                         row.counterpartyIban.take(40), row.description.take(1000), m.key, m.name, m.detail,
                         Knowledge.hintOf(row.assistantCategory, row.assistantSource), null, null, Classifier.NONE, null)
+                        // Zonder voorstel van robberts-assistent blijft het eerdere voorstel staan.
+                        .let { f -> if (row.assistantCategory.isBlank()) existing[row.id]?.let { f.copy(hint = it.hint) } ?: f else f }
                     val old = existing[row.id]
                     if (old == null) { repo.insertTxn(fresh, now); added++ }
                     else if (old.copy(n = 0, manualPostId = null, postId = null, source = Classifier.NONE, ruleId = null) != fresh) repo.updateTxnFacts(fresh)

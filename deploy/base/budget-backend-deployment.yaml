@@ -42,7 +42,8 @@ spec:
                 secretKeyRef:
                   name: central-postgres
                   key: password
-            # Bankgegevens komen uit de bestaande koppeling van robberts-assistent (cluster-intern, alleen lezen).
+            # De app haalt zelf bij de bank op; robberts-assistent geeft alleen nog zijn eigen indeling als voorstel
+            # en de eerste keer de bestaande banktoestemmingen (cluster-intern).
             - name: BUDGET_ASSISTANT_BASE_URL
               value: http://robberts-assistent-backend.robberts-assistent
             # Afzender in het VAPID-token voor de pushdiensten.

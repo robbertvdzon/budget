@@ -8,7 +8,10 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 
 ## Hoe het werkt
 
-- **Bankgegevens** komen uit [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent).
+- **Bankgegevens** haalt de app sinds 31 dec 2026 zelf bij ABN AMRO op via Enable Banking (alleen lezen,
+  vier keer per dag; `bank/`). De bestaande toestemmingen zijn eenmalig overgenomen van
+  [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent), dat zijn boekingen nu hier
+  ophaalt (`/api/v1/internal/bank/*`). Toestemming vernieuwen: Meer › Rekeningen.
   Die praat als enige met de bank. Deze app haalt elk halfuur de boekingen op via
   `GET /api/v1/internal/banking/ledger` (cluster-intern, alleen lezen, gedeeld geheim) en bewaart
   een eigen kopie. Er gaat niets terug.
@@ -165,7 +168,8 @@ wijziging: `./deploy/seal-secrets.sh` en de gewijzigde bestanden committen.
 | `BUDGET_GOOGLE_CLIENT_ID` | OAuth-web-client "Robberts applicaties". De origin van de site moet daar bij *Authorized JavaScript origins* staan. |
 | `BUDGET_ALLOWED_EMAILS` | Google-accounts die mogen inloggen. |
 | `BUDGET_REMEMBER_SECRET` | Ondertekent de eigen sessie (90 dagen). |
-| `BUDGET_SERVICE_TOKEN` | Gedeeld geheim met robberts-assistent (daar `RA_BUDGET_TOKEN`). |
+| `BUDGET_SERVICE_TOKEN` | Gedeeld geheim met robberts-assistent (daar `RA_BUDGET_TOKEN`), beide richtingen. |
+| `BUDGET_BANKING_APP_ID` / `BUDGET_BANKING_PRIVATE_KEY` | Enable Banking-app (dezelfde als robberts-assistent); de sleutel als PKCS#8-base64 op één regel. De terugkeer-URL `https://budget.vdzonsoftware.nl/api/v1/bank/callback` moet in de Enable Banking-app staan. |
 | `BUDGET_VAPID_PUBLIC` / `BUDGET_VAPID_PRIVATE` | Sleutelpaar voor web push. Wisselen betekent: iedereen zet meldingen opnieuw aan. |
 | `BUDGET_DB_NAME` / `BUDGET_DB_PASSWORD` | Database op de centrale PostgreSQL (`budget_prod`). |
 
