@@ -20,6 +20,8 @@
   --meter-over: #dc3c3d;
   --meter-over-track: #f9d5d5;
   --good-text: #08771a;
+  --good-soft: #e9f7ec;
+  --good-line: #bfe5c6;
   --warn-text: #8a5a00;
   --over-text: #b42a2b;
   --bar-rest: #9dc8f7;
@@ -52,6 +54,8 @@
     --meter-over: #eb6263;
     --meter-over-track: #4d2325;
     --good-text: #4fd365;
+    --good-soft: #15321c;
+    --good-line: #245c31;
     --warn-text: #fbc44d;
     --over-text: #f08a8b;
     --bar-rest: #1d4f8f;
@@ -756,3 +760,84 @@ fieldset.field legend { margin-bottom: 6px; }
 .pick-list { padding: 4px 0; max-height: 50vh; overflow-y: auto; }
 .page > section, .page > * { min-width: 0; }
 fieldset.field .check-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-weight: 500; color: var(--text); }
+
+/* ---------------------------------------------------------------- budgetten invullen */
+.page-fill { max-width: 1400px; }
+.bf-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-left: auto; font-size: 13px; color: var(--text-2); }
+.bf-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bf-sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; background: var(--bar-rest); }
+.bf-sw.is-new { background: var(--meter-warn); }
+.bf-sw.is-line { height: 0; width: 16px; border-radius: 0; background: none; border-top: 2px dashed var(--accent); }
+.bf-sw.is-lower { background: var(--good-soft); border: 1px solid var(--good-line); }
+.bf { container-type: inline-size; }
+.bf-table { padding: 0; overflow: hidden; }
+.bf-row {
+  display: grid; align-items: center; column-gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr) 190px 96px repeat(var(--budgets), 124px);
+}
+.bf-head { border-top: 0; background: var(--surface-2); padding-top: 10px; padding-bottom: 10px; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
+.bf-head .bf-col, .bf-head .bf-real { line-height: 1.25; }
+.bf-head strong { display: block; color: var(--text); font-size: 13px; }
+.bf-head .link { font-size: 12.5px; text-align: right; }
+.bf-group { padding: 9px 18px; background: var(--surface-2); border-top: 1px solid var(--line); font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-2); }
+.bf-row.is-other { background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
+.bf-post { min-width: 0; }
+.bf-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bf-name { font-weight: 650; font-size: 16px; }
+.bf-name:hover { color: var(--accent-strong); }
+.bf-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.bf-meta select { height: 28px; max-width: 100%; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.bf-tag { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 9px; border-radius: 12px; font-size: 12.5px; font-weight: 650; background: var(--surface-2); color: var(--text-2); }
+.bf-tag.is-ok { background: var(--accent-soft); color: var(--accent-strong); }
+.bf-tag.is-warn { background: var(--meter-warn-track); color: var(--warn-text); }
+.bf-chip { height: 28px; padding: 0 10px; border-radius: 14px; border: 0; background: var(--surface-2); font-size: 12.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.bf-chip:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.bf-chip.is-link { background: none; color: var(--accent-strong); }
+.bf-bars { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 40px; }
+.bf-bars i { flex: 1; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--bar-rest); }
+.bf-bars i.is-new { background: var(--meter-warn); }
+.bf-bars i.is-zero { background: var(--line); }
+.bf-line { position: absolute; left: -2px; right: -2px; border-top: 2px dashed var(--accent); opacity: .75; pointer-events: none; }
+.bf-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.bf-num { text-align: right; font-variant-numeric: tabular-nums; }
+.bf-num small, .bf-cell small { display: block; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.bf-real strong { font-weight: 650; }
+.bf-cell small { text-align: right; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bf-label { display: none; }
+.bf-input { width: 100%; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); }
+.bf-input:focus, .bf-minput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bf-input::placeholder { font-weight: 500; color: var(--text-3); }
+.bf-input.is-same { color: var(--text-3); font-weight: 500; }
+.bf-input.is-lower { background: var(--good-soft); border-color: var(--good-line); color: var(--good-text); }
+.bf-input.is-changed { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bf-foot { background: var(--surface-2); font-weight: 700; }
+.bf-foot .bf-num { font-size: 17px; }
+.bf-months { grid-column: 1 / -1; margin-top: 12px; display: grid; grid-template-columns: 150px repeat(12, minmax(0, 1fr)); gap: 4px; align-items: center; font-size: 12px; }
+.bf-m { text-align: center; font-weight: 650; color: var(--text-2); }
+.bf-mv { text-align: center; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.bf-ml { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bf-minput { width: 100%; min-width: 0; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); padding: 0 2px; text-align: center; font: inherit; font-variant-numeric: tabular-nums; color: var(--text); }
+/* Smaller: de grafiek schuift onder de naam. */
+@container (max-width: 1100px) {
+  .bf-row { grid-template-columns: minmax(0, 1fr) 92px repeat(var(--budgets), 112px); row-gap: 8px; }
+  .bf-post { grid-column: 1; grid-row: 1; }
+  .bf-spark { grid-column: 1; grid-row: 2; max-width: 280px; }
+  .bf-real, .bf-col { grid-row: 1 / 3; }
+  .bf-head .bf-spark { display: none; }
+  .bf-head .bf-real, .bf-head .bf-col, .bf-foot .bf-real, .bf-foot .bf-col { grid-row: 1; }
+  .bf-foot .bf-spark { display: none; }
+}
+/* Telefoon: per post een blok, de budgetten naast elkaar onder de grafiek. */
+@container (max-width: 640px) {
+  .bf-row { grid-template-columns: repeat(var(--budgets), minmax(0, 1fr)); padding: 14px; row-gap: 10px; column-gap: 8px; }
+  .bf-post, .bf-spark, .bf-real { grid-column: 1 / -1; grid-row: auto; max-width: none; }
+  .bf-col { grid-row: auto; }
+  .bf-real { display: flex; gap: 6px; align-items: baseline; justify-content: flex-start; text-align: left; }
+  .bf-real::before { content: 'Werkelijk'; color: var(--text-2); font-size: 13px; }
+  .bf-head { display: none; }
+  .bf-label { display: block; font-size: 11.5px; font-weight: 650; color: var(--text-2); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bf-input { padding: 0 8px; }
+  .bf-foot .bf-spark { display: none; }
+  .bf-foot .bf-real::before { content: none; }
+  .bf-months { grid-template-columns: 70px repeat(12, minmax(34px, 1fr)); overflow-x: auto; }
+}

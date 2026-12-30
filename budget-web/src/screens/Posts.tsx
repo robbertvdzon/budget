@@ -120,7 +120,8 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
       </div>
 
       <div className="button-row button-row-start">
-        <button className="button button-primary" onClick={() => setAdding('new')}><Icon name="plus" size={16} /> Nieuwe post</button>
+        {s.budgets.length > 0 && <a className="button button-primary" href={`#/categorie/${category.id}/invullen`}><Icon name="edit" size={16} /> Budgetten invullen</a>}
+        <button className="button" onClick={() => setAdding('new')}><Icon name="plus" size={16} /> Nieuwe post</button>
         {proposals.length > 0 && (
           <button className="button" onClick={() => setShowSuggestions(!showSuggestions)}>
             {plural(proposals.length, 'voorstel', 'voorstellen')} voor terugkerende posten

@@ -5,6 +5,7 @@ import { keepPushFresh } from './push'
 import { getState, load, refreshIfChanged, review, useStore } from './store'
 import { go, Icon, landingPlace, showTxn, ToastHost, useOpenTxn, useRoute } from './ui'
 import { Categories } from './screens/Categories'
+import { BudgetFill } from './screens/BudgetFill'
 import { CategoryPage } from './screens/CategoryPage'
 import { PostPage } from './screens/PostPage'
 import { Login } from './screens/Login'
@@ -136,6 +137,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   else if (section === 'betalingen') screen = <Transactions route={route} />
   else if (section === 'categorieen') screen = <Categories />
   // Zonder maand in het adres toont de categorie de laatste twaalf maanden.
+  else if (section === 'categorie' && route.path[2] === 'invullen') screen = <BudgetFill key={route.path[1]} id={Number(route.path[1])} />
   else if (section === 'categorie') screen = <CategoryPage key={route.path[1]} id={Number(route.path[1])} route={route} />
   else if (section === 'post') screen = <PostPage key={route.path[1]} id={Number(route.path[1])} />
   // Vaste lasten, Budgetten en het Jaaroverzicht zijn opgegaan in de tabel met categorieën en de pagina per categorie.
