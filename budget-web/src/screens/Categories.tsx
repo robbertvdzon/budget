@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { activeBudget, categoryBudget, lineOf, period, postsOf, reorderCategories, useStore, type Budget, type Category, type State } from '../store'
 import { pastOf, pastText, pastYears, setLook, shownBudgets, spentIn, sumOver, useLook, yearOf, type Spent } from '../outlook'
 import { euro, monthName, monthShort, plural } from '../format'
-import { CategoryBadge, go, Icon, PageHeader } from '../ui'
+import { CategoryBadge, GiftSwitch, go, Icon, PageHeader } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { BudgetsSheet } from './Budgets'
 import { usual } from './budgetParts'
@@ -143,6 +143,7 @@ export function Categories() {
               {pastYears(s).map((year) => <option key={year} value={year}>{year}</option>)}
             </select>
           </label>
+          <GiftSwitch s={s} />
           <button className="link" onClick={() => setManaging(true)}>Budgetten en kolommen</button>
         </div>
       )}

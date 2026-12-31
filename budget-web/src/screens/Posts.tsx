@@ -2,7 +2,7 @@ import { useState } from 'react'
 import {
   activeBudget, assign, byMerchant, deriveRules, lastMonths, planMove, ruleMatches, postsOf, savePost, setNotFixed, type Category, type Holding, type Move, type NewLine, type Post, type PostDraft, type PostType, type RuleDraft, type State,
 } from '../store'
-import { pastYears, shownBudgets, spentOnPost, useLook, yearOf, type Past } from '../outlook'
+import { pastYears, setLook, shownBudgets, spentOnPost, useLook, yearOf, type Past } from '../outlook'
 import { euro, monthName, parseEuro, plural, today } from '../format'
 import { go, Icon, Sheet } from '../ui'
 import { everyText, suggestions, type Recurring } from '../recurring'
@@ -48,9 +48,13 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
   ]
   const cols = ` cols-${Math.min(5, 1 + budgets.length)}`
   const extra = (i: number) => (i === 0 ? '' : i === 1 ? ' c-extra' : ' c-extra c-more')
+  // Per maand: werkelijk is het gemiddelde per volle maand, een budget een twaalfde van zijn jaar.
+  const monthly = look.per === 'M'
+  const spentOf = (p: Post) => { const v = spentOnPost(s, p.id, income, past); return monthly ? v.average : v.total }
+  const budgetOf = (b: (typeof budgets)[number], p: Post) => yearOf(s, b, { post: p.id }) / (monthly ? 12 : 1)
   const total = (list: Post[]) => ({
-    spent: list.reduce((sum, p) => sum + spentOnPost(s, p.id, income, past).total, 0),
-    budgets: budgets.map((b) => list.reduce((sum, p) => sum + yearOf(s, b, { post: p.id }), 0)),
+    spent: list.reduce((sum, p) => sum + spentOf(p), 0),
+    budgets: budgets.map((b) => list.reduce((sum, p) => sum + budgetOf(b, p), 0)),
   })
   const all = total(posts)
   const cell = (cents: number) => (Math.abs(cents) < 50 ? <span className="ct-none">–</span> : euro(cents))
@@ -75,6 +79,10 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
             <button key={f.id} className={`chip${filter === f.id ? ' is-active' : ''}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>
           ))}
         </div>
+        <div className="segmented" role="group" aria-label="Per maand of per jaar">
+          <button className={monthly ? 'is-active' : ''} aria-pressed={monthly} onClick={() => setLook({ per: 'M' })}>per maand</button>
+          <button className={monthly ? '' : 'is-active'} aria-pressed={!monthly} onClick={() => setLook({ per: 'Y' })}>per jaar</button>
+        </div>
         <label className="ct-pick">
           <span>Werkelijk in</span>
           <select value={past.key} onChange={(event) => onPast(event.target.value)}>
@@ -89,8 +97,8 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
           <div key={g.title} className="ct-group">
             <div className="ct-row ct-head">
               <span className="ct-name">{g.title}</span>
-              <span className="ct-num c-spent">Werkelijk<small>{past.key === 'last' ? 'in 12 maanden' : `in ${past.key}`}</small></span>
-              {budgets.map((b, i) => <span key={b.id} className={`ct-num c-budget${extra(i)}`}>{b.active && '★ '}{b.name}<small>per jaar</small></span>)}
+              <span className="ct-num c-spent">Werkelijk<small>{monthly ? (past.key === 'last' ? 'gem. per maand' : `per maand in ${past.key}`) : past.key === 'last' ? 'in 12 maanden' : `in ${past.key}`}</small></span>
+              {budgets.map((b, i) => <span key={b.id} className={`ct-num c-budget${extra(i)}`}>{b.active && '★ '}{b.name}<small>{monthly ? 'per maand' : 'per jaar'}</small></span>)}
             </div>
             {g.list.map((p) => (
               <a key={p.id} className={`ct-row ct-link${isDone(p) ? ' is-done' : ''}`} href={`#/post/${p.id}`}>
@@ -103,12 +111,12 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
                     <small className="muted">{postWhen(p)}</small>
                   </span>
                 </span>
-                <span className="ct-num c-spent">{cell(spentOnPost(s, p.id, income, past).total)}</span>
+                <span className="ct-num c-spent">{cell(spentOf(p))}</span>
                 {budgets.map((b, i) => {
                   const inBudget = b.lines.some((l) => l.postId === p.id)
                   return (
                     <span key={b.id} className={`ct-num c-budget${extra(i)}`}>
-                      {inBudget ? cell(yearOf(s, b, { post: p.id })) : <span className="ct-none ct-out">niet in dit budget</span>}
+                      {inBudget ? cell(budgetOf(b, p)) : <span className="ct-none ct-out">niet in dit budget</span>}
                     </span>
                   )
                 })}

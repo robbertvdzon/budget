@@ -99,6 +99,7 @@ class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
                     "postId" to it.path("id").asLong(), "amountPerYear" to null, "respect" to false) },
             ),
             "budgetText" to "Dit is een proefanalyse; de echte analyse vergelijkt hier je budgetten met elkaar.",
+            "monthText" to "Proef: hier staat wat er in de laatste maand opviel.",
             "comparison" to posts.filter { it.path("type").asText() != "O" && total(it, "thisYear") > 0 }.sortedByDescending { total(it, "thisYear") }.take(4)
                 .takeIf { it.isNotEmpty() }?.let { top ->
                     mapOf("group" to "Proefgroep (zonder AI)", "source" to "proefcijfers, geen echte bron", "text" to "Zo ziet de vergelijking eruit; de echte analyse zoekt cijfers op bij het CBS en het Nibud.",

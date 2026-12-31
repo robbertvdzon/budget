@@ -5,7 +5,7 @@ import {
 } from '../store'
 import { pastOf, pastText, setLook, shownBudgets, spentIn, useLook, yearOf } from '../outlook'
 import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
-import { budgetState, CategoryBadge, CategoryPicker, Empty, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
+import { budgetState, CategoryBadge, CategoryPicker, Empty, GiftSwitch, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryPayments } from './CategoryPayments'
 import { AttachSheet, CategoryPosts, NewPostSheet } from './Posts'
@@ -95,6 +95,7 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
         </p>
       )}
 
+      {income && <GiftSwitch s={s} categoryId={category.id} />}
       {budgetable ? (
         <div className="kpis" style={{ '--kpis': 1 + budgets.length } as React.CSSProperties}>
           <div className="card kpi">

@@ -161,6 +161,8 @@ export interface State {
   version: number
   /** Loopt op bij elke wijziging van de gegevens; afgeleide lijsten rekenen dan opnieuw. */
   rev: number
+  /** Tellen giften mee als inkomen in de overzichten? Een keuze op dit apparaat. */
+  countGifts: boolean
   txns: Txn[]
   accounts: Account[]
   categories: Category[]
@@ -237,9 +239,17 @@ function withCats(txns: Txn[], posts: Post[]): Txn[] {
 }
 
 let state: State = {
-  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, txns: [], accounts: [], categories: [], rules: [], posts: [], budgets: [],
+  status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, countGifts: readCountGifts(), txns: [], accounts: [], categories: [], rules: [], posts: [], budgets: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
   notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+}
+function readCountGifts(): boolean {
+  try { return window.localStorage.getItem('budget.withGifts') === 'true' } catch { return false }
+}
+/** Zet giften wel of niet mee in de overzichten (inkomsten per categorie en het totaal). */
+export function setCountGifts(on: boolean) {
+  try { window.localStorage.setItem('budget.withGifts', String(on)) } catch { /* alleen voor nu */ }
+  set({ countGifts: on, rev: state.rev + 1 })
 }
 const listeners = new Set<() => void>()
 function set(patch: Partial<State>) {
@@ -527,19 +537,21 @@ function periodOf(s: State, match: (t: Txn) => boolean): Period {
   for (const t of active(s)) {
     if (!match(t)) continue
     gifts += t.gift
-    if (t.gift > 0 && t.cents === 0) continue
+    // Met giften erbij telt het hele bedrag; anders alleen het deel dat geen gift is.
+    const cents = s.countGifts ? t.cents + t.gift : t.cents
+    if (cents === 0 && t.gift > 0) continue
     let bucket: Bucket
-    if (t.cat === null) bucket = t.cents < 0 ? unknownOut : unknownIn
+    if (t.cat === null) bucket = cents < 0 ? unknownOut : unknownIn
     else {
       bucket = byCat.get(t.cat) ?? { net: 0, count: 0, open: 0 }
       byCat.set(t.cat, bucket)
     }
-    bucket.net -= t.cents
+    bucket.net -= cents
     bucket.count++
     if (isOpen(t)) bucket.open++
     if (t.post !== null) {
       const own = byPost.get(t.post) ?? { net: 0, count: 0, open: 0 }
-      own.net -= t.cents
+      own.net -= cents
       own.count++
       byPost.set(t.post, own)
     }

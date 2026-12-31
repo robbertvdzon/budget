@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { extrasDue, isFixed, markNotificationsRead, monthBudget, months, period, review, useStore, type Category, type State } from '../store'
+import { extrasDue, setCountGifts, isFixed, markNotificationsRead, monthBudget, months, period, review, useStore, type Category, type State } from '../store'
 import { addMonths, ago, daysInMonth, euro, monthName, plural, today } from '../format'
 import { budgetState, CategoryBadge, go, Icon, Meter, Sheet } from '../ui'
 
@@ -45,9 +45,9 @@ export function Overview({ month }: { month: string }) {
   const spentLoose = loose.reduce((sum, c) => sum + net(c), 0) + data.unknownOut.net
   const spentYearlyThisMonth = yearly.reduce((sum, c) => sum + net(c), 0)
   const totalOut = spentBudgeted + spentLoose + spentYearlyThisMonth
-  const [withGifts, setWithGifts] = useState(() => localStorage.getItem('budget.withGifts') === 'true')
-  const ownIn = income.reduce((sum, c) => sum - net(c), 0) - data.unknownIn.net
-  const totalIn = ownIn + (withGifts ? data.gifts : 0)
+  // Staan giften aan, dan zitten ze al in de inkomsten per categorie.
+  const withGifts = s.countGifts
+  const totalIn = income.reduce((sum, c) => sum - net(c), 0) - data.unknownIn.net
   const left = heroBudget - heroSpent
   const unread = s.notifications.filter((n) => n.id > s.readUpTo).length
   const openThisMonth = [...data.byCat.values()].reduce((sum, b) => sum + b.open, 0) + data.unknownOut.open + data.unknownIn.open
@@ -227,7 +227,7 @@ export function Overview({ month }: { month: string }) {
               <span className="badge" style={{ width: 36, height: 36, fontSize: 18 }} aria-hidden="true">🎁</span>
               <span className="row-main">
                 <span className="row-title">Giften</span>
-                <span className="row-sub">{withGifts ? 'Tellen mee in de inkomsten' : 'Tellen niet mee: jullie eigen inkomen staat hierboven'}</span>
+                <span className="row-sub">{withGifts ? 'Zitten in de inkomsten hierboven' : 'Tellen niet mee: hierboven staat jullie eigen inkomen'}</span>
               </span>
               <span className={`txn-value${withGifts ? ' is-in' : ' muted'}`}>{euro(data.gifts)}</span>
             </a>
@@ -235,10 +235,7 @@ export function Overview({ month }: { month: string }) {
           {data.gifts > 0 && (
             <label className="row switch-row">
               <span className="row-main"><span className="row-title">Giften meetellen</span></span>
-              <input type="checkbox" className="switch" checked={withGifts} onChange={(event) => {
-                setWithGifts(event.target.checked)
-                localStorage.setItem('budget.withGifts', String(event.target.checked))
-              }} />
+              <input type="checkbox" className="switch" checked={withGifts} onChange={(event) => setCountGifts(event.target.checked)} />
             </label>
           )}
           <div className="row totals">

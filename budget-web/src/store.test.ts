@@ -53,7 +53,7 @@ describe('indelen: alleen wat de app niet herkent', () => {
   const categories = [category(1, 'Boodschappen', 'EXPENSE'), category(2, 'Belastingen', 'EXPENSE'), category(3, 'Vervoer', 'EXPENSE'), category(9, 'Nog te beoordelen', 'EXPENSE', 'ONBEKEND')]
   let rev = 100
   const state = (txns: Txn[]): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories, rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
     notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
@@ -113,7 +113,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
     id, postId: categoryId, categoryId, merchantKey, contains: '', direction: '', amountMin: null, amountMax: null, createdBy: '', merchantOnly: !!merchantKey && Object.keys(extra).length === 0, account: '', ...extra,
   })
   const state = (txns: Txn[], rules: Rule[] = [], mixed: string[] = []): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [
       { id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null },
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
@@ -232,7 +232,7 @@ describe('posten in het budget', () => {
   const months = (euros: number, only?: number[]) => Array.from({ length: 12 }, (_, i) => (!only || only.includes(i + 1) ? euros : 0))
   let rev = 700
   const state = (categories: Category[], posts: Post[], budgets: Budget[]): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], posts, budgets, mixed: new Set(),
+    status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], posts, budgets, mixed: new Set(),
     settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
   })
   const housing = category(1)
@@ -282,7 +282,7 @@ describe('twaalf maanden van een categorie', () => {
   const WONEN = 1
   const at = (date: string, cents: number, cat = WONEN): Txn => ({ ...txn('Termijn', cents, 'VERHUURDER'), date, ym: date.slice(0, 7), cat })
   const state = (txns: Txn[]): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
+    status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [], rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
     notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],

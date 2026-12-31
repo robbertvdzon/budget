@@ -119,7 +119,7 @@ describe('vaste inkomsten en het budget ernaast', () => {
     ({ id, categoryId, name: `Post ${id}`, description: '', type, level: '', payment: '', every: 1, times: 0, start: '', end: '', sort: id, householdAmount: null, householdAt: null, saveCheck: false, saveNote: '' })
   let rev = 5000
   const state = (txns: Txn[], posts: Post[] = [post(1, 1, 'O'), post(2, 2, 'O')], notFixed: NotFixed[] = []): State => ({
-    status: 'ready', error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
+    status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [category(1, 'EXPENSE'), category(2, 'INCOME')], rules: [], posts, budgets: [], mixed: new Set(),
     settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,

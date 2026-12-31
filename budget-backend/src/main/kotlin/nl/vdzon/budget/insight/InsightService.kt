@@ -206,11 +206,17 @@ class InsightService(
             sums[key] = (sums[key] ?: BigDecimal.ZERO) + if (income) t.net else t.net.negate()
         }
         fun series(post: Long, from: Int) = months.subList(from, from + 12).map { (sums[post to it] ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP) }
+        // Per kalenderjaar over alles wat er is, voor het langere beeld bij het budgetteren.
+        val yearly = HashMap<Pair<Long, Int>, BigDecimal>()
+        val own = repo.transactions().filter { it.accountId in included && it.postId in ids }
+        own.forEach { t -> yearly.merge(t.postId!! to t.booked.year, if (income) t.net else t.net.negate(), BigDecimal::add) }
+        val years = own.map { it.booked.year }.distinct().sorted()
         val budgets = repo.budgets()
         val (rejected, answers, previous) = history(categoryId)
         return mapOf(
             "period" to period.toString(),
             "months" to mapOf("thisYear" to months.subList(12, 24).map(YearMonth::toString), "lastYear" to months.subList(0, 12).map(YearMonth::toString)),
+            "firstBooking" to repo.transactions().filter { it.accountId in included }.minOfOrNull { it.booked }?.toString(),
             "category" to mapOf("name" to category.name, "description" to category.description, "kind" to category.kind),
             "household" to household(),
             "netIncomePerYear" to netIncome(period),
@@ -221,6 +227,7 @@ class InsightService(
                     "level" to p.level, "every" to p.every, "timesPerYear" to p.times,
                     "wantToSave" to p.saveCheck, "saveNote" to p.saveNote,
                     "thisYear" to series(p.id, 12), "lastYear" to series(p.id, 0),
+                    "perCalendarYear" to years.associate { it.toString() to (yearly[p.id to it] ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP) },
                     "budgets" to budgets.mapNotNull { b -> b.lines.firstOrNull { it.postId == p.id }?.let { l -> mapOf("budget" to b.name, "months" to l.months) } })
             },
             "budgets" to budgets.map { mapOf("name" to it.name, "year" to it.year, "active" to it.active) },

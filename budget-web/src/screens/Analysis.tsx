@@ -13,7 +13,7 @@ export interface Comparison { group: string; source: string; rows: Row[]; text: 
 interface Idea { id: string; title: string; text: string; savingMin: number; savingMax: number; postId: number | null; newYearAmount: number | null }
 interface Advice { postId: number; title: string; text: string; newYearAmount: number; savingPerYear: number }
 interface Question { id: string; text: string }
-interface Content { summary: string; points: Point[]; budgetText: string; comparison: Comparison | null; postAdvice?: Advice[]; ideas: Idea[]; questions: Question[] }
+interface Content { summary: string; points: Point[]; budgetText: string; monthText?: string; comparison: Comparison | null; postAdvice?: Advice[]; ideas: Idea[]; questions: Question[] }
 type Decision = { state?: 'rejected' | 'applied'; budgets?: number[]; answer?: string }
 interface Analysis {
   id: number
@@ -276,8 +276,8 @@ function Report({ s, category, analysis, content, household, sample, others, onP
       <div className="an-head">
         <div className="an-spark" aria-hidden><Sparkle /></div>
         <div className="an-head-text">
-          <h2 className="an-title">{category ? 'Analyse' : 'Analyse van het geheel'} van {monthName(analysis.period)}</h2>
-          <small>Gemaakt op {dateText(analysis.requestedAt)} · keek naar {category ? `${monthShort(from)} ${from.slice(0, 4)} t/m ${monthName(analysis.period)}` : 'alle jaren'}, je budgetten en je toelichting</small>
+          <h2 className="an-title">{category ? 'Analyse' : 'Analyse van het geheel'} t/m {monthName(analysis.period)}</h2>
+          <small>Gemaakt op {dateText(analysis.requestedAt)} · keek naar alle jaren (per maand vanaf {monthShort(from)} {from.slice(0, 4)}), je budgetten en je toelichting</small>
         </div>
         {others.length > 1 && (
           <select className="ct-year" aria-label="Andere analyse" value={analysis.id} onChange={(e) => onPick(Number(e.target.value))}>
@@ -303,6 +303,13 @@ function Report({ s, category, analysis, content, household, sample, others, onP
               </div>
             ))}
           </div>
+        </>
+      )}
+
+      {content.monthText && (
+        <>
+          <div className="an-sec">Wat gebeurde er in {monthName(analysis.period).toLowerCase()}</div>
+          <p className="an-note-text">{content.monthText}</p>
         </>
       )}
 

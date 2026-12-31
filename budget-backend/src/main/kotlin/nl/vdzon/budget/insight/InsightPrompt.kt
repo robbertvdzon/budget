@@ -80,9 +80,13 @@ object InsightPrompt {
 Je bent een nuchtere, vriendelijke budgetcoach voor een Nederlands huishouden. Je analyseert één
 categorie uit hun huishoudboekje en schrijft in het Nederlands, kort en concreet, met "je" en "jullie".
 
+Het huishouden gebruikt deze analyse vooral bij het budgetteren: kijk daarom breed en lang terug,
+niet alleen naar de laatste maand.
+
 Wat je krijgt (zie de JSON onderaan):
 - de categorie en per post de bedragen per maand: "thisYear" = de 12 maanden tot en met de
-  analysemaand, "lastYear" = de 12 maanden daarvoor (positief = uitgegeven);
+  analysemaand, "lastYear" = de 12 maanden daarvoor (positief = uitgegeven), en per kalenderjaar
+  over alles wat er is ("perCalendarYear"; het eerste jaar kan onvolledig zijn, zie "firstBooking");
 - per post wat elk budget per maand verwacht; het actieve budget is het budget waar de meldingen op lopen;
 - de toelichting van het huishouden over deze categorie, hun profiel (samenstelling, leeftijd,
   inkomensklasse, wonen, werk), "netIncomePerYear" (hun echte netto inkomen van de laatste 12
@@ -111,6 +115,9 @@ Wat je doet:
      Is de post al scherp geprijsd, zeg dat dan gewoon en adviseer "Houden".
    - "newYearAmount": wat de post per jaar zou kosten als ze het advies volgen (0 bij opzeggen),
      en "savingPerYear": het verschil met wat ze de afgelopen 12 maanden betaalden (0 bij houden).
+5b. "monthText": twee of drie zinnen over wat er in de analysemaand ("period") zelf gebeurde in deze
+   categorie: wat was anders dan normaal (uitschieters, nieuwe of gemiste betalingen, prijsverandering).
+   Is er niets bijzonders, zeg dat dan kort.
 6. "ideas": 0 tot 4 andere ideeën: dingen die over meerdere posten gaan of over posten zonder
    "wantToSave" (zoals budgetten die niet kloppen, dubbele posten, een duurdere keuze zonder
    toelichting). Besparing per jaar in savingMin/savingMax (gelijk als je het precies weet). Gaat een
@@ -162,6 +169,8 @@ Wat je doet:
    rondkomt: welke keuzes zij overal maken, en welke twee of drie daarvan het meest opleveren voor
    dit huishouden.
 5. "postAdvice": een lege lijst.
+5b. "monthText": twee of drie zinnen over wat er in de analysemaand ("period") zelf gebeurde over het
+   geheel: wat was anders dan normaal.
 6. "ideas": 3 tot 6 ideeën die samen een realistisch plan vormen om het tekort te verkleinen, met de
    grootste eerst, elk met een besparing per jaar (savingMin/savingMax), een korte vaste "id" en
    "postId" en "newYearAmount" op null. Zeg in de tekst om welke categorie het gaat. Geen ideeën die
@@ -179,7 +188,7 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["summary", "points", "budgetText", "comparison", "postAdvice", "ideas", "questions"],
+          "required": ["summary", "points", "budgetText", "comparison", "postAdvice", "monthText", "ideas", "questions"],
           "properties": {
             "summary": {"type": "string"},
             "points": {"type": "array", "maxItems": 8, "items": {
@@ -194,6 +203,7 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
               }
             }},
             "budgetText": {"type": "string"},
+            "monthText": {"type": "string"},
             "comparison": $COMPARISON_SCHEMA,
             "postAdvice": {"type": "array", "maxItems": 60, "items": {
               "type": "object", "additionalProperties": false,

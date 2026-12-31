@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { categoryMap, clearToast, pickable, undo, useStore, type Category, type State } from './store'
+import { categoryMap, clearToast, pickable, setCountGifts, undo, useStore, type Category, type State } from './store'
 import { euro } from './format'
 
 // ---------------------------------------------------------------- navigatie (hash-router)
@@ -124,6 +124,25 @@ export function CategoryBadge({ category, size = 36 }: { category: Category | un
     <span className={`badge${category ? '' : ' badge-none'}`} style={{ width: size, height: size, fontSize: size * 0.5, background: category ? `${category.color}26` : undefined }} aria-hidden="true">
       {category?.icon || '?'}
     </span>
+  )
+}
+
+/**
+ * Schakelaar of giften meetellen als inkomen. Dezelfde keuze geldt overal; hij staat er alleen als er
+ * giften zijn (in [categoryId], als die is meegegeven), met een link naar die boekingen.
+ */
+export function GiftSwitch({ s, categoryId }: { s: State; categoryId?: number }) {
+  const gifts = s.txns.filter((t) => t.gift > 0 && (categoryId === undefined || t.cat === categoryId))
+  if (gifts.length === 0) return null
+  const total = gifts.reduce((sum, t) => sum + t.gift, 0)
+  return (
+    <div className="gift-switch">
+      <label>
+        <input type="checkbox" className="switch" checked={s.countGifts} onChange={(event) => setCountGifts(event.target.checked)} />
+        <span>Giften meetellen</span>
+      </label>
+      <a className="link small" href={`#/betalingen?c=gift`}>{gifts.length === 1 ? '1 gift' : `${gifts.length} giften`}, {euro(total)}</a>
+    </div>
   )
 }
 
