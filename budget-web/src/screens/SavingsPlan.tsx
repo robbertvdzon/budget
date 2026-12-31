@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { categoryMap, lineOf, saveLines, setSaving, showToast, type Budget, type Post, type State } from '../store'
 import { spread } from '../fill'
-import { euro } from '../format'
+import { euro, parseSignedEuro } from '../format'
+import { Amount } from './BudgetFill'
 import { setLook, useLook } from '../outlook'
 import { Icon } from '../ui'
 import { savedPerYear } from './Choices'
@@ -114,6 +115,13 @@ export function SavingsPlan({ s }: { s: State }) {
   const per = look.per === 'Y' ? 'per jaar' : 'per maand'
   const money = (c: number | null) => (c === null ? '–' : euro(c * factor))
   const budgets = [...s.budgets].sort((a, b) => Number(a.active) - Number(b.active))
+  const cols = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const toggle = (key: string) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n })
+  const real = useMemo(() => lastYearOf(s, categoryMap(s), s.posts.filter((p) => p.saveCheck)), [s.rev])
+  const nowOf = (p: Post) => Math.round((real.get(p.id) ?? 0) / 12)
+  // Wat een budget voor deze posten reserveert, per maand in centen.
+  const budgetOf = (b: Budget, posts: Post[]) => Math.round(posts.reduce((a, p) => a + (lineOf(s, b, p.id) ?? []).reduce((x, v) => x + v, 0), 0) / 12)
   const [target, setTarget] = useState<number | ''>(budgets.find((b) => !b.active)?.id ?? budgets[0]?.id ?? '')
 
   const start = async () => {
@@ -188,47 +196,72 @@ export function SavingsPlan({ s }: { s: State }) {
 
       {rows.length > 0 && (
         <div className="card plan-card">
+          <div className="plan-scroll">
           <table className="plan-table">
             <thead>
               <tr>
-                <th>Post · waarvoor gebruiken jullie het</th>
+                <th>Post</th>
                 <th className="num">Nu<small>{per}</small></th>
                 <th className="num">Redelijk</th>
-                <th className="num">Uiterst</th>
+                <th className="num plan-wide">Uiterst</th>
+                {cols.map((b) => <th key={b.id} className={`num plan-budget${b.active ? '' : ' plan-wide'}`} title={b.name}>{b.active ? '★ ' : ''}{b.name}</th>)}
               </tr>
             </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.key} className={r.item?.keep ? 'is-keep' : ''}>
-                  <td>
-                    <div className="plan-name">
-                      <b>{r.label}</b>
-                      {r.item && <span className={`an-tag plan-effort is-${r.item.effort}`}>moeite: {r.item.effort}</span>}
-                      {r.item?.keep && <span className="an-tag">houden</span>}
-                    </div>
-                    {r.posts.map((p) => <PostPurpose key={p.id} post={p} showName={r.posts.length > 1} />)}
-                    {r.item && !r.item.keep && (
-                      <ul className="plan-advice">
-                        <li><b>Redelijk:</b> {r.item.reasonableText}</li>
-                        <li><b>Uiterst:</b> {r.item.extremeText}</li>
-                      </ul>
-                    )}
-                  </td>
-                  <td className="num">{money(r.now)}</td>
-                  <td className="num">{money(r.reasonable)}</td>
-                  <td className="num">{money(r.extreme)}</td>
-                </tr>
-              ))}
-            </tbody>
+            {rows.map((r) => {
+              const isOpen = open.has(r.key)
+              const bundle = r.posts.length > 1
+              return (
+                <tbody key={r.key} className={`${r.item?.keep ? 'is-keep' : ''}${isOpen ? ' is-open' : ''}`}>
+                  <tr className="plan-row">
+                    <td>
+                      <button className="plan-toggle" aria-expanded={isOpen} onClick={() => toggle(r.key)}>
+                        <Icon name={isOpen ? 'down' : 'right'} size={14} />
+                        <b>{r.label}</b>
+                        {r.item && <span className={`an-tag plan-effort is-${r.item.effort}`}>{r.item.effort}</span>}
+                        {r.item?.keep && <span className="an-tag">houden</span>}
+                      </button>
+                    </td>
+                    <td className="num">{money(r.now)}</td>
+                    <td className="num">{money(r.reasonable)}</td>
+                    <td className="num plan-wide">{money(r.extreme)}</td>
+                    {cols.map((b) => <td key={b.id} className={`num plan-budget${b.active ? '' : ' plan-wide'}`}>{money(budgetOf(b, r.posts))}</td>)}
+                  </tr>
+                  {bundle && r.posts.map((p) => (
+                    <tr key={p.id} className="plan-subrow">
+                      <td><span className="plan-sub">{p.name}</span></td>
+                      <td className="num">{money(nowOf(p))}</td>
+                      <td className="num" />
+                      <td className="num plan-wide" />
+                      {cols.map((b) => <td key={b.id} className={`num plan-budget${b.active ? '' : ' plan-wide'}`}>{money(budgetOf(b, [p]))}</td>)}
+                    </tr>
+                  ))}
+                  {isOpen && (
+                    <tr className="plan-detail">
+                      <td colSpan={4 + cols.length}>
+                        {r.item && !r.item.keep && (
+                          <ul className="plan-advice">
+                            <li><b>Redelijk ({money(r.reasonable)}):</b> {r.item.reasonableText}</li>
+                            <li><b>Uiterst ({money(r.extreme)}):</b> {r.item.extremeText}</li>
+                          </ul>
+                        )}
+                        {r.posts.map((p) => <PostEdit key={p.id} s={s} post={p} budgets={cols} factor={factor} per={per} />)}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              )
+            })}
             <tfoot>
               <tr>
                 <td>Samen</td>
                 <td className="num">{money(totals.now)}</td>
                 <td className="num is-good">{done ? money(totals.now - totals.reasonable) : '–'}</td>
-                <td className="num is-good">{done ? money(totals.now - totals.extreme) : '–'}</td>
+                <td className="num is-good plan-wide">{done ? money(totals.now - totals.extreme) : '–'}</td>
+                {cols.map((b) => <td key={b.id} className={`num plan-budget${b.active ? '' : ' plan-wide'}`}>{money(budgetOf(b, rows.flatMap((r) => r.posts)))}</td>)}
               </tr>
             </tfoot>
           </table>
+          </div>
           {done && budgets.length > 0 && (
             <div className="plan-apply">
               <label>Zet in
@@ -278,17 +311,40 @@ function applyRow(s: State, budget: Budget, row: PlanRow, level: 'reasonable' | 
   })
 }
 
-/** Per post: waarvoor jullie hem gebruiken (voor de AI). */
-function PostPurpose({ post, showName }: { post: Post; showName: boolean }) {
+/** Opengeklapt per post: waarvoor jullie hem gebruiken (voor de AI) en de bedragen in elk budget. */
+function PostEdit({ s, post, budgets, factor, per }: { s: State; post: Post; budgets: Budget[]; factor: number; per: string }) {
   const [note, setNote] = useState(post.saveNote)
   useEffect(() => setNote(post.saveNote), [post.saveNote])
+  const yearOf = (b: Budget) => (lineOf(s, b, post.id) ?? []).reduce((a, v) => a + v, 0)
+  const change = (b: Budget, text: string) => {
+    const euros = parseSignedEuro(text)
+    if (euros === null) return
+    const year = factor === 1 ? euros * 12 : euros
+    void saveLines([{ budgetId: b.id, postId: post.id, months: spread(lineOf(s, b, post.id), year) }],
+      `${post.name} in ${b.name}: ${euro(Math.round(euros * 100))} ${per}.`)
+  }
   return (
-    <div className="plan-purpose">
-      {showName && <span className="plan-sub">{post.name}</span>}
+    <div className="plan-edit">
+      <div className="plan-edit-head">
+        <a href={`#/post/${post.id}`}><b>{post.name}</b></a>
+        <button className="link" disabled={s.busy > 0} onClick={() => setSaving(post, false, post.saveNote)}>Van de lijst</button>
+      </div>
       <input className="sv-note" value={note} maxLength={300} placeholder="Waarvoor gebruiken jullie het?" aria-label={`Waarvoor ${post.name}`}
         onChange={(e) => setNote(e.target.value)}
         onBlur={() => note.trim() !== post.saveNote && setSaving(post, true, note, 'Uitleg bewaard.')}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+      <div className="plan-edit-budgets">
+        {budgets.map((b) => {
+          const v = yearOf(b) / (factor === 1 ? 12 : 1)
+          return (
+            <label key={b.id}>
+              <span>{b.active ? '★ ' : ''}{b.name} <small>{per}</small></span>
+              <Amount className="sv-amount" value={v ? String(Math.round(v / 100)) : ''} placeholder="–"
+                label={`${post.name} in ${b.name}, ${per}`} onCommit={(text) => change(b, text)} />
+            </label>
+          )
+        })}
+      </div>
     </div>
   )
 }

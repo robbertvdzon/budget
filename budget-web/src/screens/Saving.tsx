@@ -1,9 +1,7 @@
-import { useMemo, useState } from 'react'
-import { active, categoryMap, lineOf, saveLines, setSaving, useStore, type Budget, type Category, type Post, type State } from '../store'
-import { spread } from '../fill'
-import { addMonths, euro, parseSignedEuro, plural, today } from '../format'
-import { CategoryBadge, Empty, Icon, PageHeader } from '../ui'
-import { Amount } from './BudgetFill'
+import { useState } from 'react'
+import { active, setSaving, useStore, type Category, type Post, type State } from '../store'
+import { addMonths, today } from '../format'
+import { Empty, Icon, PageHeader } from '../ui'
 import { ChoicesSection } from './Choices'
 import { SavingsPlan, SavingsReport } from './SavingsPlan'
 
@@ -61,26 +59,12 @@ export function SavingChip({ post, busy }: { post: Post; busy: boolean }) {
 }
 
 /**
- * Alle posten waarvan je wilt uitzoeken of er op te besparen valt, per categorie. Per post wat hij
- * het afgelopen jaar kostte en wat elk budget verwacht; die bedragen kun je hier meteen aanpassen.
+ * Alle posten waarvan je wilt uitzoeken of er op te besparen valt, per categorie. Bovenaan het plan,
+ * met per post wat hij kost, wat de AI adviseert en wat elk budget verwacht (open een post om dat aan te passen).
  */
 export function SavingsPage() {
   const s = useStore()
-  const categories = categoryMap(s)
   const marked = s.posts.filter((p) => p.saveCheck)
-  const real = useMemo(() => lastYearOf(s, categories, marked), [s.rev, marked.length])
-  const budgets = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
-  const groups = s.categories.map((c) => ({ category: c, posts: marked.filter((p) => p.categoryId === c.id) })).filter((g) => g.posts.length > 0)
-  const yearOf = (b: Budget, p: Post) => (lineOf(s, b, p.id) ?? []).reduce((a, v) => a + v, 0)
-  const total = (pick: (p: Post) => number) => marked.reduce((a, p) => a + pick(p), 0)
-  const main = budgets.find((b) => b.active)
-
-  const change = (b: Budget, p: Post, text: string) => {
-    const euros = parseSignedEuro(text)
-    if (euros === null) return
-    saveLines([{ budgetId: b.id, postId: p.id, months: spread(lineOf(s, b, p.id), euros) }], `${p.name} in ${b.name}: ${euro(Math.round(euros * 100))} per jaar.`)
-  }
-
   return (
     <div className="page page-wide page-saving">
       <div className="no-print">
@@ -89,71 +73,9 @@ export function SavingsPage() {
         Posten waarvan je wilt uitzoeken of er op te besparen valt. Zet een post erop met het vinkje op de pagina van de post, of
         met <b>Bezuinigen?</b> in Budgetten invullen. Schrijf per post waarvoor jullie hem gebruiken; de AI maakt er een plan van.
       </p>
-      {groups.length > 0 && <SavingsPlan s={s} />}
-      {groups.length > 0 && <h2 className="section-title">Budgetten per post <small className="muted">per jaar, hier aan te passen</small></h2>}
-      {groups.length === 0 ? (
+      {marked.length > 0 && <SavingsPlan s={s} />}
+      {marked.length === 0 && (
         <Empty icon="✂️" title="Nog geen posten op de lijst">Open een post, zoals een mobiel abonnement, en zet het vinkje “Kijken of ik hierop kan besparen” aan.</Empty>
-      ) : (
-        <div className="card sv-card">
-          <div className="sv-scroll">
-            <table className="sv-table">
-              <thead>
-                <tr>
-                  <th>Post</th>
-                  <th className="num">12 mnd echt</th>
-                  {budgets.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}
-                  <th />
-                </tr>
-              </thead>
-              {groups.map((g) => (
-                <tbody key={g.category.id}>
-                  <tr className="sv-group"><td colSpan={budgets.length + 3}><a href={`#/categorie/${g.category.id}?v=posten`}><CategoryBadge category={g.category} size={22} /> {g.category.name}</a></td></tr>
-                  {g.posts.map((p) => (
-                    <tr key={p.id}>
-                      <td className="sv-post">
-                        <a href={`#/post/${p.id}`}>{p.type === 'O' ? `${g.category.name}: overig` : p.name}</a>
-                      </td>
-                      <td className="num">{euro(real.get(p.id) ?? 0)}</td>
-                      {budgets.map((b) => {
-                        const v = yearOf(b, p)
-                        const lower = main && !b.active && v < yearOf(main, p) - 50
-                        return (
-                          <td key={b.id} className="num">
-                            <Amount className={`sv-amount${lower ? ' is-lower' : ''}`} value={v ? String(Math.round(v / 100)) : ''} placeholder="–"
-                              label={`${p.name} in ${b.name}, per jaar`} onCommit={(text) => change(b, p, text)} />
-                          </td>
-                        )
-                      })}
-                      <td className="sv-off">
-                        <button className="icon-button" aria-label={`${p.name} van de lijst halen`} title="Van de lijst" disabled={s.busy > 0}
-                          onClick={() => setSaving(p, false, p.saveNote)}><Icon name="x" size={16} /></button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              ))}
-              <tfoot>
-                <tr>
-                  <td>Samen · {plural(marked.length, 'post', 'posten')}</td>
-                  <td className="num">{euro(total((p) => real.get(p.id) ?? 0))}</td>
-                  {budgets.map((b) => <td key={b.id} className="num">{euro(total((p) => yearOf(b, p)))}</td>)}
-                  <td />
-                </tr>
-                {main && budgets.length > 1 && (
-                  <tr className="sv-diff">
-                    <td>Scheelt met ★ {main.name}</td>
-                    <td />
-                    {budgets.map((b) => {
-                      const d = total((p) => yearOf(main, p)) - total((p) => yearOf(b, p))
-                      return <td key={b.id} className="num">{b.active ? '' : d > 0 ? `− ${euro(d)}` : d < 0 ? `+ ${euro(-d)}` : '–'}</td>
-                    })}
-                    <td />
-                  </tr>
-                )}
-              </tfoot>
-            </table>
-          </div>
-        </div>
       )}
       <ChoicesSection s={s} />
       </div>
