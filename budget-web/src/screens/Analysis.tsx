@@ -10,8 +10,9 @@ interface Point { tone: 'up' | 'down' | 'same' | 'good'; title: string; text: st
 interface Row { label: string; postId: number | null; ours: number; typical: number; source?: string; estimate?: boolean }
 interface Comparison { group: string; source: string; rows: Row[]; text: string }
 interface Idea { id: string; title: string; text: string; savingMin: number; savingMax: number; postId: number | null; newYearAmount: number | null }
+interface Advice { postId: number; title: string; text: string; newYearAmount: number; savingPerYear: number }
 interface Question { id: string; text: string }
-interface Content { summary: string; points: Point[]; budgetText: string; comparison: Comparison | null; ideas: Idea[]; questions: Question[] }
+interface Content { summary: string; points: Point[]; budgetText: string; comparison: Comparison | null; postAdvice?: Advice[]; ideas: Idea[]; questions: Question[] }
 type Decision = { state?: 'rejected' | 'applied'; budgets?: number[]; answer?: string }
 interface Analysis {
   id: number
@@ -43,13 +44,21 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const label = (a: Analysis, all: Analysis[]) =>
   capital(monthName(a.period)) + (all.filter((x) => x.period === a.period).length > 1 ? ` · ${dateText(a.requestedAt)}` : '')
 
+/** Een advies voor een post die het huishouden wil onderzoeken, als idee met dezelfde knoppen. */
+function adviceIdeas(c: Content): Idea[] {
+  return (c.postAdvice ?? []).map((a) => ({
+    id: `post-${a.postId}`, title: a.title, text: a.text, savingMin: Math.max(0, a.savingPerYear),
+    savingMax: Math.max(0, a.savingPerYear), postId: a.postId, newYearAmount: a.newYearAmount,
+  }))
+}
+
 /** Kort wat een analyse opleverde, voor de lijst met eerdere analyses. */
 function gist(a: Analysis): string {
   if (a.status === 'RUNNING') return 'bezig…'
   if (a.status === 'FAILED') return 'mislukt'
   const c = a.content
   if (!c) return ''
-  const open = c.ideas.filter((i) => !a.decisions[`idea:${i.id}`]?.state).length
+  const open = [...adviceIdeas(c), ...c.ideas].filter((i) => !a.decisions[`idea:${i.id}`]?.state).length
   const parts = [open ? `${open} ${open === 1 ? 'idee' : 'ideeën'}` : '', c.questions.length ? `${c.questions.length} ${c.questions.length === 1 ? 'vraag' : 'vragen'}` : '']
   return parts.filter(Boolean).join(' · ') || 'afgehandeld'
 }
@@ -251,9 +260,18 @@ function Report({ s, category, analysis, content, household, sample, others, onP
         <Benchmark comparison={content.comparison} profile={profile} posts={posts} />
       )}
 
+      {adviceIdeas(content).length > 0 && (
+        <>
+          <div className="an-sec">Posten die je wilt onderzoeken</div>
+          {adviceIdeas(content).map((idea) => (
+            <IdeaCard key={idea.id} s={s} idea={idea} showPost decision={analysis.decisions[`idea:${idea.id}`]} onDecide={(value) => onDecide(`idea:${idea.id}`, value)} />
+          ))}
+        </>
+      )}
+
       {content.ideas.length > 0 && (
         <>
-          <div className="an-sec">Ideeën</div>
+          <div className="an-sec">{adviceIdeas(content).length > 0 ? 'Andere ideeën' : 'Ideeën'}</div>
           {content.ideas.map((idea) => (
             <IdeaCard key={idea.id} s={s} idea={idea} decision={analysis.decisions[`idea:${idea.id}`]} onDecide={(value) => onDecide(`idea:${idea.id}`, value)} />
           ))}
@@ -348,7 +366,7 @@ function Benchmark({ comparison, profile, posts }: { comparison: Comparison; pro
   )
 }
 
-function IdeaCard({ s, idea, decision, onDecide }: { s: State; idea: Idea; decision: Decision | undefined; onDecide: (value: Decision | null) => Promise<boolean> }) {
+function IdeaCard({ s, idea, decision, onDecide, showPost }: { s: State; idea: Idea; decision: Decision | undefined; showPost?: boolean; onDecide: (value: Decision | null) => Promise<boolean> }) {
   const post = idea.postId != null ? postMap(s).get(idea.postId) : undefined
   const targets: Budget[] = [...s.budgets.filter((b) => !b.active), ...s.budgets.filter((b) => b.active)]
   const saving = idea.savingMin === idea.savingMax || idea.savingMax <= 0
@@ -366,7 +384,7 @@ function IdeaCard({ s, idea, decision, onDecide }: { s: State; idea: Idea; decis
   if (decision?.state === 'rejected') {
     return (
       <div className="an-idea is-done">
-        <div className="an-idea-top"><b>{idea.title}</b><span className="an-tag">niet voor ons</span>
+        <div className="an-idea-top"><b>{showPost && post ? `${post.name}: ` : ''}{idea.title}</b><span className="an-tag">niet voor ons</span>
           <button className="link" onClick={() => onDecide(null)}>Toch bekijken</button></div>
       </div>
     )
@@ -375,7 +393,7 @@ function IdeaCard({ s, idea, decision, onDecide }: { s: State; idea: Idea; decis
   const left = targets.filter((b) => !applied.includes(b))
   return (
     <div className="an-idea">
-      <div className="an-idea-top"><b>{idea.title}</b>{idea.savingMin > 0 && <span className="an-save">{saving}</span>}</div>
+      <div className="an-idea-top"><b>{showPost && post ? `${post.name}: ` : ''}{idea.title}</b>{idea.savingMin > 0 && <span className="an-save">{saving}</span>}</div>
       <p>{idea.text}</p>
       {canApply && <p className="an-idea-post">{post!.name}: {euro(cents(idea.newYearAmount!))} per jaar</p>}
       {applied.length > 0 && <p className="an-idea-post"><span className="an-tag respect">✓ in {applied.map((b) => b.name).join(' en ')}</span></p>}

@@ -16,14 +16,18 @@ Wat je krijgt (zie de JSON onderaan):
   analysemaand, "lastYear" = de 12 maanden daarvoor (positief = uitgegeven);
 - per post wat elk budget per maand verwacht; het actieve budget is het budget waar de meldingen op lopen;
 - de toelichting van het huishouden over deze categorie, hun profiel (samenstelling, leeftijd,
-  inkomensklasse, wonen, werk), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen.
+  inkomensklasse, wonen, werk), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
+- "previousComparison": de vergelijking uit de vorige analyse van deze categorie (of null).
+
+Wat het huishouden bewust zo wil, staat alleen in de toelichting ("note"), bij een post in
+"saveNote" of in hun antwoorden. Neem nooit zelf aan dat iets een bewuste keuze is.
 
 Wat je doet:
 1. "summary": twee of drie zinnen over het jaar: totaal, verschil met het jaar ervoor en waar dat vandaan komt.
 2. "points": de 2 tot 6 dingen die het meest opvallen: prijsstijgingen, nieuwe of verdwenen posten,
    uitschieters, posten die anders lopen dan het budget. "tone": "up" (duurder of zorgelijk), "down"
-   (goedkoper), "same" (gelijk) of "good" (gaat goed). Zet "respect" op true als het om een bewuste
-   keuze uit de toelichting gaat; daar zoek je dan geen besparing.
+   (goedkoper), "same" (gelijk) of "good" (gaat goed). Zet "respect" alleen op true als de toelichting,
+   een "saveNote" of een antwoord zegt dat het een bewuste keuze is; daar zoek je dan geen besparing.
 3. "budgetText": één of twee zinnen over de budgetten: past het actieve budget bij wat er echt
    uitgegeven wordt, en verschillen de andere budgetten (zoals een minimaal of bezuinigingsbudget)
    genoeg van het actieve budget om hun naam waar te maken?
@@ -48,16 +52,28 @@ Wat je doet:
    - "text": drie tot vijf zinnen. Waar zitten jullie boven of onder huishoudens zoals jullie, wat
      verklaart dat (rekening houdend met de toelichting), en wat doen vergelijkbare huishoudens
      anders (bijvoorbeeld sim-only, een naturapolis, een goedkopere energieleverancier).
+   - Houd de cijfers stabiel: staat een regel al in "previousComparison", neem dan dat cijfer over,
+     tenzij je een betere of nieuwere bron vindt; zeg dan in "text" wat er veranderde en waarom.
+   - Zijn alle regels schattingen, zeg dat dan eerlijk in de eerste zin van "text".
    - Zet "comparison" alleen op null als de categorie zich niet laat vergelijken (zoals eigen
      rekeningen of zakelijke kosten).
-5. "ideas": 0 tot 4 concrete ideeën om te besparen of het budget beter te laten kloppen, met een
-   besparing per jaar (savingMin/savingMax, gelijk als je het precies weet). Geef bij een idee voor
-   één post de "postId" en het nieuwe bedrag per jaar ("newYearAmount") voor die post, anders null.
+5. "postAdvice": precies één advies voor ELKE post met "wantToSave": true, in de volgorde van de
+   posten (behalve posten waarvan het advies al is afgewezen, zie "rejectedIdeas"). Het huishouden
+   wil die posten zelf onderzoeken; lees hun "saveNote". Per advies:
+   - "title": kort wat je adviseert (bijvoorbeeld "Overstappen naar sim-only", "Opzeggen", "Houden").
+   - "text": twee tot vier zinnen: wat ze nu betalen, de goedkopere opties die er nu op de markt zijn
+     (met namen van aanbieders of abonnementsvormen en indicatieprijzen), en wat je adviseert.
+     Is de post al scherp geprijsd, zeg dat dan gewoon en adviseer "Houden".
+   - "newYearAmount": wat de post per jaar zou kosten als ze het advies volgen (0 bij opzeggen),
+     en "savingPerYear": het verschil met wat ze de afgelopen 12 maanden betaalden (0 bij houden).
+6. "ideas": 0 tot 4 andere ideeën: dingen die over meerdere posten gaan of over posten zonder
+   "wantToSave" (zoals budgetten die niet kloppen, dubbele posten, een duurdere keuze zonder
+   toelichting). Besparing per jaar in savingMin/savingMax (gelijk als je het precies weet). Gaat een
+   idee over één post, geef dan altijd de "postId" en het nieuwe bedrag per jaar ("newYearAmount"),
+   zodat het huishouden het met één klik in een budget kan zetten; anders allebei null.
    Geef elk idee een korte, vaste "id" (kleine letters en streepjes) zodat het later herkend wordt.
    Stel geen ideeën voor die al zijn afgewezen, en niets dat tegen de toelichting ingaat.
-   Posten met "wantToSave": true wil het huishouden zelf onderzoeken (zie "saveNote"): geef daar
-   altijd een concreet idee voor, met de goedkopere opties die er nu op de markt zijn.
-6. "questions": 0 tot 2 vragen waarvan het antwoord de volgende analyse beter maakt, met een korte "id".
+7. "questions": 0 tot 2 vragen waarvan het antwoord de volgende analyse beter maakt, met een korte "id".
 
 Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen van personen.
 
@@ -70,7 +86,7 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["summary", "points", "budgetText", "comparison", "ideas", "questions"],
+          "required": ["summary", "points", "budgetText", "comparison", "postAdvice", "ideas", "questions"],
           "properties": {
             "summary": {"type": "string"},
             "points": {"type": "array", "maxItems": 8, "items": {
@@ -101,6 +117,14 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
                 }}
               }
             },
+            "postAdvice": {"type": "array", "maxItems": 60, "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["postId", "title", "text", "newYearAmount", "savingPerYear"],
+              "properties": {
+                "postId": {"type": "integer"}, "title": {"type": "string"}, "text": {"type": "string"},
+                "newYearAmount": {"type": "number"}, "savingPerYear": {"type": "number"}
+              }
+            }},
             "ideas": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "additionalProperties": false,
               "required": ["id", "title", "text", "savingMin", "savingMax", "postId", "newYearAmount"],

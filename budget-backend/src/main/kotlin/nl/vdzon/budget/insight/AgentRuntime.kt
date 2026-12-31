@@ -106,6 +106,10 @@ class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
                             "ours" to total(p, "thisYear") / 12, "typical" to total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2),
                             "source" to "proef", "estimate" to (i % 2 == 1)) })
                 },
+            "postAdvice" to posts.filter { it.path("wantToSave").asBoolean() }.map {
+                mapOf("postId" to it.path("id").asLong(), "title" to "Proefadvies: 20% lager", "text" to "Een voorbeeldadvies voor een post die je wilt onderzoeken.",
+                    "newYearAmount" to total(it, "thisYear") * 0.8, "savingPerYear" to total(it, "thisYear") * 0.2)
+            },
             "ideas" to listOfNotNull(biggest?.let {
                 mapOf("id" to "proef-${it.path("id").asLong()}", "title" to "${it.path("name").asText()} 10% lager", "text" to "Een voorbeeldidee om de knoppen te proberen.",
                     "savingMin" to total(it, "thisYear") * 0.1, "savingMax" to total(it, "thisYear") * 0.1, "postId" to it.path("id").asLong(),

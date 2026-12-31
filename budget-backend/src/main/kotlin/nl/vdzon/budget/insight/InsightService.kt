@@ -198,10 +198,13 @@ class InsightService(
         fun series(post: Long, from: Int) = months.subList(from, from + 12).map { (sums[post to it] ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP) }
         val budgets = repo.budgets()
         val decisions = analyses.forCategory(categoryId, 24).filter { it.status == "DONE" }
+        fun rejectedIn(a: Analysis, key: String) = a.decisions.path(key).path("state").asText() == "rejected"
         val rejected = decisions.flatMap { a ->
-            a.content?.path("ideas")?.filter { a.decisions.path("idea:${it.path("id").asText()}").path("state").asText() == "rejected" }
-                ?.map { it.path("title").asText() }.orEmpty()
+            a.content?.path("ideas")?.filter { rejectedIn(a, "idea:${it.path("id").asText()}") }?.map { it.path("title").asText() }.orEmpty() +
+                a.content?.path("postAdvice")?.filter { rejectedIn(a, "idea:post-${it.path("postId").asLong()}") }
+                    ?.map { "Advies voor post ${it.path("postId").asLong()}: ${it.path("title").asText()}" }.orEmpty()
         }.distinct()
+        val previous = decisions.firstOrNull { it.content?.path("comparison")?.isObject == true }?.content?.path("comparison")
         val answers = decisions.flatMap { a ->
             a.content?.path("questions")?.mapNotNull { q ->
                 a.decisions.path("question:${q.path("id").asText()}").path("answer").asText("").takeIf { it.isNotBlank() }
@@ -225,6 +228,7 @@ class InsightService(
             "budgets" to budgets.map { mapOf("name" to it.name, "year" to it.year, "active" to it.active) },
             "rejectedIdeas" to rejected,
             "answers" to answers,
+            "previousComparison" to previous,
         )
     }
 
