@@ -1165,3 +1165,4 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .plan-table th:not(:first-child), .plan-table td.num { width: 66px; }
   .plan-table tr.plan-detail td { padding-left: 6px; }
 }
+.pr-per { margin: 6px 0; }

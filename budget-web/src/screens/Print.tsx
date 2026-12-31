@@ -3,16 +3,16 @@ import { active, lineOf, postsOf, useStore, type Budget, type Category, type Pos
 import { count, euro, euroExact } from '../format'
 import { Icon, PageHeader } from '../ui'
 
-type Parts = { payees: boolean; budgets: boolean; saving: boolean }
+type Parts = { payees: boolean; budgets: boolean; saving: boolean; perMonth: boolean }
 const STORE = 'budget.print'
 
 /** De keuzes van de vorige keer, zodat je niet steeds opnieuw hoeft aan te vinken. */
 function remembered(): { cats: number[] | null; parts: Parts } {
   try {
     const value = JSON.parse(localStorage.getItem(STORE) ?? '{}')
-    return { cats: Array.isArray(value.cats) ? value.cats : null, parts: { payees: true, budgets: true, saving: true, ...value.parts } }
+    return { cats: Array.isArray(value.cats) ? value.cats : null, parts: { payees: true, budgets: true, saving: true, perMonth: false, ...value.parts } }
   } catch {
-    return { cats: null, parts: { payees: true, budgets: true, saving: true } }
+    return { cats: null, parts: { payees: true, budgets: true, saving: true, perMonth: false } }
   }
 }
 
@@ -51,6 +51,11 @@ export function PrintPage() {
     setCats(next)
     save(next, parts)
   }
+  const setPer = (perMonth: boolean) => {
+    const next = { ...parts, perMonth }
+    setParts(next)
+    save(cats, next)
+  }
   const part = (key: keyof Parts) => {
     const next = { ...parts, [key]: !parts[key] }
     setParts(next)
@@ -86,6 +91,10 @@ export function PrintPage() {
               </select>
             </label>
             <label className="pr-check"><input type="checkbox" checked={parts.budgets} onChange={() => part('budgets')} /> De posten in alle budgetten</label>
+            <div className="segmented pr-per" role="group" aria-label="Bedragen per jaar of per maand">
+              <button className={parts.perMonth ? '' : 'is-active'} aria-pressed={!parts.perMonth} onClick={() => setPer(false)}>per jaar</button>
+              <button className={parts.perMonth ? 'is-active' : ''} aria-pressed={parts.perMonth} onClick={() => setPer(true)}>per maand</button>
+            </div>
             <label className="pr-check"><input type="checkbox" checked={parts.saving} onChange={() => part('saving')} /> Per post of hij op de lijst Bezuinigen staat</label>
             <p className="muted small">Elke categorie begint op een nieuwe pagina. Via het printvenster kun je ook een pdf bewaren.</p>
             <p className="small"><a className="link" href="#/meer/bezuinigen">Bezuinigingsplan printen</a> <span className="muted">· op de pagina Bezuinigen, met de AI-analyse en de lijst per post</span></p>
@@ -127,36 +136,42 @@ function PrintCategory({ s, category, year, parts }: { s: State; category: Categ
   const name = (p: Post) => (p.type === 'O' ? 'Overig' : p.name)
   const listed = posts.filter((p) => (byPost.get(p.id) ?? 0) !== 0 || budgets.some((b) => yearOf(b, p) !== 0) || p.saveCheck)
   const marked = posts.filter((p) => p.saveCheck)
+  // Per maand: budgetten door 12; het echte bedrag door het aantal hele maanden van dat jaar (dit jaar: tot nu).
+  const now = new Date()
+  const months = year < now.getFullYear() ? 12 : Math.max(1, now.getMonth() + (now.getMonth() === 11 ? 1 : 0))
+  const real = (c: number) => (parts.perMonth ? Math.round(c / months) : c)
+  const plan = (c: number) => (parts.perMonth ? Math.round(c / 12) : c)
+  const per = parts.perMonth ? ' per maand' : ''
 
   return (
     <section className="pr-cat">
       <h2>{category.icon} {category.name}</h2>
       <p className="pr-sub">
-        {category.kind === 'INCOME' ? 'Ontvangen' : 'Uitgegeven'} in {year}: <b>{euro(total)}</b>
-        {budgets.map((b) => <span key={b.id}> · {b.active ? '★ ' : ''}{b.name}: {euro(posts.reduce((a, p) => a + yearOf(b, p), 0))}</span>)}
+        {category.kind === 'INCOME' ? 'Ontvangen' : 'Uitgegeven'} in {year}: <b>{euro(real(total))}{per}</b>
+        {budgets.map((b) => <span key={b.id}> · {b.active ? '★ ' : ''}{b.name}: {euro(plan(posts.reduce((a, p) => a + yearOf(b, p), 0)))}</span>)}
       </p>
       {category.description && <p className="pr-about">{category.description}</p>}
 
       {parts.budgets && listed.length > 0 && (
         <>
-          <h3>Posten per jaar</h3>
+          <h3>Posten {parts.perMonth ? 'per maand' : 'per jaar'}</h3>
           <table className="pr-table">
             <thead>
-              <tr><th>Post</th><th className="num">Echt {year}</th>{budgets.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}{parts.saving && <th>Bezuinigen</th>}</tr>
+              <tr><th>Post</th><th className="num">Echt {year}{parts.perMonth && months < 12 ? ` (${months} mnd)` : ''}</th>{budgets.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}{parts.saving && <th>Bezuinigen</th>}</tr>
             </thead>
             <tbody>
               {listed.map((p) => (
                 <tr key={p.id}>
                   <td>{name(p)}</td>
-                  <td className="num">{euro(byPost.get(p.id) ?? 0)}</td>
-                  {budgets.map((b) => <td key={b.id} className="num">{yearOf(b, p) ? euro(yearOf(b, p)) : '–'}</td>)}
+                  <td className="num">{euro(real(byPost.get(p.id) ?? 0))}</td>
+                  {budgets.map((b) => <td key={b.id} className="num">{yearOf(b, p) ? euro(plan(yearOf(b, p))) : '–'}</td>)}
                   {parts.saving && <td className="pr-save">{p.saveCheck ? `✂ ja${p.saveNote ? `: ${p.saveNote}` : ''}` : ''}</td>}
                 </tr>
               ))}
             </tbody>
             <tfoot>
-              <tr><td>Samen</td><td className="num">{euro(listed.reduce((a, p) => a + (byPost.get(p.id) ?? 0), 0))}</td>
-                {budgets.map((b) => <td key={b.id} className="num">{euro(listed.reduce((a, p) => a + yearOf(b, p), 0))}</td>)}{parts.saving && <td />}</tr>
+              <tr><td>Samen</td><td className="num">{euro(real(listed.reduce((a, p) => a + (byPost.get(p.id) ?? 0), 0)))}</td>
+                {budgets.map((b) => <td key={b.id} className="num">{euro(plan(listed.reduce((a, p) => a + yearOf(b, p), 0)))}</td>)}{parts.saving && <td />}</tr>
             </tfoot>
           </table>
         </>
@@ -176,13 +191,13 @@ function PrintCategory({ s, category, year, parts }: { s: State; category: Categ
           <h3>Tegenpartijen in {year}</h3>
           {payees.length === 0 ? <p className="pr-about">Geen betalingen in {year}.</p> : (
             <table className="pr-table">
-              <thead><tr><th>Tegenpartij</th><th className="num">Betalingen</th><th className="num">Samen</th><th className="num">Gemiddeld</th></tr></thead>
+              <thead><tr><th>Tegenpartij</th><th className="num">Betalingen</th><th className="num">{parts.perMonth ? 'Per maand' : 'Samen'}</th><th className="num">Per betaling</th></tr></thead>
               <tbody>
                 {payees.map((r, i) => (
-                  <tr key={i}><td>{r.name}</td><td className="num">{count(r.n)}</td><td className="num">{euro(r.cents)}</td><td className="num">{euroExact(Math.round(r.cents / r.n))}</td></tr>
+                  <tr key={i}><td>{r.name}</td><td className="num">{count(r.n)}</td><td className="num">{euro(real(r.cents))}</td><td className="num">{euroExact(Math.round(r.cents / r.n))}</td></tr>
                 ))}
               </tbody>
-              <tfoot><tr><td>Samen</td><td className="num">{count(payees.reduce((a, r) => a + r.n, 0))}</td><td className="num">{euro(total)}</td><td /></tr></tfoot>
+              <tfoot><tr><td>Samen</td><td className="num">{count(payees.reduce((a, r) => a + r.n, 0))}</td><td className="num">{euro(real(total))}</td><td /></tr></tfoot>
             </table>
           )}
         </>
