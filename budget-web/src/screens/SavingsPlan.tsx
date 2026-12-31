@@ -462,19 +462,32 @@ export function SavingsReport({ s }: { s: State }) {
     return map
   }, new Map<number, PlanRow[]>())].sort((a, b) => (order.get(a[0]) ?? 0) - (order.get(b[0]) ?? 0))
     .map(([id, list]) => ({ name: catName.get(id) ?? 'Overig', rows: list }))
-  const sumRow = (label: string, list: PlanRow[], className: string) => {
+  // Budget 2027 (het actieve budget) is de basis: links, en alle besparingen zijn ten opzichte daarvan.
+  const base = cols.find((b) => b.active) ?? cols[0]
+  const others = cols.filter((b) => b !== base)
+  const diff = (d: number) => (d > 0 ? `− ${euro(d)}` : d < 0 ? `+ ${euro(-d)}` : '–')
+  const sumRows = (label: string, list: PlanRow[], className: string) => {
+    const posts = list.flatMap((r) => r.posts)
     const now = list.reduce((a, r) => a + r.now, 0)
-    const withPlan = list.filter((r) => r.reasonable !== null)
-    const red = withPlan.reduce((a, r) => a + (r.reasonable ?? 0), 0) + list.filter((r) => r.reasonable === null).reduce((a, r) => a + r.now, 0)
-    const ext = withPlan.reduce((a, r) => a + (r.extreme ?? 0), 0) + list.filter((r) => r.extreme === null).reduce((a, r) => a + r.now, 0)
+    const b0 = base ? budgetOf(base, posts) : 0
     return (
       <tbody className={className}>
         <tr>
           <td>{label}</td>
+          {base && <td className="num">{euro(b0)}</td>}
           <td className="num">{euro(now)}</td>
-          {cols.map((b) => <td key={b.id} className="num">{euro(budgetOf(b, list.flatMap((r) => r.posts)))}</td>)}
-          <td>{withPlan.length > 0 ? <>Redelijk {euro(red)} · Uiterst {euro(ext)}</> : ''}</td>
+          {others.map((b) => <td key={b.id} className="num">{euro(budgetOf(b, posts))}</td>)}
+          <td />
         </tr>
+        {base && (
+          <tr className="pr-saving">
+            <td>Besparing t.o.v. {base.name}</td>
+            <td className="num" />
+            <td className="num">{diff(b0 - now)}</td>
+            {others.map((b) => <td key={b.id} className="num">{diff(b0 - budgetOf(b, posts))}</td>)}
+            <td />
+          </tr>
+        )}
       </tbody>
     )
   }
@@ -507,7 +520,7 @@ export function SavingsReport({ s }: { s: State }) {
       <h3>Per post <small>(budgetten per maand)</small></h3>
       <table className="pr-table pr-plan">
         <colgroup><col className="pr-c-post" /><col className="pr-c-num" />{cols.map((b) => <col key={b.id} className="pr-c-num" />)}<col /></colgroup>
-        <thead><tr><th>Post</th><th className="num">Nu</th>{cols.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}<th>Hoe</th></tr></thead>
+        <thead><tr><th>Post</th>{base && <th className="num">★ {base.name}</th>}<th className="num">Nu</th>{others.map((b) => <th key={b.id} className="num">{b.name}</th>)}<th>Hoe</th></tr></thead>
         {groups.map((g) => (
           <Fragment key={g.name}>
             <tbody className="pr-cat-head"><tr><td colSpan={3 + cols.length}>{g.name}</td></tr></tbody>
@@ -515,8 +528,9 @@ export function SavingsReport({ s }: { s: State }) {
           <tbody key={r.key}>
             <tr>
               <td><b>{r.label}</b></td>
+              {base && <td className="num">{m(budgetOf(base, r.posts))}</td>}
               <td className="num">{m(r.now)}</td>
-              {cols.map((b) => <td key={b.id} className="num">{m(budgetOf(b, r.posts))}</td>)}
+              {others.map((b) => <td key={b.id} className="num">{m(budgetOf(b, r.posts))}</td>)}
               <td rowSpan={r.posts.length > 1 ? r.posts.length + 1 : 1} className="pr-how">
                 {r.item ? (r.item.keep ? 'Houden.' : (
                   <>
@@ -529,27 +543,17 @@ export function SavingsReport({ s }: { s: State }) {
             {r.posts.length > 1 && r.posts.map((p) => (
               <tr key={p.id} className="pr-sub-row">
                 <td>{p.name}</td>
+                {base && <td className="num">{m(budgetOf(base, [p]))}</td>}
                 <td className="num">{m(Math.round((real.get(p.id) ?? 0) / 12))}</td>
-                {cols.map((b) => <td key={b.id} className="num">{m(budgetOf(b, [p]))}</td>)}
+                {others.map((b) => <td key={b.id} className="num">{m(budgetOf(b, [p]))}</td>)}
               </tr>
             ))}
           </tbody>
         ))}
-            {sumRow(`Samen ${g.name}`, g.rows, 'pr-subtotal')}
+            {sumRows(`Samen ${g.name}`, g.rows, 'pr-subtotal')}
           </Fragment>
         ))}
-        {groups.length > 1 && sumRow('Totaal', rows, 'pr-total')}
-        <tbody className="pr-saving">
-          <tr>
-            <td>Besparing per maand</td>
-            <td className="num">–</td>
-            {cols.map((b) => {
-              const d = totals.now - budgetOf(b, rows.flatMap((r) => r.posts))
-              return <td key={b.id} className="num">{d > 0 ? `− ${euro(d)}` : d < 0 ? `+ ${euro(-d)}` : '–'}</td>
-            })}
-            <td>{done ? <>Redelijk − {euro(totals.reasonable)} · Uiterst − {euro(totals.extreme)}</> : ''}</td>
-          </tr>
-        </tbody>
+        {groups.length > 1 && sumRows('Totaal', rows, 'pr-total')}
       </table>
       {(done?.content?.extra.length ?? 0) > 0 && (
         <>

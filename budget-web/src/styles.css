@@ -1162,9 +1162,12 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-plan .pr-sub-row td:first-child { padding-left: 10pt; }
   .pr-plan .pr-how div + div { margin-top: 3pt; }
   .pr-plan .pr-cat-head td { font-weight: 750; font-size: 9pt; padding-top: 10pt; border-top: 0 !important; }
-  .pr-plan .pr-subtotal td { font-weight: 700; border-top: 1.2pt solid #444; background: #f3f3f3; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pr-plan .pr-subtotal td { font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pr-plan .pr-subtotal tr:first-child td { border-top: 1.2pt solid #444; }
   .pr-plan .pr-total td { font-weight: 800; border-top: 2pt solid #000; padding-top: 6pt; }
-  .pr-plan .pr-saving td { font-weight: 700; color: #1e7b3a; border-top: 0 !important; }
+  .pr-plan .pr-saving td { font-weight: 700; color: #1e7b3a; border-top: 0 !important; background: none !important; padding-top: 1pt; }
+  .pr-plan tbody.pr-subtotal tr:first-child td { background: #f3f3f3; }
+  .pr-plan tbody.pr-subtotal tr.pr-saving td { padding-bottom: 6pt; }
   .pr-doc h3 small { font-weight: 400; text-transform: none; letter-spacing: 0; }
   .pr-compare .gc-pick { display: none !important; }
   .pr-compare .gc-sources { display: none !important; }
