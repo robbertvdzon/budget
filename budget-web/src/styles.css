@@ -1139,8 +1139,10 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-plan { table-layout: fixed; }
   .pr-plan .pr-c-post { width: 22%; }
   .pr-plan .pr-c-num { width: 9%; }
-  .pr-plan th { vertical-align: bottom; white-space: normal; }
-  .pr-plan tbody tr:first-child td { padding-top: 6pt; border-top: 0.5pt solid #bbb; }
+  .pr-plan th, .pr-plan th.num { vertical-align: bottom; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+  .pr-plan td { border-bottom: 0; }
+  .pr-plan tbody tr:first-child td { padding-top: 6pt; border-top: 1.2pt solid #444; }
+  .pr-plan tbody tr:last-child td { padding-bottom: 5pt; }
   .pr-plan tbody:last-of-type tr:last-child td { padding-bottom: 6pt; }
   .pr-plan tbody td { vertical-align: top; }
   .pr-plan tbody { break-inside: avoid; }
