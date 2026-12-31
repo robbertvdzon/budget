@@ -57,10 +57,10 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
       <div className="card list">
         <div className="row row-wrap">
           <span className="row-main">
-            <span className="row-title wrap">{s.demo ? 'Voorbeeldgegevens' : 'Via Robberts assistent'}</span>
+            <span className="row-title wrap">{s.demo ? 'Voorbeeldgegevens' : 'Rechtstreeks bij de bank (ABN AMRO)'}</span>
             <span className="row-sub">
               {s.demo ? 'Er is geen koppeling met de bank ingesteld; je ziet verzonnen betalingen.'
-                : `Opgehaald ${ago(s.lastSync)}. De bank zelf is voor het laatst bijgewerkt ${ago(s.bankLastSync)}.`}
+                : <>Laatst opgehaald {ago(s.lastSync)}. Gaat vanzelf vier keer per dag; toestemming van de bank staat bij <a className="link" href="#/meer/rekeningen">Rekeningen</a>.</>}
             </span>
           </span>
           <button className="button" disabled={s.busy > 0} onClick={() => syncNow()}><Icon name="sync" size={16} /> Nu ophalen</button>
