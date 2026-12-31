@@ -41,10 +41,6 @@ class InsightController(private val auth: AuthService, private val insights: Ins
     fun decide(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long, @RequestBody request: DecisionRequest) =
         private(auth.requireIdentity(h).let { insights.decide(id, request.key, request.value) })
 
-    @PostMapping("/savings/deductible")
-    fun deductible(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: DeductibleRequest) =
-        private(auth.requireIdentity(h).let { insights.setDeductibleShare(request.percent); insights.overview(InsightService.SAVINGS) })
-
     @PostMapping("/household")
     fun household(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: Household) =
         private(auth.requireIdentity(h).let { insights.saveHousehold(request) })

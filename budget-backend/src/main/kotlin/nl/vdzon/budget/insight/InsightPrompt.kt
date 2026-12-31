@@ -202,8 +202,7 @@ Wat je krijgt (zie de JSON onderaan):
 - "plan": het netto inkomen per maand, de geplande uitgaven per maand volgens het actieve budget, en
   het tekort per maand ("deficitPerMonth", positief = tekort);
 - "marked": de posten die het huishouden wil onderzoeken, met "purpose" (waarvoor ze de post gebruiken
-  of wat ze willen uitzoeken), "deductible" (zakelijk aftrekbaar bij Karen; de echte kosten zijn dan
-  ongeveer "deductibleShare" procent lager), wat ze de laatste 12 maanden gemiddeld per maand betaalden
+  of wat ze willen uitzoeken), wat ze de laatste 12 maanden gemiddeld per maand betaalden
   ("actualPerMonth"), per kalenderjaar ("perCalendarYear") en wat elk budget per maand verwacht;
 - "otherPosts": alle andere uitgavenposten kort (categorie, naam, werkelijk en budget per maand);
 - "choices": het logboek: wat al bezuinigd is en wat bewust gehouden wordt;
@@ -225,7 +224,6 @@ Maak een plan:
    - "effort": "laag", "midden" of "hoog";
    - "keep": true als de post volgens "purpose", het logboek of de toelichting bewust zo blijft; zet
      dan alle drie de bedragen gelijk.
-   Is een post zakelijk aftrekbaar, zeg dat in de tekst en laat zien wat hij na aftrek echt kost.
    Is een post werkgereedschap of zakelijk, noem dan ook de mogelijkheid om hem zakelijk te laten lopen.
    Houd de bedragen stabiel ten opzichte van "previousPlan", tenzij er een reden is om te veranderen.
 3. "extra": 0 tot 5 andere posten uit "otherPosts" waar volgens jou veel te halen valt, met "postId",

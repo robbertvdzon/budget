@@ -34,7 +34,6 @@ data class Household(val composition: String = "", val age: String = "", val inc
 
 data class NoteRequest(val note: String = "")
 data class MonthlyRequest(val on: Boolean = false)
-data class DeductibleRequest(val percent: Int = 37)
 /** Wat de gebruiker met een idee of vraag deed; [value] `null` maakt het ongedaan. */
 data class DecisionRequest(val key: String = "", val value: JsonNode? = null)
 
@@ -118,14 +117,6 @@ class InsightService(
         "plan" to (if (categoryId == SAVINGS) planNumbers(YearMonth.now(zone).minusMonths(1)) else null),
     )
 
-    /** Wat er terugkomt van aftrekbare kosten, in procenten (de rest betaal je echt). */
-    fun deductibleShare(): Int = repo.setting(DEDUCTIBLE)?.toIntOrNull() ?: 37
-
-    fun setDeductibleShare(percent: Int) {
-        require(percent in 0..100) { "Kies een percentage van 0 tot 100" }
-        repo.putSetting(DEDUCTIBLE, percent.toString())
-    }
-
     /**
      * De cijfers boven het bezuinigingsplan, per maand: het netto inkomen, wat het actieve budget aan
      * uitgaven plant en het verschil (positief = tekort).
@@ -139,7 +130,7 @@ class InsightService(
         val income = netIncome(period)
         fun month(v: BigDecimal) = v.divide(BigDecimal(12), 0, RoundingMode.HALF_UP)
         return mapOf("budget" to budget?.name, "incomePerMonth" to month(income), "expensesPerMonth" to month(expenses),
-            "deficitPerMonth" to month(expenses - income), "deductibleShare" to deductibleShare())
+            "deficitPerMonth" to month(expenses - income))
     }
 
     /** Alles voor het bezuinigingsplan: de posten op de lijst Bezuinigen uitgebreid, alle andere uitgaven kort. */
@@ -171,7 +162,7 @@ class InsightService(
             "budgets" to budgets.map { mapOf("name" to it.name, "active" to it.active) },
             "marked" to posts.filter { it.saveCheck }.map { p ->
                 mapOf("id" to p.id, "category" to categories[p.categoryId]?.name, "name" to if (p.type == "O") "Overig" else p.name,
-                    "description" to p.description, "purpose" to p.saveNote, "deductible" to p.deductible,
+                    "description" to p.description, "purpose" to p.saveNote,
                     "every" to p.every, "timesPerYear" to p.times,
                     "actualPerMonth" to perMonth(last12[p.id]),
                     "perCalendarYear" to years.associate { it.toString() to (yearly[p.id to it] ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP) },
@@ -179,7 +170,7 @@ class InsightService(
             },
             "otherPosts" to posts.filter { !it.saveCheck && (last12[it.id]?.signum() ?: 0) > 0 }.map { p ->
                 mapOf("id" to p.id, "category" to categories[p.categoryId]?.name, "name" to if (p.type == "O") "Overig" else p.name,
-                    "actualPerMonth" to perMonth(last12[p.id]), "deductible" to p.deductible,
+                    "actualPerMonth" to perMonth(last12[p.id]),
                     "activeBudgetPerMonth" to budgets.firstOrNull { it.active }?.let { budgetsOf(p.id)[it.name] })
             },
             "choices" to choicesFor(null),
@@ -490,7 +481,6 @@ class InsightService(
         const val TOTAL = 0L
         /** Het bezuinigingsplan over alle posten op de lijst Bezuinigen. */
         const val SAVINGS = -1L
-        const val DEDUCTIBLE = "savings:deductibleShare"
         fun noteKey(id: Long) = "analysis:note:$id"
         fun monthlyKey(id: Long) = "analysis:monthly:$id"
     }

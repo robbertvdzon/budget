@@ -23,7 +23,7 @@ export interface PlanItem {
 interface PlanExtra { postId: number; label: string; text: string; savingPerMonth: number }
 interface PlanContent { summary: string; items: PlanItem[]; extra: PlanExtra[] }
 interface PlanAnalysis { id: number; status: 'RUNNING' | 'DONE' | 'FAILED'; requestedAt: string; finishedAt: string | null; error: string | null; content: PlanContent | null }
-interface PlanNumbers { budget: string | null; incomePerMonth: number; expensesPerMonth: number; deficitPerMonth: number; deductibleShare: number }
+interface PlanNumbers { budget: string | null; incomePerMonth: number; expensesPerMonth: number; deficitPerMonth: number }
 export interface PlanOverview { configured: boolean; sample: boolean; analyses: PlanAnalysis[]; plan: PlanNumbers | null }
 
 /** Eén regel van het plan: één post of een bundel posten, met de bedragen per maand in centen. */
@@ -35,8 +35,6 @@ export interface PlanRow {
   reasonable: number | null
   extreme: number | null
   item: PlanItem | null
-  /** Wat een aftrekbaar deel na aftrek echt kost, per maand in centen (null als niets aftrekbaar is). */
-  afterDeduction: number | null
 }
 
 const cents = (euros: number) => Math.round(euros * 100)
@@ -62,19 +60,16 @@ export function planRows(s: State, plan: PlanOverview | null): PlanRow[] {
   const marked = s.posts.filter((p) => p.saveCheck)
   const byId = new Map(marked.map((p) => [p.id, p]))
   const real = lastYearOf(s, categoryMap(s), marked)
-  const share = (plan?.plan?.deductibleShare ?? 37) / 100
   const latest = plan?.analyses.find((a) => a.status === 'DONE')?.content
   const rows: PlanRow[] = []
   const covered = new Set<number>()
   const make = (key: string, label: string, posts: Post[], item: PlanItem | null): PlanRow => {
     const now = Math.round(posts.reduce((a, p) => a + (real.get(p.id) ?? 0), 0) / 12)
-    const deductible = posts.filter((p) => p.deductible).reduce((a, p) => a + (real.get(p.id) ?? 0), 0) / 12
     const keep = item?.keep ?? false
     return {
       key, label, posts, now, item,
       reasonable: item ? (keep ? now : cents(item.reasonablePerMonth)) : null,
       extreme: item ? (keep ? now : cents(item.extremePerMonth)) : null,
-      afterDeduction: deductible > 0 ? Math.round(now - deductible * share) : null,
     }
   }
   for (const item of latest?.items ?? []) {
@@ -104,7 +99,7 @@ export function planTotals(s: State, plan: PlanOverview | null, rows: PlanRow[])
 /**
  * Het bezuinigingsplan op de pagina Bezuinigen: bovenaan het tekort volgens het actieve budget en wat
  * het plan oplevert, dan het advies van de AI, en per post (of bundel) wat het nu kost, wat redelijk is
- * en wat in het uiterste geval kan. Per post leg je uit waarvoor je hem gebruikt en of hij aftrekbaar is.
+ * en wat in het uiterste geval kan. Per post leg je uit waarvoor je hem gebruikt.
  */
 export function SavingsPlan({ s }: { s: State }) {
   const look = useLook()
@@ -120,8 +115,6 @@ export function SavingsPlan({ s }: { s: State }) {
   const money = (c: number | null) => (c === null ? '–' : euro(c * factor))
   const budgets = [...s.budgets].sort((a, b) => Number(a.active) - Number(b.active))
   const [target, setTarget] = useState<number | ''>(budgets.find((b) => !b.active)?.id ?? budgets[0]?.id ?? '')
-  const [share, setShare] = useState('')
-  useEffect(() => { if (plan?.plan) setShare(String(plan.plan.deductibleShare)) }, [plan?.plan?.deductibleShare])
 
   const start = async () => {
     setStarting(true)
@@ -132,15 +125,6 @@ export function SavingsPlan({ s }: { s: State }) {
       showToast((e as Error).message, { error: true })
     } finally {
       setStarting(false)
-    }
-  }
-  const saveShare = async () => {
-    const value = Number(share.replace('%', '').trim())
-    if (!Number.isFinite(value) || value === plan?.plan?.deductibleShare) return
-    try {
-      setPlan(await api<PlanOverview>('/savings/deductible', { percent: Math.round(value) }))
-    } catch (e) {
-      showToast((e as Error).message, { error: true })
     }
   }
   const apply = (level: 'reasonable' | 'extreme') => {
@@ -200,12 +184,6 @@ export function SavingsPlan({ s }: { s: State }) {
         {done?.content?.summary
           ? <p className="plan-summary">{done.content.summary}</p>
           : <p className="muted small">De AI kijkt naar alle posten op de lijst, met wat jullie ervoor gebruiken, naar jullie andere uitgaven, het tekort en het logboek. Per post krijg je wat redelijk is en wat in het uiterste geval kan.</p>}
-        <label className="plan-share">
-          Van aftrekbare kosten komt
-          <input className="input" inputMode="numeric" value={share} onChange={(e) => setShare(e.target.value)} onBlur={saveShare}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} aria-label="Percentage dat terugkomt van aftrekbare kosten" />
-          % terug
-        </label>
       </div>
 
       {rows.length > 0 && (
@@ -228,7 +206,7 @@ export function SavingsPlan({ s }: { s: State }) {
                       {r.item && <span className={`an-tag plan-effort is-${r.item.effort}`}>moeite: {r.item.effort}</span>}
                       {r.item?.keep && <span className="an-tag">houden</span>}
                     </div>
-                    {r.posts.map((p) => <PostPurpose key={p.id} post={p} showName={r.posts.length > 1} busy={s.busy > 0} />)}
+                    {r.posts.map((p) => <PostPurpose key={p.id} post={p} showName={r.posts.length > 1} />)}
                     {r.item && !r.item.keep && (
                       <ul className="plan-advice">
                         <li><b>Redelijk:</b> {r.item.reasonableText}</li>
@@ -236,7 +214,7 @@ export function SavingsPlan({ s }: { s: State }) {
                       </ul>
                     )}
                   </td>
-                  <td className="num">{money(r.now)}{r.afterDeduction !== null && <small>na aftrek ≈ {money(r.afterDeduction)}</small>}</td>
+                  <td className="num">{money(r.now)}</td>
                   <td className="num">{money(r.reasonable)}</td>
                   <td className="num">{money(r.extreme)}</td>
                 </tr>
@@ -300,8 +278,8 @@ function applyRow(s: State, budget: Budget, row: PlanRow, level: 'reasonable' | 
   })
 }
 
-/** Per post: waarvoor jullie hem gebruiken (voor de AI) en of hij aftrekbaar is. */
-function PostPurpose({ post, showName, busy }: { post: Post; showName: boolean; busy: boolean }) {
+/** Per post: waarvoor jullie hem gebruiken (voor de AI). */
+function PostPurpose({ post, showName }: { post: Post; showName: boolean }) {
   const [note, setNote] = useState(post.saveNote)
   useEffect(() => setNote(post.saveNote), [post.saveNote])
   return (
@@ -311,11 +289,6 @@ function PostPurpose({ post, showName, busy }: { post: Post; showName: boolean; 
         onChange={(e) => setNote(e.target.value)}
         onBlur={() => note.trim() !== post.saveNote && setSaving(post, true, note, 'Uitleg bewaard.')}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
-      <label className="plan-deduct">
-        <input type="checkbox" checked={!!post.deductible} disabled={busy}
-          onChange={(e) => setSaving(post, true, note, e.target.checked ? `${post.name} is aftrekbaar.` : `${post.name} is niet meer aftrekbaar.`, e.target.checked)} />
-        aftrekbaar (Karen)
-      </label>
     </div>
   )
 }
@@ -362,7 +335,7 @@ export function SavingsReport({ s }: { s: State }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
-              <td><b>{r.label}</b>{r.posts.some((p) => p.deductible) && <><br /><small>aftrekbaar{r.afterDeduction !== null ? `, na aftrek ≈ ${euro(r.afterDeduction)}` : ''}</small></>}</td>
+              <td><b>{r.label}</b></td>
               <td>{r.posts.map((p) => p.saveNote).filter(Boolean).join('; ')}</td>
               <td className="num">{m(r.now)}</td>
               <td className="num">{m(r.reasonable)}</td>

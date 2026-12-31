@@ -1104,8 +1104,6 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .plan-ai-head { display: flex; gap: 12px; align-items: center; }
 .plan-ai-head .row-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .plan-summary { margin: 10px 0 4px; line-height: 1.5; }
-.plan-share { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); margin-top: 8px; flex-wrap: wrap; }
-.plan-share .input { width: 64px; height: 34px; border-radius: 10px; border: 1px solid var(--line); padding: 0 8px; text-align: right; font: inherit; }
 .plan-card { padding: 4px 16px 12px; }
 .plan-table { width: 100%; border-collapse: collapse; font-size: 14.5px; font-variant-numeric: tabular-nums; table-layout: fixed; }
 .plan-table th { font-size: 12px; font-weight: 650; color: var(--text-2); text-align: left; padding: 10px 6px 6px; vertical-align: bottom; }
@@ -1121,7 +1119,6 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .plan-purpose { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
 .plan-purpose .sv-note { flex: 1; min-width: 180px; }
 .plan-sub { font-size: 13px; font-weight: 600; min-width: 90px; }
-.plan-deduct { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .plan-advice { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--text-2); line-height: 1.45; }
 .plan-apply { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .plan-apply select { margin-left: 8px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 0 8px; font: inherit; }
