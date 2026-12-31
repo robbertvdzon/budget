@@ -1137,4 +1137,11 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .print-only { display: block !important; }
   .pr-plan-tiles td { font-size: 9pt; }
   .pr-doc h3 { font-size: 9pt; margin: 10pt 0 3pt; }
+  .pr-compare { break-after: page; }
+  .pr-compare .gc-pick { display: none !important; }
+  .pr-compare .an-sec { font-size: 12pt; margin: 4pt 0; }
+  .pr-compare .an-note-text, .pr-compare .gc-legend { font-size: 8pt; }
+  .pr-compare .gc { font-size: 8.5pt; }
+  .pr-compare .gc th, .pr-compare .gc td { padding: 2pt 4pt; }
+  .pr-compare .gc .is-us, .pr-compare .gc-legend .is-us { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

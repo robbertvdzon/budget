@@ -7,6 +7,7 @@ import { setLook, useLook } from '../outlook'
 import { Icon } from '../ui'
 import { savedPerYear } from './Choices'
 import { lastYearOf } from './Saving'
+import { GroupCompare, type Comparison } from './Analysis'
 
 export interface PlanItem {
   postIds: number[]
@@ -322,6 +323,14 @@ function PostPurpose({ post, showName, busy }: { post: Post; showName: boolean; 
 /** Het rapport op papier: alleen te zien in het printvenster. */
 export function SavingsReport({ s }: { s: State }) {
   const [plan] = usePlan()
+  // De vergelijking met andere huishoudens uit de laatste totaalanalyse, als eerste pagina.
+  const [comparison, setComparison] = useState<{ comparison: Comparison; when: string } | null>(null)
+  useEffect(() => {
+    api<{ analyses: { status: string; requestedAt: string; content: { comparison?: Comparison | null } | null }[] }>('/analysis/0').then((o) => {
+      const found = o.analyses.find((a) => a.status === 'DONE' && (a.content?.comparison?.rows.length ?? 0) > 0)
+      setComparison(found ? { comparison: found.content!.comparison!, when: found.requestedAt } : null)
+    }, () => setComparison(null))
+  }, [])
   const rows = useMemo(() => planRows(s, plan), [s.rev, plan])
   const totals = planTotals(s, plan, rows)
   const done = plan?.analyses.find((a) => a.status === 'DONE')
@@ -329,6 +338,12 @@ export function SavingsReport({ s }: { s: State }) {
   return (
     <div className="pr-doc print-only">
       <h1 className="pr-title">Bezuinigingsplan</h1>
+      {comparison && (
+        <div className="pr-compare">
+          <p className="pr-sub">Uit de totaalanalyse van {dateText(comparison.when)}</p>
+          <GroupCompare s={s} category={null} comparison={comparison.comparison} title="Vergeleken met andere huishoudens" />
+        </div>
+      )}
       <p className="pr-sub">Gemaakt op {new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })}{done ? ` · AI-plan van ${dateText(done.requestedAt)}` : ''} · bedragen per maand</p>
       <table className="pr-table pr-plan-tiles">
         <tbody>
