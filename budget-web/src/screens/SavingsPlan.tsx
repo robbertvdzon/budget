@@ -349,6 +349,11 @@ function PostEdit({ s, post, budgets, factor, per }: { s: State; post: Post; bud
   )
 }
 
+/** Een lap tekst als losse zinnen, om als punten te tonen. */
+function sentences(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+(?=[A-Z0-9€"(])/).map((t) => t.trim()).filter(Boolean)
+}
+
 /** Het rapport op papier: alleen te zien in het printvenster. */
 export function SavingsReport({ s }: { s: State }) {
   const [plan] = usePlan()
@@ -364,6 +369,9 @@ export function SavingsReport({ s }: { s: State }) {
   const totals = planTotals(s, plan, rows)
   const done = plan?.analyses.find((a) => a.status === 'DONE')
   const m = (c: number | null) => (c === null ? '–' : euro(c))
+  const cols = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
+  const real = useMemo(() => lastYearOf(s, categoryMap(s), s.posts.filter((p) => p.saveCheck)), [s.rev])
+  const budgetOf = (b: Budget, posts: Post[]) => Math.round(posts.reduce((a, p) => a + (lineOf(s, b, p.id) ?? []).reduce((x, v) => x + v, 0), 0) / 12)
   return (
     <div className="pr-doc print-only">
       <h1 className="pr-title">Bezuinigingsplan</h1>
@@ -384,23 +392,47 @@ export function SavingsReport({ s }: { s: State }) {
           </tr>
         </tbody>
       </table>
-      {done?.content?.summary && <><h3>Advies</h3><p className="pr-about">{done.content.summary}</p></>}
-      <h3>Per post</h3>
-      <table className="pr-table">
-        <thead><tr><th>Post</th><th>Waarvoor</th><th className="num">Nu</th><th className="num">Redelijk</th><th className="num">Uiterst</th><th>Hoe</th></tr></thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
+      {done?.content?.summary && (
+        <>
+          <h3>Advies</h3>
+          <ul className="pr-list pr-advice">{sentences(done.content.summary).map((t, k) => <li key={k}>{t}</li>)}</ul>
+        </>
+      )}
+      <h3>Per post <small>(budgetten per maand)</small></h3>
+      <table className="pr-table pr-plan">
+        <colgroup><col className="pr-c-post" /><col className="pr-c-num" />{cols.map((b) => <col key={b.id} className="pr-c-num" />)}<col /></colgroup>
+        <thead><tr><th>Post</th><th className="num">Nu</th>{cols.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}<th>Hoe</th></tr></thead>
+        {rows.map((r) => (
+          <tbody key={r.key}>
+            <tr>
               <td><b>{r.label}</b></td>
-              <td>{r.posts.map((p) => p.saveNote).filter(Boolean).join('; ')}</td>
               <td className="num">{m(r.now)}</td>
-              <td className="num">{m(r.reasonable)}</td>
-              <td className="num">{m(r.extreme)}</td>
-              <td>{r.item ? (r.item.keep ? 'Houden.' : <>Redelijk: {r.item.reasonableText}<br />Uiterst: {r.item.extremeText}</>) : 'Nog geen advies.'}</td>
+              {cols.map((b) => <td key={b.id} className="num">{m(budgetOf(b, r.posts))}</td>)}
+              <td rowSpan={r.posts.length > 1 ? r.posts.length + 1 : 1} className="pr-how">
+                {r.item ? (r.item.keep ? 'Houden.' : (
+                  <>
+                    <div><b>Redelijk {m(r.reasonable)}:</b> {r.item.reasonableText}</div>
+                    <div><b>Uiterst {m(r.extreme)}:</b> {r.item.extremeText}</div>
+                  </>
+                )) : 'Nog geen advies.'}
+              </td>
             </tr>
-          ))}
-        </tbody>
-        <tfoot><tr><td colSpan={2}>Samen</td><td className="num">{euro(totals.now)}</td><td className="num">{euro(totals.now - totals.reasonable)}</td><td className="num">{euro(totals.now - totals.extreme)}</td><td /></tr></tfoot>
+            {r.posts.length > 1 && r.posts.map((p) => (
+              <tr key={p.id} className="pr-sub-row">
+                <td>{p.name}</td>
+                <td className="num">{m(Math.round((real.get(p.id) ?? 0) / 12))}</td>
+                {cols.map((b) => <td key={b.id} className="num">{m(budgetOf(b, [p]))}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        ))}
+        <tfoot>
+          <tr>
+            <td>Samen</td><td className="num">{euro(totals.now)}</td>
+            {cols.map((b) => <td key={b.id} className="num">{euro(budgetOf(b, rows.flatMap((r) => r.posts)))}</td>)}
+            <td>Redelijk {euro(totals.now - totals.reasonable)} · Uiterst {euro(totals.now - totals.extreme)}</td>
+          </tr>
+        </tfoot>
       </table>
       {(done?.content?.extra.length ?? 0) > 0 && (
         <>

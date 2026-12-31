@@ -1135,6 +1135,19 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-plan-tiles td { font-size: 9pt; }
   .pr-doc h3 { font-size: 9pt; margin: 10pt 0 3pt; }
   .pr-compare { break-after: page; }
+  .pr-advice li { margin: 0 0 3pt; line-height: 1.35; }
+  .pr-plan { table-layout: fixed; }
+  .pr-plan .pr-c-post { width: 22%; }
+  .pr-plan .pr-c-num { width: 9%; }
+  .pr-plan th { vertical-align: bottom; white-space: normal; }
+  .pr-plan tbody tr:first-child td { padding-top: 6pt; border-top: 0.5pt solid #bbb; }
+  .pr-plan tbody:last-of-type tr:last-child td { padding-bottom: 6pt; }
+  .pr-plan tbody td { vertical-align: top; }
+  .pr-plan tbody { break-inside: avoid; }
+  .pr-plan .pr-sub-row td { color: #555; padding-top: 1pt; }
+  .pr-plan .pr-sub-row td:first-child { padding-left: 10pt; }
+  .pr-plan .pr-how div + div { margin-top: 3pt; }
+  .pr-doc h3 small { font-weight: 400; text-transform: none; letter-spacing: 0; }
   .pr-compare .gc-pick { display: none !important; }
   .pr-compare .an-sec { font-size: 12pt; margin: 4pt 0; }
   .pr-compare .an-note-text, .pr-compare .gc-legend { font-size: 8pt; }
