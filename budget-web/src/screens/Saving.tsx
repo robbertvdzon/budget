@@ -5,6 +5,7 @@ import { addMonths, euro, parseSignedEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, Icon, PageHeader } from '../ui'
 import { Amount } from './BudgetFill'
 import { ChoicesSection } from './Choices'
+import { SavingsPlan, SavingsReport } from './SavingsPlan'
 
 /** Wat er de laatste twaalf hele maanden aan een post uitging (inkomsten positief bij een inkomstencategorie), in centen. */
 export function lastYearOf(s: State, categories: Map<number, Category>, posts: Post[]): Map<number, number> {
@@ -82,11 +83,14 @@ export function SavingsPage() {
 
   return (
     <div className="page page-wide page-saving">
+      <div className="no-print">
       <PageHeader title="Bezuinigen" backTo="#/meer" />
       <p className="muted">
         Posten waarvan je wilt uitzoeken of er op te besparen valt. Zet een post erop met het vinkje op de pagina van de post, of
-        met <b>Bezuinigen?</b> in Budgetten invullen. Bedragen per jaar; pas ze hier aan, bijvoorbeeld in je bezuinigingsbudget.
+        met <b>Bezuinigen?</b> in Budgetten invullen. Schrijf per post waarvoor jullie hem gebruiken; de AI maakt er een plan van.
       </p>
+      {groups.length > 0 && <SavingsPlan s={s} />}
+      {groups.length > 0 && <h2 className="section-title">Budgetten per post <small className="muted">per jaar, hier aan te passen</small></h2>}
       {groups.length === 0 ? (
         <Empty icon="✂️" title="Nog geen posten op de lijst">Open een post, zoals een mobiel abonnement, en zet het vinkje “Kijken of ik hierop kan besparen” aan.</Empty>
       ) : (
@@ -108,7 +112,6 @@ export function SavingsPage() {
                     <tr key={p.id}>
                       <td className="sv-post">
                         <a href={`#/post/${p.id}`}>{p.type === 'O' ? `${g.category.name}: overig` : p.name}</a>
-                        <NoteInput post={p} />
                       </td>
                       <td className="num">{euro(real.get(p.id) ?? 0)}</td>
                       {budgets.map((b) => {
@@ -153,16 +156,8 @@ export function SavingsPage() {
         </div>
       )}
       <ChoicesSection s={s} />
+      </div>
+      <SavingsReport s={s} />
     </div>
-  )
-}
-
-function NoteInput({ post }: { post: Post }) {
-  const [note, setNote] = useState(post.saveNote)
-  return (
-    <input className="sv-note" value={note} maxLength={300} placeholder="Wat wil je uitzoeken?" aria-label={`Notitie bij ${post.name}`}
-      onChange={(e) => setNote(e.target.value)}
-      onBlur={() => note.trim() !== post.saveNote && setSaving(post, true, note)}
-      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
   )
 }

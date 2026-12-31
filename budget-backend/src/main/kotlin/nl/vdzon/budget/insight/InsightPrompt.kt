@@ -22,6 +22,9 @@ object InsightPrompt {
    jaarinkomen van die groep ("netIncomePerYear", in euro's, voor het hele huishouden).
    - Maak een regel per post met een bedrag (behalve een kleine Overig), met "postId"; een regel mag
      ook een paar posten samen dekken ("postId" null) als er alleen voor het geheel cijfers zijn.
+     Zet in "postIds" altijd alle posten die de regel dekt (één bij een gewone regel; bij de analyse
+     van het geheel mag het leeg blijven). Posten waar je echt geen cijfers voor vindt (zoals
+     werkgereedschap of zakelijke software) laat je weg: de app toont die zelf als "Overige posten".
      "ours" is wat dit huishouden per maand uitgeeft, "values" zijn de vijf bedragen per maand van
      de groepen, in dezelfde volgorde als "groups". "typical" is gelijk aan de waarde van "zoalsJullie".
    - Zoek eerst bij het Nibud (voorbeeldbegrotingen en referentiebedragen per huishoudtype en
@@ -64,9 +67,10 @@ object InsightPrompt {
                 }},
                 "rows": {"type": "array", "maxItems": 30, "items": {
                   "type": "object", "additionalProperties": false,
-                  "required": ["label", "postId", "ours", "values", "typical", "source", "estimate"],
+                  "required": ["label", "postId", "postIds", "ours", "values", "typical", "source", "estimate"],
                   "properties": {
                     "label": {"type": "string"}, "postId": {"type": ["integer", "null"]},
+                    "postIds": {"type": "array", "maxItems": 40, "items": {"type": "integer"}},
                     "ours": {"type": "number"}, "typical": {"type": "number"},
                     "values": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "number"}},
                     "source": {"type": "string"}, "estimate": {"type": "boolean"}
@@ -110,15 +114,8 @@ Wat je doet:
    uitgegeven wordt, en verschillen de andere budgetten (zoals een minimaal of bezuinigingsbudget)
    genoeg van het actieve budget om hun naam waar te maken?
 4. "comparison": dit is voor het huishouden het belangrijkste onderdeel. ${GROUPS_RULES}
-5. "postAdvice": precies één advies voor ELKE post met "wantToSave": true, in de volgorde van de
-   posten (behalve posten waarvan het advies al is afgewezen, zie "rejectedIdeas"). Het huishouden
-   wil die posten zelf onderzoeken; lees hun "saveNote". Per advies:
-   - "title": kort wat je adviseert (bijvoorbeeld "Overstappen naar sim-only", "Opzeggen", "Houden").
-   - "text": twee tot vier zinnen: wat ze nu betalen, de goedkopere opties die er nu op de markt zijn
-     (met namen van aanbieders of abonnementsvormen en indicatieprijzen), en wat je adviseert.
-     Is de post al scherp geprijsd, zeg dat dan gewoon en adviseer "Houden".
-   - "newYearAmount": wat de post per jaar zou kosten als ze het advies volgen (0 bij opzeggen),
-     en "savingPerYear": het verschil met wat ze de afgelopen 12 maanden betaalden (0 bij houden).
+5. "postAdvice": een lege lijst. Het advies per post met "wantToSave" komt uit een apart
+   bezuinigingsplan over alle categorieën samen.
 5b. "monthText": twee of drie zinnen over wat er in de analysemaand ("period") zelf gebeurde in deze
    categorie: wat was anders dan normaal (uitschieters, nieuwe of gemiste betalingen, prijsverandering).
    Is er niets bijzonders, zeg dat dan kort.
@@ -191,6 +188,86 @@ Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen
 $DATA_MARKER
 ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
 """.trimIndent()
+
+    /**
+     * De opdracht voor het bezuinigingsplan: de posten die het huishouden wil onderzoeken, met wat ze
+     * ervoor gebruiken, alle andere uitgaven kort, het tekort volgens het actieve budget en het logboek.
+     */
+    fun savingsInstruction(mapper: ObjectMapper, data: Map<String, Any?>): String = """
+Je bent een nuchtere, eerlijke budgetcoach voor een Nederlands huishouden en schrijft in het Nederlands,
+kort en concreet, met "je" en "jullie". Dit huishouden geeft meer uit dan het verdient en maakt een
+bezuinigingsplan. Alle bedragen in je antwoord zijn in euro's PER MAAND.
+
+Wat je krijgt (zie de JSON onderaan):
+- "plan": het netto inkomen per maand, de geplande uitgaven per maand volgens het actieve budget, en
+  het tekort per maand ("deficitPerMonth", positief = tekort);
+- "marked": de posten die het huishouden wil onderzoeken, met "purpose" (waarvoor ze de post gebruiken
+  of wat ze willen uitzoeken), "deductible" (zakelijk aftrekbaar bij Karen; de echte kosten zijn dan
+  ongeveer "deductibleShare" procent lager), wat ze de laatste 12 maanden gemiddeld per maand betaalden
+  ("actualPerMonth"), per kalenderjaar ("perCalendarYear") en wat elk budget per maand verwacht;
+- "otherPosts": alle andere uitgavenposten kort (categorie, naam, werkelijk en budget per maand);
+- "choices": het logboek: wat al bezuinigd is en wat bewust gehouden wordt;
+- het profiel ("household"), een toelichting ("note") en het vorige plan ("previousPlan").
+
+Maak een plan:
+1. "summary": drie tot vijf zinnen. Hoeveel van het tekort het redelijke en het uiterste plan dichten,
+   waar het meeste te halen valt (opbrengst tegen moeite), en wat het huishouden het eerst moet doen.
+2. "items": precies één regel voor ELKE post in "marked". Posten die bij elkaar horen (zoals twee
+   simkaarten of meerdere streamingdiensten) mag je bundelen in één regel; zet dan alle "postIds" erin.
+   Per regel:
+   - "label": de naam (bij een bundel een korte groepsnaam);
+   - "nowPerMonth": wat het nu gemiddeld per maand kost (som van de posten);
+   - "reasonablePerMonth": wat redelijk is: een goedkopere aanbieder of vorm, met behoud van wat ze
+     ermee willen ("purpose");
+   - "extremePerMonth": wat in het uiterste geval kan: opzeggen, het goedkoopste alternatief, delen;
+   - "reasonableText" en "extremeText": elk één zin wat ze daarvoor moeten doen, met namen van
+     aanbieders of abonnementsvormen en indicatieprijzen waar dat helpt; zoek actuele prijzen op;
+   - "effort": "laag", "midden" of "hoog";
+   - "keep": true als de post volgens "purpose", het logboek of de toelichting bewust zo blijft; zet
+     dan alle drie de bedragen gelijk.
+   Is een post zakelijk aftrekbaar, zeg dat in de tekst en laat zien wat hij na aftrek echt kost.
+   Is een post werkgereedschap of zakelijk, noem dan ook de mogelijkheid om hem zakelijk te laten lopen.
+   Houd de bedragen stabiel ten opzichte van "previousPlan", tenzij er een reden is om te veranderen.
+3. "extra": 0 tot 5 andere posten uit "otherPosts" waar volgens jou veel te halen valt, met "postId",
+   "label", "text" (één of twee zinnen) en "savingPerMonth". Niet wat al in "marked" of in het logboek staat.
+
+Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen van personen buiten Karen.
+
+$DATA_MARKER
+${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
+""".trimIndent()
+
+    fun savingsSchema(mapper: ObjectMapper): JsonNode = mapper.readTree(
+        """
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["summary", "items", "extra"],
+          "properties": {
+            "summary": {"type": "string"},
+            "items": {"type": "array", "maxItems": 80, "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["postIds", "label", "nowPerMonth", "reasonablePerMonth", "extremePerMonth", "reasonableText", "extremeText", "effort", "keep"],
+              "properties": {
+                "postIds": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "integer"}},
+                "label": {"type": "string"},
+                "nowPerMonth": {"type": "number"}, "reasonablePerMonth": {"type": "number"}, "extremePerMonth": {"type": "number"},
+                "reasonableText": {"type": "string"}, "extremeText": {"type": "string"},
+                "effort": {"type": "string", "enum": ["laag", "midden", "hoog"]},
+                "keep": {"type": "boolean"}
+              }
+            }},
+            "extra": {"type": "array", "maxItems": 5, "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["postId", "label", "text", "savingPerMonth"],
+              "properties": {
+                "postId": {"type": "integer"}, "label": {"type": "string"}, "text": {"type": "string"},
+                "savingPerMonth": {"type": "number"}
+              }
+            }}
+          }
+        }
+        """.trimIndent(),
+    )
 
     fun schema(mapper: ObjectMapper): JsonNode = mapper.readTree(
         """

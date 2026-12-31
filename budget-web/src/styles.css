@@ -1089,3 +1089,52 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .choice-budget-input { display: flex; align-items: center; gap: 10px; }
 .choice-budget-input input { flex: 1; }
 .gc-pick { flex-wrap: wrap; margin: 4px 0 10px; }
+.gc .gc-rest td { color: var(--text-2); }
+.gc .gc-rest .gc-name small { display: block; font-size: 11px; }
+
+/* Het bezuinigingsplan */
+.plan { margin: 12px 0 24px; display: flex; flex-direction: column; gap: 12px; }
+.plan-tools { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.plan-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.plan-tile { background: var(--surface); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow); }
+.plan-tile span { font-size: 12px; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: .03em; }
+.plan-tile b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.plan-tile small { font-size: 12.5px; color: var(--text-2); }
+.is-good { color: var(--ok-text, #1e7b3a); }
+.plan-ai-head { display: flex; gap: 12px; align-items: center; }
+.plan-ai-head .row-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.plan-summary { margin: 10px 0 4px; line-height: 1.5; }
+.plan-share { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); margin-top: 8px; flex-wrap: wrap; }
+.plan-share .input { width: 64px; height: 34px; border-radius: 10px; border: 1px solid var(--line); padding: 0 8px; text-align: right; font: inherit; }
+.plan-card { padding: 4px 16px 12px; }
+.plan-table { width: 100%; border-collapse: collapse; font-size: 14.5px; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.plan-table th { font-size: 12px; font-weight: 650; color: var(--text-2); text-align: left; padding: 10px 6px 6px; vertical-align: bottom; }
+.plan-table th small { display: block; font-weight: 500; }
+.plan-table th:not(:first-child), .plan-table td.num { width: 92px; text-align: right; }
+.plan-table td { padding: 10px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+.plan-table td.num small { display: block; font-size: 11.5px; color: var(--text-2); white-space: normal; }
+.plan-table tfoot td { font-weight: 700; }
+.plan-table tr.is-keep td { color: var(--text-2); }
+.plan-name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.plan-effort.is-laag { background: var(--ok-bg, #e6f4ea); color: var(--ok-text, #1e7b3a); }
+.plan-effort.is-hoog { background: var(--meter-warn-track); color: var(--warn-text); }
+.plan-purpose { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.plan-purpose .sv-note { flex: 1; min-width: 180px; }
+.plan-sub { font-size: 13px; font-weight: 600; min-width: 90px; }
+.plan-deduct { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.plan-advice { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--text-2); line-height: 1.45; }
+.plan-apply { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.plan-apply select { margin-left: 8px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 0 8px; font: inherit; }
+.plan-extra h3 { margin: 0 0 6px; font-size: 16px; }
+.plan-extra-row { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.plan-extra-row p { margin: 2px 0 0; }
+.print-only { display: none; }
+@media (max-width: 640px) {
+  .plan-table th:not(:first-child), .plan-table td.num { width: 70px; }
+  .plan-table { font-size: 13px; }
+}
+@media print {
+  .print-only { display: block !important; }
+  .pr-plan-tiles td { font-size: 9pt; }
+  .pr-doc h3 { font-size: 9pt; margin: 10pt 0 3pt; }
+}

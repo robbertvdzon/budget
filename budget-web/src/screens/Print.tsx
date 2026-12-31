@@ -88,6 +88,7 @@ export function PrintPage() {
             <label className="pr-check"><input type="checkbox" checked={parts.budgets} onChange={() => part('budgets')} /> De posten in alle budgetten</label>
             <label className="pr-check"><input type="checkbox" checked={parts.saving} onChange={() => part('saving')} /> Per post of hij op de lijst Bezuinigen staat</label>
             <p className="muted small">Elke categorie begint op een nieuwe pagina. Via het printvenster kun je ook een pdf bewaren.</p>
+            <p className="small"><a className="link" href="#/meer/bezuinigen">Bezuinigingsplan printen</a> <span className="muted">· op de pagina Bezuinigen, met de AI-analyse en de lijst per post</span></p>
           </div>
         </div>
       </div>

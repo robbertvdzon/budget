@@ -646,4 +646,22 @@ class BudgetApiTest {
         assertTrue(rest.exchange("/api/v1/choices/$id", HttpMethod.DELETE, null, String::class.java).statusCode.is2xxSuccessful)
         assertEquals(1, get("/ledger").path("choices").size())
     }
+
+    @Test @Order(45)
+    fun `een bezuinigingsplan over de posten op de lijst`() {
+        val postNode = get("/ledger").path("posts").first { it.path("type").asText() == "R" }
+        val postId = postNode.path("id").asLong()
+        val marked = post("/posts/$postId/saving", mapOf("check" to true, "note" to "tv voor sport", "deductible" to true))
+        assertEquals(true, marked.path("meta").path("posts").first { it.path("id").asLong() == postId }.path("deductible").asBoolean())
+        assertEquals(400, postStatus("/savings/deductible", mapOf("percent" to 140)))
+        assertEquals(40, post("/savings/deductible", mapOf("percent" to 40)).path("plan").path("deductibleShare").asInt())
+        post("/analysis/-1/run", emptyMap<String, Any>())
+        var latest = get("/analysis/-1").path("analyses")[0]
+        repeat(100) { if (latest.path("status").asText() == "RUNNING") { Thread.sleep(100); latest = get("/analysis/-1").path("analyses")[0] } }
+        assertEquals("DONE", latest.path("status").asText()) { latest.toString() }
+        assertTrue(latest.path("content").path("items").any { item -> item.path("postIds").any { it.asLong() == postId } })
+        // De notitie gaat mee, het vinkje blijft staan als je alleen de notitie wijzigt.
+        post("/posts/$postId/saving", mapOf("check" to true, "note" to "anders"))
+        assertEquals(true, get("/ledger").path("posts").first { it.path("id").asLong() == postId }.path("deductible").asBoolean())
+    }
 }

@@ -83,6 +83,20 @@ class HttpAgentRuntime(
 class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
     override fun run(key: String, instruction: String, resultSchema: JsonNode): JsonNode {
         val data = mapper.readTree(instruction.substringAfter(InsightPrompt.DATA_MARKER).trim())
+        if (data.has("marked")) {
+            val marked = data.path("marked").toList()
+            return mapper.valueToTree(mapOf(
+                "summary" to "Proefplan (zonder AI) voor ${marked.size} posten; het echte plan zoekt actuele prijzen op.",
+                "items" to marked.map { p ->
+                    val now = p.path("actualPerMonth").asDouble()
+                    mapOf("postIds" to listOf(p.path("id").asLong()), "label" to p.path("name").asText(), "nowPerMonth" to now,
+                        "reasonablePerMonth" to Math.round(now * 0.7), "extremePerMonth" to Math.round(now * 0.3),
+                        "reasonableText" to "Proef: een goedkopere vorm.", "extremeText" to "Proef: opzeggen of het goedkoopste alternatief.",
+                        "effort" to "laag", "keep" to false)
+                },
+                "extra" to emptyList<Any>(),
+            ))
+        }
         val posts = data.path("posts").toList()
         fun total(p: JsonNode, field: String) = p.path(field).sumOf { it.asDouble() }
         val biggest = posts.filter { it.path("type").asText() != "O" }.maxByOrNull { total(it, "thisYear") }
@@ -108,7 +122,7 @@ class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
                         "rows" to top.mapIndexed { i, p -> mapOf("label" to p.path("name").asText(), "postId" to p.path("id").asLong(),
                             "ours" to total(p, "thisYear") / 12, "typical" to total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2),
                             "values" to listOf(0.4, 0.6, 0.8, 1.0, 1.3).map { f -> total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2) * f },
-                            "source" to "proef", "estimate" to (i % 2 == 1)) })
+                            "postIds" to listOf(p.path("id").asLong()), "source" to "proef", "estimate" to (i % 2 == 1)) })
                 },
             "postAdvice" to posts.filter { it.path("wantToSave").asBoolean() }.map {
                 mapOf("postId" to it.path("id").asLong(), "title" to "Proefadvies: 20% lager", "text" to "Een voorbeeldadvies voor een post die je wilt onderzoeken.",

@@ -76,6 +76,8 @@ export interface Post {
   /** Op de lijst Bezuinigen: uitzoeken of hier op te besparen valt, met een notitie wat je wilt uitzoeken. */
   saveCheck: boolean
   saveNote: string
+  /** Zakelijk aftrekbaar (bij Karen): de echte kosten zijn lager. */
+  deductible?: boolean
 }
 export type PostDraft = Omit<Post, 'id' | 'sort' | 'householdAt' | 'saveCheck' | 'saveNote'> & { id?: number }
 /** Wat een budget voor een post reserveert: twaalf bedragen in euro's, januari tot en met december. */
@@ -423,8 +425,8 @@ export const deletePost = (post: Post, into?: Post) =>
   change(`/posts/${post.id}${into ? `?into=${into.id}` : ''}`, undefined, into ? `${post.name} samengevoegd met ${into.name}.` : `${post.name} weggehaald.`, 'DELETE')
 export const saveLines = (lines: LineChange[], message = 'Budget opgeslagen.') => change('/budget-lines', { lines }, message)
 /** Zet een post op de lijst Bezuinigen of haalt hem eraf. */
-export const setSaving = (post: Post, check: boolean, note: string, message?: string) =>
-  change(`/posts/${post.id}/saving`, { check, note }, message ?? (check === post.saveCheck ? 'Notitie bewaard.' : check ? `${post.name} staat op de lijst Bezuinigen.` : `${post.name} is van de lijst Bezuinigen.`))
+export const setSaving = (post: Post, check: boolean, note: string, message?: string, deductible?: boolean) =>
+  change(`/posts/${post.id}/saving`, { check, note, deductible }, message ?? (check === post.saveCheck ? 'Notitie bewaard.' : check ? `${post.name} staat op de lijst Bezuinigen.` : `${post.name} is van de lijst Bezuinigen.`))
 /** Legt een keuze vast in het logboek of wijzigt hem. */
 export const saveChoice = (c: ChoiceDraft) => change('/choices', c, c.id ? 'Keuze bijgewerkt.' : c.kind === 'SAVED' ? 'Bezuiniging bewaard in het logboek.' : 'Keuze bewaard in het logboek.')
 export const deleteChoice = (c: Choice) => change(`/choices/${c.id}`, undefined, 'Keuze uit het logboek gehaald.', 'DELETE')

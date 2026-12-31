@@ -50,7 +50,9 @@ data class Post(val id: Long, val categoryId: Long, val name: String, val descri
     val notifiedOn: LocalDate? = null,
     val times: Int = 0,
     /** Uitzoeken of hier op te besparen valt, met wat je wilt uitzoeken. */
-    val saveCheck: Boolean = false, val saveNote: String = "") {
+    val saveCheck: Boolean = false, val saveNote: String = "",
+    /** Zakelijk aftrekbaar (bij Karen): de echte kosten zijn lager dan het bedrag. */
+    val deductible: Boolean = false) {
     companion object {
         const val RECURRING = "R"
         const val ONCE = "E"
@@ -140,14 +142,14 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         Post(rs.getLong("id"), rs.getLong("category_id"), rs.getString("name"), rs.getString("description"), rs.getString("post_type"),
             rs.getString("post_level"), rs.getString("payment"), rs.getInt("every_months"), rs.getString("start_month"), rs.getString("end_month"),
             rs.getInt("sort"), rs.getBigDecimal("household_amount"), rs.getDate("household_at")?.toLocalDate(), rs.getDate("notified_on")?.toLocalDate(), rs.getInt("times_per_year"),
-            rs.getBoolean("save_check"), rs.getString("save_note") ?: "")
+            rs.getBoolean("save_check"), rs.getString("save_note") ?: "", rs.getBoolean("deductible"))
     }
     fun posts(): List<Post> = jdbc.query("select * from post order by category_id, sort, id", postMapper)
     /** Met [Post.id] 0 krijgt de post een nieuw nummer; anders komt hij met zijn oude nummer terug (ongedaan maken). */
     fun insertPost(p: Post): Long {
-        val columns = "category_id, name, description, post_type, post_level, payment, every_months, start_month, end_month, sort, household_amount, household_at, notified_on, times_per_year, save_check, save_note"
+        val columns = "category_id, name, description, post_type, post_level, payment, every_months, start_month, end_month, sort, household_amount, household_at, notified_on, times_per_year, save_check, save_note, deductible"
         val values = arrayOf<Any?>(p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort,
-            p.householdAmount, p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.times, p.saveCheck, p.saveNote)
+            p.householdAmount, p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.times, p.saveCheck, p.saveNote, p.deductible)
         if (p.id != 0L) {
             jdbc.update("insert into post (id, $columns) values (?, ${values.joinToString(", ") { "?" }})", p.id, *values)
             return p.id
@@ -164,7 +166,8 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         "update post set category_id = ?, name = ?, description = ?, post_type = ?, post_level = ?, payment = ?, every_months = ?, start_month = ?, end_month = ?, sort = ?, household_amount = ?, household_at = ?, notified_on = ?, times_per_year = ? where id = ?",
         p.categoryId, p.name, p.description, p.type, p.level, p.payment, p.every, p.start, p.end, p.sort, p.householdAmount,
         p.householdAt?.let(Date::valueOf), p.notifiedOn?.let(Date::valueOf), p.times, p.id)
-    fun setSaving(id: Long, check: Boolean, note: String) = jdbc.update("update post set save_check = ?, save_note = ? where id = ?", check, note, id)
+    fun setSaving(id: Long, check: Boolean, note: String, deductible: Boolean) =
+        jdbc.update("update post set save_check = ?, save_note = ?, deductible = ? where id = ?", check, note, deductible, id)
     fun deletePost(id: Long) {
         jdbc.update("delete from budget_line where post_id = ?", id)
         jdbc.update("delete from post where id = ?", id)

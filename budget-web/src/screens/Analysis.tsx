@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { active, lineOf, postMap, postsOf, saveLines, showToast, useStore, type Budget, type Category, type State } from '../store'
+import { active, categoryMap, lineOf, postMap, postsOf, saveLines, showToast, useStore, type Budget, type Category, type State } from '../store'
 import { addMonths, euro, monthName, monthShort } from '../format'
 import { spread } from '../fill'
+import { lastYearOf } from './Saving'
 
 // ---------------------------------------------------------------- wat de server teruggeeft
 
 interface Point { tone: 'up' | 'down' | 'same' | 'good'; title: string; text: string; postId: number | null; amountPerYear: number | null; respect: boolean }
-interface Row { label: string; postId: number | null; ours: number; typical: number; values?: number[]; source?: string; estimate?: boolean }
+interface Row { label: string; postId: number | null; postIds?: number[]; ours: number; typical: number; values?: number[]; source?: string; estimate?: boolean }
 interface Group { key: string; label: string; netIncomePerYear: number }
 export interface Comparison { group: string; source: string; rows: Row[]; text: string; groups?: Group[]; lowIncomeText?: string }
 interface Idea { id: string; title: string; text: string; savingMin: number; savingMax: number; postId: number | null; newYearAmount: number | null }
@@ -44,6 +45,18 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 /** De naam in lijsten: de maand, met de datum erbij als er meer analyses over die maand zijn. */
 const label = (a: Analysis, all: Analysis[]) =>
   capital(monthName(a.period)) + (all.filter((x) => x.period === a.period).length > 1 ? ` · ${dateText(a.requestedAt)}` : '')
+
+/** In de analyse van een categorie: hoeveel posten op de lijst Bezuinigen staan, met een link naar het plan. */
+function SavingsLink({ s, category }: { s: State; category: Category }) {
+  const marked = s.posts.filter((p) => p.categoryId === category.id && p.saveCheck)
+  if (marked.length === 0) return null
+  return (
+    <div className="card an-low">
+      <b>{marked.length === 1 ? '1 post' : `${marked.length} posten`} op de lijst Bezuinigen</b>
+      <p>Het advies per post, met wat redelijk is en wat in het uiterste geval kan, staat in het bezuinigingsplan. <a className="link" href="#/meer/bezuinigen">Naar het plan</a></p>
+    </div>
+  )
+}
 
 /** Een advies voor een post die het huishouden wil onderzoeken, als idee met dezelfde knoppen. */
 function adviceIdeas(c: Content): Idea[] {
@@ -321,18 +334,11 @@ function Report({ s, category, analysis, content, household, sample, others, onP
         <Benchmark s={s} category={category} comparison={content.comparison} profile={profile} posts={posts} />
       )}
 
-      {adviceIdeas(content).length > 0 && (
-        <>
-          <div className="an-sec">Posten die je wilt onderzoeken</div>
-          {adviceIdeas(content).map((idea) => (
-            <IdeaCard key={idea.id} s={s} idea={idea} showPost decision={analysis.decisions[`idea:${idea.id}`]} onDecide={(value) => onDecide(`idea:${idea.id}`, value)} />
-          ))}
-        </>
-      )}
+      {category && <SavingsLink s={s} category={category} />}
 
       {content.ideas.length > 0 && (
         <>
-          <div className="an-sec">{adviceIdeas(content).length > 0 ? 'Andere ideeën' : 'Ideeën'}</div>
+          <div className="an-sec">Ideeën</div>
           {content.ideas.map((idea) => (
             <IdeaCard key={idea.id} s={s} idea={idea} decision={analysis.decisions[`idea:${idea.id}`]} onDecide={(value) => onDecide(`idea:${idea.id}`, value)} />
           ))}
@@ -444,6 +450,8 @@ const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
  */
 function budgetForRow(s: State, budget: Budget, row: Row, category: Category | null): number | null {
   const year = (postId: number) => (lineOf(s, budget, postId) ?? []).reduce((a, v) => a + v, 0)
+  const ids = (row.postIds ?? []).filter((id) => s.posts.some((p) => p.id === id))
+  if (ids.length > 0) return ids.reduce((a, id) => a + year(id), 0) / 1200
   if (row.postId != null && s.posts.some((p) => p.id === row.postId)) return year(row.postId) / 1200
   const label = norm(row.label)
   const match = s.categories.find((c) => norm(c.name) === label) ?? s.categories.find((c) => label.length > 3 && (norm(c.name).startsWith(label) || label.startsWith(norm(c.name))))
@@ -458,9 +466,18 @@ export function GroupCompare({ s, category, comparison, title, posts }: { s: Sta
   const budgets = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
   const budget = budgets.find((b) => String(b.id) === compareWith)
   const oursOf = (r: Row): number | null => (budget ? budgetForRow(s, budget, r, category) : r.ours)
+  const total = (pick: (r: Row) => number) => comparison.rows.reduce((a, r) => a + pick(r), 0)
+  // Wat de vergelijking niet dekt: het echte totaal van de categorie (of van alle uitgaven) min de regels.
+  const scope = useMemo(() => {
+    const kinds = new Map(s.categories.map((c) => [c.id, c.kind]))
+    return s.posts.filter((p) => (category ? p.categoryId === category.id : !['INCOME', 'EXCLUDED'].includes(kinds.get(p.categoryId) ?? 'EXCLUDED')))
+  }, [s.rev, category?.id])
+  const scopeReal = useMemo(() => [...lastYearOf(s, categoryMap(s), scope).values()].reduce((a, v) => a + v, 0) / 1200, [s.rev, scope])
+  const scopeBudget = budget ? scope.reduce((a, p) => a + (lineOf(s, budget, p.id) ?? []).reduce((x, v) => x + v, 0), 0) / 1200 : 0
+  const covered = total((r) => oursOf(r) ?? 0)
+  const rest = (budget ? scopeBudget : scopeReal) - covered
   const groups = comparison.groups ?? []
   const us = groups.findIndex((g) => g.key === 'zoalsJullie')
-  const total = (pick: (r: Row) => number) => comparison.rows.reduce((a, r) => a + pick(r), 0)
   const oursLabel = budget ? `${budget.active ? '★ ' : ''}${budget.name}` : 'Jullie'
   const sources = [...new Set(comparison.rows.map((r) => r.source).filter(Boolean))]
   const estimate = comparison.rows.some((r) => r.estimate)
@@ -516,14 +533,22 @@ export function GroupCompare({ s, category, comparison, title, posts }: { s: Sta
               </tr>,
             ]
           })}
+          {Math.abs(rest) >= 5 && [
+            <tr key="rl" className="gc-label-row"><td colSpan={cols}>{category ? 'Overige posten' : 'Overige uitgaven'} (geen vergelijking)</td></tr>,
+            <tr key="r" className="gc-rest">
+              <td className="gc-name">{category ? 'Overige posten' : 'Overige uitgaven'} <small>geen vergelijking</small></td>
+              {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>–</td>)}
+              <td className="gc-ours">{euro(cents(rest))}</td>
+            </tr>,
+          ]}
         </tbody>
-        {comparison.rows.length > 1 && (
+        {(comparison.rows.length > 1 || Math.abs(rest) >= 5) && (
           <tfoot>
             <tr className="gc-label-row"><td colSpan={cols}>Samen</td></tr>
             <tr>
               <td className="gc-name">Samen</td>
               {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>{euro(cents(total((r) => r.values?.[j] ?? 0)))}</td>)}
-              <td className="gc-ours">{euro(cents(total((r) => oursOf(r) ?? 0)))}</td>
+              <td className="gc-ours">{euro(cents(covered + (Math.abs(rest) >= 5 ? rest : 0)))}</td>
             </tr>
           </tfoot>
         )}
@@ -546,8 +571,8 @@ function IdeaCard({ s, idea, decision, onDecide, showPost }: { s: State; idea: I
   const post = idea.postId != null ? postMap(s).get(idea.postId) : undefined
   const targets: Budget[] = [...s.budgets.filter((b) => !b.active), ...s.budgets.filter((b) => b.active)]
   const saving = idea.savingMin === idea.savingMax || idea.savingMax <= 0
-    ? `− ${euro(cents(idea.savingMin))} per jaar`
-    : `− ${euro(cents(idea.savingMin))} tot ${euro(cents(idea.savingMax))} per jaar`
+    ? `− ${euro(cents(idea.savingMin / 12))} per maand (− ${euro(cents(idea.savingMin))} per jaar)`
+    : `− ${euro(cents(idea.savingMin / 12))} tot ${euro(cents(idea.savingMax / 12))} per maand`
   const applied = (decision?.budgets ?? []).map((id) => s.budgets.find((b) => b.id === id)).filter((b): b is Budget => !!b)
 
   const apply = async (budget: Budget) => {
@@ -571,7 +596,7 @@ function IdeaCard({ s, idea, decision, onDecide, showPost }: { s: State; idea: I
     <div className="an-idea">
       <div className="an-idea-top"><b>{showPost && post ? `${post.name}: ` : ''}{idea.title}</b>{idea.savingMin > 0 && <span className="an-save">{saving}</span>}</div>
       <p>{idea.text}</p>
-      {canApply && <p className="an-idea-post">{post!.name}: {euro(cents(idea.newYearAmount!))} per jaar</p>}
+      {canApply && <p className="an-idea-post">{post!.name}: {euro(cents(idea.newYearAmount! / 12))} per maand ({euro(cents(idea.newYearAmount!))} per jaar)</p>}
       {applied.length > 0 && <p className="an-idea-post"><span className="an-tag respect">✓ in {applied.map((b) => b.name).join(' en ')}</span></p>}
       <div className="an-acts">
         {canApply && left.map((b, i) => (
