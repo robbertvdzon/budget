@@ -1088,3 +1088,4 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .field select.input { height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; font-size: 16px; }
 .choice-budget-input { display: flex; align-items: center; gap: 10px; }
 .choice-budget-input input { flex: 1; }
+.gc-pick { flex-wrap: wrap; margin: 4px 0 10px; }

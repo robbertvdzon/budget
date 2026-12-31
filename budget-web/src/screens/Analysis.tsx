@@ -318,7 +318,7 @@ function Report({ s, category, analysis, content, household, sample, others, onP
       {content.budgetText && <p className="muted an-note-text">{content.budgetText}</p>}
 
       {content.comparison && content.comparison.rows.length > 0 && (
-        <Benchmark comparison={content.comparison} profile={profile} posts={posts} />
+        <Benchmark s={s} category={category} comparison={content.comparison} profile={profile} posts={posts} />
       )}
 
       {adviceIdeas(content).length > 0 && (
@@ -394,9 +394,9 @@ function BudgetCompare({ s, category, period }: { s: State; category: Category; 
   )
 }
 
-function Benchmark({ comparison, profile, posts, title = 'Vergeleken met andere huishoudens' }: { comparison: Comparison; profile: string[]; posts: Map<number, { name: string }>; title?: string }) {
+function Benchmark({ s, category, comparison, profile, posts, title = 'Vergeleken met andere huishoudens' }: { s: State; category: Category | null; comparison: Comparison; profile: string[]; posts: Map<number, { name: string }>; title?: string }) {
   if (comparison.groups?.length === 5 && comparison.rows.every((r) => r.values?.length === 5)) {
-    return <GroupCompare comparison={comparison} title={title} posts={posts} />
+    return <GroupCompare s={s} category={category} comparison={comparison} title={title} posts={posts} />
   }
   const max = Math.max(...comparison.rows.flatMap((r) => [r.ours, r.typical]), 1)
   const ours = comparison.rows.reduce((a, r) => a + r.ours, 0)
@@ -435,10 +435,33 @@ function Benchmark({ comparison, profile, posts, title = 'Vergeleken met andere 
 const SHORT: Record<string, string> = { minimum: 'Minimum', modaal: 'Modaal', dubbelModaal: '2× modaal', zoalsJullie: 'Zoals jullie', hoger: 'Hoger' }
 const thousands = (euros: number) => `€ ${Math.round(euros / 1000)}k`
 
-export function GroupCompare({ comparison, title, posts }: { comparison: Comparison; title: string; posts?: Map<number, { name: string }> }) {
+const COMPARE_KEY = 'budget.compareWith'
+const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+/**
+ * Wat een budget per maand reserveert voor een regel van de vergelijking, in euro's: bij een post
+ * (postId) die post, anders de categorie met dezelfde naam als de regel. `null` als er niets past.
+ */
+function budgetForRow(s: State, budget: Budget, row: Row, category: Category | null): number | null {
+  const year = (postId: number) => (lineOf(s, budget, postId) ?? []).reduce((a, v) => a + v, 0)
+  if (row.postId != null && s.posts.some((p) => p.id === row.postId)) return year(row.postId) / 1200
+  const label = norm(row.label)
+  const match = s.categories.find((c) => norm(c.name) === label) ?? s.categories.find((c) => label.length > 3 && (norm(c.name).startsWith(label) || label.startsWith(norm(c.name))))
+    ?? (category && norm(category.name) === label ? category : undefined)
+  if (!match) return null
+  return s.posts.filter((p) => p.categoryId === match.id).reduce((a, p) => a + year(p.id), 0) / 1200
+}
+
+export function GroupCompare({ s, category, comparison, title, posts }: { s: State; category: Category | null; comparison: Comparison; title: string; posts?: Map<number, { name: string }> }) {
+  const [compareWith, setCompareWithState] = useState<string>(() => { try { return localStorage.getItem(COMPARE_KEY) ?? 'real' } catch { return 'real' } })
+  const setCompareWith = (value: string) => { setCompareWithState(value); try { localStorage.setItem(COMPARE_KEY, value) } catch { /* alleen voor nu */ } }
+  const budgets = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
+  const budget = budgets.find((b) => String(b.id) === compareWith)
+  const oursOf = (r: Row): number | null => (budget ? budgetForRow(s, budget, r, category) : r.ours)
   const groups = comparison.groups ?? []
   const us = groups.findIndex((g) => g.key === 'zoalsJullie')
   const total = (pick: (r: Row) => number) => comparison.rows.reduce((a, r) => a + pick(r), 0)
+  const oursLabel = budget ? `${budget.active ? '★ ' : ''}${budget.name}` : 'Jullie'
   const sources = [...new Set(comparison.rows.map((r) => r.source).filter(Boolean))]
   const estimate = comparison.rows.some((r) => r.estimate)
   const cols = groups.length + 1
@@ -447,8 +470,19 @@ export function GroupCompare({ comparison, title, posts }: { comparison: Compari
       <div className="an-sec">{title}</div>
       <p className="muted an-note-text">
         Wat huishoudens zoals jullie ({comparison.group}) per maand uitgeven, bij vijf verschillende netto inkomens. De laatste kolom is wat jullie
-        de afgelopen 12 maanden gemiddeld per maand uitgaven; oranje betekent ruim boven de groep met jullie inkomen.
+        de afgelopen 12 maanden gemiddeld per maand uitgaven, of wat een budget per maand reserveert; oranje betekent ruim boven de groep
+        met jullie inkomen.
       </p>
+      {budgets.length > 0 && (
+        <div className="segmented gc-pick" role="group" aria-label="Wat de laatste kolom laat zien">
+          <button className={budget ? '' : 'is-active'} aria-pressed={!budget} onClick={() => setCompareWith('real')}>Werkelijk 12 mnd</button>
+          {budgets.map((b) => (
+            <button key={b.id} className={budget?.id === b.id ? 'is-active' : ''} aria-pressed={budget?.id === b.id} onClick={() => setCompareWith(String(b.id))}>
+              {b.active ? '★ ' : ''}{b.name}
+            </button>
+          ))}
+        </div>
+      )}
       <dl className="gc-legend">
         {groups.map((g) => (
           <div key={g.key} className={g.key === 'zoalsJullie' ? 'is-us' : ''}>
@@ -464,7 +498,7 @@ export function GroupCompare({ comparison, title, posts }: { comparison: Compari
             {groups.map((g, i) => (
               <th key={g.key} className={i === us ? 'is-us' : ''} title={g.label}>{SHORT[g.key] ?? g.label}<small>{thousands(g.netIncomePerYear)}</small></th>
             ))}
-            <th className="gc-ours">Jullie</th>
+            <th className="gc-ours" title={oursLabel}>{budget ? 'Budget' : 'Jullie'}<small>{budget ? budget.name : 'werkelijk'}</small></th>
           </tr>
         </thead>
         <tbody>
@@ -475,7 +509,10 @@ export function GroupCompare({ comparison, title, posts }: { comparison: Compari
               <tr key={i}>
                 <td className="gc-name" title={[name, r.source].filter(Boolean).join(' · ') || undefined}>{r.label}</td>
                 {(r.values ?? []).map((v, j) => <td key={j} className={j === us ? 'is-us' : ''}>{r.estimate ? '≈ ' : ''}{euro(cents(v))}</td>)}
-                <td className={`gc-ours${r.ours > (r.values?.[us] ?? r.typical) * 1.1 ? ' is-high' : ''}`}>{euro(cents(r.ours))}</td>
+                {(() => {
+                  const v = oursOf(r)
+                  return <td className={`gc-ours${v !== null && v > (r.values?.[us] ?? r.typical) * 1.1 ? ' is-high' : ''}`}>{v === null ? '–' : euro(cents(v))}</td>
+                })()}
               </tr>,
             ]
           })}
@@ -486,7 +523,7 @@ export function GroupCompare({ comparison, title, posts }: { comparison: Compari
             <tr>
               <td className="gc-name">Samen</td>
               {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>{euro(cents(total((r) => r.values?.[j] ?? 0)))}</td>)}
-              <td className="gc-ours">{euro(cents(total((r) => r.ours)))}</td>
+              <td className="gc-ours">{euro(cents(total((r) => oursOf(r) ?? 0)))}</td>
             </tr>
           </tfoot>
         )}
