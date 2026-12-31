@@ -23,7 +23,8 @@ object InsightPrompt {
    - Maak een regel per post met een bedrag (behalve een kleine Overig), met "postId"; een regel mag
      ook een paar posten samen dekken ("postId" null) als er alleen voor het geheel cijfers zijn.
      Zet in "postIds" altijd alle posten die de regel dekt (één bij een gewone regel; bij de analyse
-     van het geheel mag het leeg blijven). Posten waar je echt geen cijfers voor vindt (zoals
+     van het geheel ALTIJD een lege lijst: daar zijn de regels categorieën, geen posten, en
+     categorienummers horen hier niet in). Posten waar je echt geen cijfers voor vindt (zoals
      werkgereedschap of zakelijke software) laat je weg: de app toont die zelf als "Overige posten".
      "ours" is wat dit huishouden per maand uitgeeft, "values" zijn de vijf bedragen per maand van
      de groepen, in dezelfde volgorde als "groups". "typical" is gelijk aan de waarde van "zoalsJullie".
