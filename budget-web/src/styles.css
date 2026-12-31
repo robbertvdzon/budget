@@ -1135,6 +1135,18 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
   .pr-plan-tiles td { font-size: 9pt; }
   .pr-doc h3 { font-size: 9pt; margin: 10pt 0 3pt; }
   .pr-compare { break-after: page; }
+  .pr-compare-title { font-size: 12pt; margin: 6pt 0 3pt; }
+  .pr-key { font-size: 8pt; line-height: 1.4; margin-bottom: 6pt; }
+  .pr-cmp { width: auto; font-size: 8.5pt; }
+  .pr-cmp th, .pr-cmp td { padding: 2pt 6pt; }
+  .pr-cmp td:first-child { padding-right: 14pt; }
+  .pr-cmp .is-us { background: #e8eefc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pr-cmp .pr-cmp-b { font-weight: 650; }
+  .pr-cmp th.pr-cmp-b:first-of-type, .pr-cmp td.pr-cmp-b { border-left: 0; }
+  .pr-cmp .is-high { font-weight: 850; text-decoration: underline; }
+  .pr-cmp .pr-cmp-rest td { color: #666; }
+  .pr-cmp .pr-cmp-total td { font-weight: 750; border-top: 1pt solid #444; }
+  .pr-low { border: 0.5pt solid #bbb; padding: 5pt 8pt; margin-top: 6pt; break-inside: avoid; font-size: 8.5pt; }
   .pr-advice li { margin: 0 0 3pt; line-height: 1.35; }
   .pr-plan { table-layout: fixed; }
   .pr-plan .pr-c-post { width: 22%; }

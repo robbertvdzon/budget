@@ -438,7 +438,7 @@ function Benchmark({ s, category, comparison, profile, posts, title = 'Vergeleke
 
 /** De vergelijking met vijf groepen (minimum, modaal, dubbel modaal, zoals jullie, hoger), per maand. */
 /** Korte kolomkoppen voor de vijf groepen; de volledige omschrijving staat in de uitleg erboven. */
-const SHORT: Record<string, string> = { minimum: 'Minimum', modaal: 'Modaal', dubbelModaal: '2× modaal', zoalsJullie: 'Zoals jullie', hoger: 'Hoger' }
+export const SHORT: Record<string, string> = { minimum: 'Minimum', modaal: 'Modaal', dubbelModaal: '2× modaal', zoalsJullie: 'Zoals jullie', hoger: 'Hoger' }
 const thousands = (euros: number) => `€ ${Math.round(euros / 1000)}k`
 
 const COMPARE_KEY = 'budget.compareWith'
@@ -448,7 +448,7 @@ const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
  * Wat een budget per maand reserveert voor een regel van de vergelijking, in euro's: bij een post
  * (postId) die post, anders de categorie met dezelfde naam als de regel. `null` als er niets past.
  */
-function budgetForRow(s: State, budget: Budget, row: Row, category: Category | null): number | null {
+export function budgetForRow(s: State, budget: Budget, row: Row, category: Category | null): number | null {
   const year = (postId: number) => (lineOf(s, budget, postId) ?? []).reduce((a, v) => a + v, 0)
   const ids = (row.postIds ?? []).filter((id) => s.posts.some((p) => p.id === id))
   if (ids.length > 0) return ids.reduce((a, id) => a + year(id), 0) / 1200
@@ -568,7 +568,7 @@ export function GroupCompare({ s, category, comparison, title, posts }: { s: Sta
 }
 
 /** Een lap tekst als losse zinnen, zodat het als punten leesbaar is. */
-function points(text: string): string[] {
+export function points(text: string): string[] {
   return text.split(/(?<=[.!?])\s+(?=[A-Z0-9€"(])/).map((t) => t.trim()).filter(Boolean)
 }
 

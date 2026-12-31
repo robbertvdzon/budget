@@ -8,7 +8,7 @@ import { setLook, useLook } from '../outlook'
 import { Icon } from '../ui'
 import { savedPerYear } from './Choices'
 import { lastYearOf } from './Saving'
-import { GroupCompare, type Comparison } from './Analysis'
+import { budgetForRow, points, SHORT, type Comparison } from './Analysis'
 
 export interface PlanItem {
   postIds: number[]
@@ -349,6 +349,87 @@ function PostEdit({ s, post, budgets, factor, per }: { s: State; post: Post; bud
   )
 }
 
+/** Korte kop voor een budget: beginletters (of de eerste twee letters van één woord) plus de laatste twee cijfers van een jaartal. */
+function shortName(name: string, taken: Set<string>): string {
+  const words = name.split(/\s+/).filter((w) => !/\d/.test(w))
+  const year = name.match(/\d{2}(\d{2})/)?.[1] ?? ''
+  const letters = words.length === 1 ? words[0].slice(0, 2) : words.map((w) => w[0].toUpperCase()).join('')
+  let base = (letters.charAt(0).toUpperCase() + letters.slice(1)) + year
+  for (let n = 3; taken.has(base) && words[0] && n <= words[0].length; n++) base = words[0].slice(0, n) + year
+  taken.add(base)
+  return base
+}
+
+const GROUP_SHORT: Record<string, string> = { minimum: 'Min', modaal: 'Mod', dubbelModaal: '2×M', zoalsJullie: 'Jul', hoger: 'Hog' }
+
+/** De vergelijking met andere huishoudens op papier: smal, alle budgetten naast elkaar, alleen getallen. */
+function PrintCompare({ s, comparison }: { s: State; comparison: Comparison }) {
+  const groups = comparison.groups ?? []
+  const us = groups.findIndex((g) => g.key === 'zoalsJullie')
+  const budgets = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
+  const taken = new Set<string>()
+  const short = budgets.map((b) => shortName(b.name, taken))
+  const n = (euros: number | null) => (euros === null ? '–' : Math.round(euros).toLocaleString('nl-NL'))
+  const kinds = new Map(s.categories.map((c) => [c.id, c.kind]))
+  const scope = s.posts.filter((p) => !['INCOME', 'EXCLUDED'].includes(kinds.get(p.categoryId) ?? 'EXCLUDED'))
+  const scopeOf = (b: Budget) => scope.reduce((a, p) => a + (lineOf(s, b, p.id) ?? []).reduce((x, v) => x + v, 0), 0) / 1200
+  const rowsOf = (b: Budget) => comparison.rows.reduce((a, r) => a + (budgetForRow(s, b, r, null) ?? 0), 0)
+  const sumGroup = (j: number) => comparison.rows.reduce((a, r) => a + (r.values?.[j] ?? 0), 0)
+  return (
+    <>
+      <h2 className="pr-compare-title">Vergeleken met andere huishoudens</h2>
+      <p className="pr-about pr-key">
+        Bedragen in euro per maand. De eerste vijf kolommen zijn schattingen van wat een huishouden zoals jullie
+        ({comparison.group}) uitgeeft bij een ander netto inkomen:{' '}
+        {groups.map((g, j) => <span key={g.key}><b>{GROUP_SHORT[g.key] ?? g.label}</b> = {SHORT[g.key] ?? g.label} (€ {Math.round(g.netIncomePerYear / 1000)}k per jaar){j < groups.length - 1 ? ', ' : '. '}</span>)}
+        Daarna de budgetten: {budgets.map((b, j) => <span key={b.id}><b>{short[j]}</b> = {b.active ? '★ ' : ''}{b.name}{j < budgets.length - 1 ? ', ' : '. '}</span>)}
+        Onderstreept = ruim boven {SHORT.zoalsJullie.toLowerCase()}.
+      </p>
+      <table className="pr-table pr-cmp">
+        <thead>
+          <tr>
+            <th>Per maand</th>
+            {groups.map((g, j) => <th key={g.key} className={`num${j === us ? ' is-us' : ''}`}>{GROUP_SHORT[g.key] ?? g.label}</th>)}
+            {budgets.map((b, j) => <th key={b.id} className="num pr-cmp-b">{short[j]}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {comparison.rows.map((r, i) => {
+            const typical = r.values?.[us] ?? r.typical
+            return (
+              <tr key={i}>
+                <td>{r.label}</td>
+                {groups.map((g, j) => <td key={g.key} className={`num${j === us ? ' is-us' : ''}`}>{n(r.values?.[j] ?? null)}</td>)}
+                {budgets.map((b) => {
+                  const v = budgetForRow(s, b, r, null)
+                  return <td key={b.id} className={`num pr-cmp-b${v !== null && v > typical * 1.1 ? ' is-high' : ''}`}>{n(v)}</td>
+                })}
+              </tr>
+            )
+          })}
+          <tr className="pr-cmp-rest">
+            <td>Overige uitgaven</td>
+            {groups.map((g, j) => <td key={g.key} className={`num${j === us ? ' is-us' : ''}`}>–</td>)}
+            {budgets.map((b) => <td key={b.id} className="num pr-cmp-b">{n(scopeOf(b) - rowsOf(b))}</td>)}
+          </tr>
+          <tr className="pr-cmp-total">
+            <td>Samen</td>
+            {groups.map((g, j) => <td key={g.key} className={`num${j === us ? ' is-us' : ''}`}>{n(sumGroup(j))}</td>)}
+            {budgets.map((b) => <td key={b.id} className="num pr-cmp-b">{n(scopeOf(b))}</td>)}
+          </tr>
+        </tbody>
+      </table>
+      {comparison.text && <ul className="pr-list pr-advice">{points(comparison.text).map((t, k) => <li key={k}>{t}</li>)}</ul>}
+      {comparison.lowIncomeText && (
+        <div className="pr-low">
+          <b>Hoe komt een huishouden met minder inkomen rond?</b>
+          <ul className="pr-list pr-advice">{points(comparison.lowIncomeText).map((t, k) => <li key={k}>{t}</li>)}</ul>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** Een lap tekst als losse zinnen, om als punten te tonen. */
 function sentences(text: string): string[] {
   return text.split(/(?<=[.!?])\s+(?=[A-Z0-9€"(])/).map((t) => t.trim()).filter(Boolean)
@@ -403,7 +484,7 @@ export function SavingsReport({ s }: { s: State }) {
       {comparison && (
         <div className="pr-compare">
           <p className="pr-sub">Uit de totaalanalyse van {dateText(comparison.when)}</p>
-          <GroupCompare s={s} category={null} comparison={comparison.comparison} title="Vergeleken met andere huishoudens" />
+          <PrintCompare s={s} comparison={comparison.comparison} />
         </div>
       )}
       <p className="pr-sub">Gemaakt op {new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })}{done ? ` · AI-plan van ${dateText(done.requestedAt)}` : ''} · bedragen per maand</p>
