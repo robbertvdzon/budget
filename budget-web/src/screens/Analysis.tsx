@@ -26,19 +26,18 @@ interface Analysis {
   content: Content | null
   decisions: Record<string, Decision>
 }
-export interface Household { composition: string; age: string; income: string; housing: string; work: string }
+export interface Household { composition: string; age: string; income: string; housing: string; work: string; incomeYear?: string }
 interface Batch { categories: number; done: number; failed: number; totalId: number | null; finished: boolean }
 interface Overview { configured: boolean; sample: boolean; note: string; monthly: boolean; household: Household; analyses: Analysis[]; batch?: Batch | null }
 
 const HOUSEHOLD: { key: keyof Household; label: string; options: string[] }[] = [
   { key: 'composition', label: 'Samenstelling', options: ['Alleenstaand', 'Alleenstaand met kinderen', 'Paar, geen thuiswonende kinderen', 'Paar met kinderen', 'Anders'] },
   { key: 'age', label: 'Leeftijd', options: ['Onder 30 jaar', '30 – 45 jaar', '45 – 50 jaar', '50 – 55 jaar', '55 – 65 jaar', '65 jaar en ouder'] },
-  { key: 'income', label: 'Netto inkomen per maand (samen)', options: ['Onder € 2.000', '€ 2.000 – 3.000', '€ 3.000 – 4.000', '€ 4.000 – 5.000', '€ 5.000 – 6.000', '€ 6.000 – 8.000', 'Boven € 8.000'] },
   { key: 'housing', label: 'Wonen', options: ['Huurhuis', 'Koophuis', 'Anders'] },
   { key: 'work', label: 'Werk', options: ['Loondienst', 'Zzp', 'Zzp en loondienst', 'Gepensioneerd', 'Anders'] },
 ]
 
-const dateText = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })
+const dateText = (iso: string) => new Date(iso).toLocaleString('nl-NL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
 const minutes = (a: Analysis) => (a.finishedAt ? Math.max(1, Math.round((Date.parse(a.finishedAt) - Date.parse(a.requestedAt)) / 60000)) : 0)
 const cents = (euros: number) => Math.round(euros * 100)
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -207,10 +206,12 @@ export function AnalysisTab({ s, category }: { s: State; category: Category | nu
         {!Object.values(data.household).some(Boolean) && (
           <div className="card an-side an-warn">
             <b>Vul eerst jullie huishouden in</b>
-            <p className="small">Zonder samenstelling, leeftijd en inkomen kan de AI alleen vergelijken met het gemiddelde van álle Nederlanders.</p>
+            <p className="small">Zonder samenstelling en leeftijd kan de AI alleen vergelijken met het gemiddelde van álle Nederlanders.{category && <> <a className="link" href="#/meer/analyse">Invullen</a></>}</p>
           </div>
         )}
-        <HouseholdCard household={data.household} onSaved={(household) => setData({ ...data, household })} />
+        {category
+          ? <HouseholdLine s={s} household={data.household} />
+          : <HouseholdCard s={s} household={data.household} onSaved={(household) => setData({ ...data, household })} />}
         <div className="card an-side">
           <h3>Elke maand</h3>
           <label className="an-row">
@@ -270,7 +271,7 @@ function Report({ s, category, analysis, content, household, sample, others, onP
 }) {
   const posts = postMap(s)
   const from = addMonths(analysis.period, -23)
-  const profile = [household.composition, household.age, household.income && `netto ${household.income}`, household.housing].filter(Boolean)
+  const profile = [household.composition, household.age, household.incomeYear && `netto € ${Number(household.incomeYear).toLocaleString('nl-NL')} per jaar`, household.housing].filter((x): x is string => !!x)
   return (
     <div className="card an-card">
       <div className="an-head">
@@ -567,7 +568,35 @@ function NoteCard({ categoryId, note, onSaved }: { categoryId: number; note: str
   )
 }
 
-function HouseholdCard({ household, onSaved }: { household: Household; onSaved: (h: Household) => void }) {
+/** Wat het actieve budget voor alle inkomstencategorieën samen verwacht, in centen per jaar. */
+function budgetIncome(s: State): number {
+  const budget = s.budgets.find((b) => b.active)
+  if (!budget) return 0
+  const income = new Set(s.categories.filter((c) => c.kind === 'INCOME').map((c) => c.id))
+  const postCat = new Map(s.posts.map((p) => [p.id, p.categoryId]))
+  return budget.lines.filter((l) => income.has(postCat.get(l.postId) ?? -1)).reduce((sum, l) => sum + l.months.reduce((a, m) => a + m, 0), 0) * 100
+}
+
+/** In de analyse van een categorie: één regel over het huishouden, met een link naar waar je het wijzigt. */
+function HouseholdLine({ s, household }: { s: State; household: Household }) {
+  const year = Number(household.incomeYear || 0) * 100 || budgetIncome(s)
+  const parts = [household.composition, household.age, year > 0 ? `${euro(year)} netto per jaar` : ''].filter(Boolean)
+  return (
+    <div className="card an-side">
+      <h3>Ons huishouden</h3>
+      <p className="muted small">{parts.length ? parts.join(' · ') : 'Nog niet ingevuld.'} <a className="link" href="#/meer/analyse">Wijzigen</a></p>
+    </div>
+  )
+}
+
+function HouseholdCard({ s, household, onSaved }: { s: State; household: Household; onSaved: (h: Household) => void }) {
+  const suggestion = budgetIncome(s)
+  const [income, setIncome] = useState(household.incomeYear ?? '')
+  const saveIncome = (text: string) => {
+    const digits = text.replace(/[^0-9]/g, '')
+    setIncome(digits)
+    if (digits !== (household.incomeYear ?? '')) change('incomeYear', digits)
+  }
   const change = (key: keyof Household, value: string) => {
     const next = { ...household, [key]: value }
     onSaved(next)
@@ -576,13 +605,22 @@ function HouseholdCard({ household, onSaved }: { household: Household; onSaved: 
   return (
     <div className="card an-side">
       <h3>Ons huishouden</h3>
-      <p className="muted small">Geldt voor alle categorieën. De AI vergelijkt met huishoudens zoals jullie, met vijf verschillende inkomens; jullie netto jaarinkomen haalt de app uit de inkomsten in het actieve budget (zonder giften).</p>
+      <p className="muted small">Geldt voor alle analyses. De AI vergelijkt met huishoudens zoals jullie, met vijf verschillende inkomens.</p>
+      <label className="an-field">
+        <span>Netto jaarinkomen (samen, zonder giften)</span>
+        <input className="input" inputMode="numeric" placeholder={suggestion > 0 ? String(Math.round(suggestion / 100)) : 'bijvoorbeeld 80000'} value={income}
+          onChange={(e) => setIncome(e.target.value)} onBlur={(e) => saveIncome(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') saveIncome((e.target as HTMLInputElement).value) }} />
+      </label>
+      {!household.incomeYear && suggestion > 0 && (
+        <p className="muted small">Leeg = {euro(suggestion)} uit de inkomsten in het actieve budget. <button className="link" onClick={() => saveIncome(String(Math.round(suggestion / 100)))}>Overnemen</button></p>
+      )}
       {HOUSEHOLD.map((field) => (
         <label key={field.key} className="an-field">
           <span>{field.label}</span>
-          <select value={household[field.key]} onChange={(e) => change(field.key, e.target.value)}>
+          <select value={household[field.key] ?? ''} onChange={(e) => change(field.key, e.target.value)}>
             <option value="">Niet ingevuld</option>
-            {[...field.options, ...(household[field.key] && !field.options.includes(household[field.key]) ? [household[field.key]] : [])]
+            {[...field.options, ...(household[field.key] && !field.options.includes(household[field.key] ?? '') ? [household[field.key] ?? ''] : [])]
               .map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
         </label>

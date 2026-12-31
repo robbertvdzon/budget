@@ -1052,3 +1052,24 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .gift-switch { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .gift-switch label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
 .page > .gift-switch { margin: 0 0 12px; }
+
+/* Logboek van keuzes: bezuinigd of bewust gehouden */
+.choices-section { margin-top: 20px; }
+.choices-section .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.choices-section h2 { font-size: 18px; margin: 0; }
+.choice-total { margin: 4px 0 8px; font-size: 15px; }
+.choice-list { display: flex; flex-direction: column; }
+.choice-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.choice-row:last-child { border-bottom: 0; }
+.choice-row:hover { background: var(--surface-2, rgba(0,0,0,.03)); }
+.choice-icon { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-bg, #e6f4ea); color: var(--ok-text, #1e7b3a); }
+.choice-icon.is-kept { background: var(--accent-bg, #e8eefc); color: var(--accent, #3b5bdb); }
+.choice-year { flex: none; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
+.choice-year small { font-weight: 500; color: var(--text-2); font-size: 12px; }
+.choice-year.is-saved { color: var(--ok-text, #1e7b3a); }
+.choice-kind { margin-bottom: 14px; }
+.choice-amounts { display: flex; gap: 12px; }
+.choice-amounts > * { flex: 1; }
+.field select.input { height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; font-size: 16px; }
+.choice-budget-input { display: flex; align-items: center; gap: 10px; }
+.choice-budget-input input { flex: 1; }

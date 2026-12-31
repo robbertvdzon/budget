@@ -627,4 +627,23 @@ class BudgetApiTest {
         assertEquals("DONE", total.path("status").asText()) { total.toString() }
         assertEquals(0, total.path("categoryId").asLong())
     }
+
+    @Test @Order(44)
+    fun `een bezuiniging in het logboek blijft staan als de post weg is`() {
+        val ledger = get("/ledger")
+        val postNode = ledger.path("posts").first { it.path("type").asText() == "R" }
+        val postId = postNode.path("id").asLong()
+        val saved = post("/choices", mapOf("kind" to "SAVED", "date" to "2026-12-01", "postId" to postId, "title" to "Ander abonnement",
+            "beforeMonth" to 118, "afterMonth" to 75, "note" to "contract tot 2028"))
+        val choice = saved.path("meta").path("choices").first()
+        assertEquals("Ander abonnement", choice.path("title").asText())
+        assertEquals(postNode.path("name").asText(), choice.path("postName").asText())
+        assertEquals(0, java.math.BigDecimal("75").compareTo(choice.path("afterMonth").decimalValue()))
+        post("/choices", mapOf("kind" to "KEPT", "date" to "2026-12-02", "title" to "Sportschool houden we"))
+        assertEquals(400, postStatus("/choices", mapOf("kind" to "SAVED", "date" to "2026-12-02", "title" to "")))
+        assertEquals(400, postStatus("/choices", mapOf("kind" to "ANDERS", "date" to "2026-12-02", "title" to "x")))
+        val id = choice.path("id").asLong()
+        assertTrue(rest.exchange("/api/v1/choices/$id", HttpMethod.DELETE, null, String::class.java).statusCode.is2xxSuccessful)
+        assertEquals(1, get("/ledger").path("choices").size())
+    }
 }

@@ -78,6 +78,13 @@ data class Txn(val id: String, val n: Long, val accountId: String, val booked: L
  */
 data class NotFixed(val merchantKey: String = "", val categoryId: Long = 0, val label: String = "")
 
+/**
+ * Een keuze uit het logboek: een doorgevoerde bezuiniging ([kind] SAVED) of iets dat bewust zo blijft
+ * (KEPT). Bedragen per maand in euro's; de namen blijven staan als de post of categorie verdwijnt.
+ */
+data class Choice(val id: Long, val kind: String, val onDate: LocalDate, val categoryName: String, val postId: Long?, val postName: String,
+    val title: String, val beforeMonth: BigDecimal?, val afterMonth: BigDecimal?, val note: String, val createdBy: String, val createdAt: Instant)
+
 /** Een ingelezen creditcardafschrift: [balance] is wat de kaartmaatschappij daarna van de bankrekening afschrijft. */
 data class CardStatementRow(val card: String, val date: LocalDate, val balance: BigDecimal, val lines: Int)
 
@@ -256,6 +263,31 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
     }
 
     // ---- geen vaste last
+    private val choiceMapper = RowMapper { rs, _ ->
+        Choice(rs.getLong("id"), rs.getString("kind"), rs.getDate("on_date").toLocalDate(), rs.getString("category_name"), rs.longOrNull("post_id"),
+            rs.getString("post_name"), rs.getString("title"), rs.getBigDecimal("before_month"), rs.getBigDecimal("after_month"), rs.getString("note"),
+            rs.getString("created_by"), rs.getTimestamp("created_at").toInstant())
+    }
+    fun choices(): List<Choice> = jdbc.query("select * from choice order by on_date desc, id desc", choiceMapper)
+    fun insertChoice(c: Choice): Long {
+        val keys = org.springframework.jdbc.support.GeneratedKeyHolder()
+        jdbc.update({ con ->
+            con.prepareStatement("insert into choice (kind, on_date, category_name, post_id, post_name, title, before_month, after_month, note, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf("id")).apply {
+                setString(1, c.kind); setDate(2, Date.valueOf(c.onDate)); setString(3, c.categoryName); setObject(4, c.postId); setString(5, c.postName)
+                setString(6, c.title); setBigDecimal(7, c.beforeMonth); setBigDecimal(8, c.afterMonth); setString(9, c.note); setString(10, c.createdBy)
+                setTimestamp(11, Timestamp.from(c.createdAt))
+            }
+        }, keys)
+        return keys.key!!.toLong()
+    }
+    fun updateChoice(c: Choice) = jdbc.update(
+        "update choice set kind = ?, on_date = ?, category_name = ?, post_id = ?, post_name = ?, title = ?, before_month = ?, after_month = ?, note = ? where id = ?",
+        c.kind, Date.valueOf(c.onDate), c.categoryName, c.postId, c.postName, c.title, c.beforeMonth, c.afterMonth, c.note, c.id)
+    fun deleteChoice(id: Long) = jdbc.update("delete from choice where id = ?", id)
+    fun restoreChoice(c: Choice) = jdbc.update(
+        "insert into choice (id, kind, on_date, category_name, post_id, post_name, title, before_month, after_month, note, created_by, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        c.id, c.kind, Date.valueOf(c.onDate), c.categoryName, c.postId, c.postName, c.title, c.beforeMonth, c.afterMonth, c.note, c.createdBy, Timestamp.from(c.createdAt))
+
     fun notFixed(): List<NotFixed> = jdbc.query("select * from not_fixed order by merchant_key, category_id, label") { rs, _ ->
         NotFixed(rs.getString("merchant_key"), rs.getLong("category_id"), rs.getString("label"))
     }

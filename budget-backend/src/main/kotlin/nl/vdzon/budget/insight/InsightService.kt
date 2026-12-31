@@ -28,7 +28,9 @@ data class Analysis(val id: Long, val categoryId: Long, val period: String, val 
     val finishedAt: Instant?, val error: String?, val content: JsonNode?, val decisions: JsonNode)
 
 /** Het profiel van het huishouden, in bandbreedtes. Bepaalt met welke huishoudens de AI vergelijkt. */
-data class Household(val composition: String = "", val age: String = "", val income: String = "", val housing: String = "", val work: String = "")
+data class Household(val composition: String = "", val age: String = "", val income: String = "", val housing: String = "", val work: String = "",
+    /** Het netto jaarinkomen samen (zonder giften), zoals het huishouden het zelf invult; leeg = uit het budget. */
+    val incomeYear: String = "")
 
 data class NoteRequest(val note: String = "")
 data class MonthlyRequest(val on: Boolean = false)
@@ -118,7 +120,8 @@ class InsightService(
 
     fun saveHousehold(h: Household): Household {
         fun clean(v: String) = v.trim().take(80)
-        val value = Household(clean(h.composition), clean(h.age), clean(h.income), clean(h.housing), clean(h.work))
+        val year = h.incomeYear.filter { it.isDigit() }.take(9)
+        val value = Household(clean(h.composition), clean(h.age), clean(h.income), clean(h.housing), clean(h.work), year)
         repo.putSetting(HOUSEHOLD, mapper.writeValueAsString(value))
         return value
     }
@@ -221,6 +224,7 @@ class InsightService(
             "household" to household(),
             "netIncomePerYear" to netIncome(period),
             "note" to (repo.setting(noteKey(categoryId)) ?: ""),
+            "choices" to choicesFor(category.name),
             "posts" to posts.map { p ->
                 mapOf("id" to p.id, "name" to p.name, "description" to p.description,
                     "type" to p.type, "typeMeaning" to when (p.type) { "R" -> "terugkerend"; "E" -> "eenmalig"; else -> "overig (losse betalingen)" },
@@ -290,6 +294,7 @@ class InsightService(
             "household" to household(),
             "netIncomePerYear" to netIncome(period),
             "giftsPerYear" to years.associate { it.toString() to round(gifts[it]) },
+            "choices" to choicesFor(null),
             "note" to (repo.setting(noteKey(TOTAL)) ?: ""),
             "budgets" to budgets.map { mapOf("name" to it.name, "year" to it.year, "active" to it.active) },
             "categories" to categories.map { c ->
@@ -361,12 +366,19 @@ class InsightService(
             "failed" to statuses.count { it == "FAILED" }, "totalId" to b.totalId, "finished" to b.finished)
     }
 
+    /** Het logboek van keuzes (bezuinigd of bewust gehouden), voor één categorie of voor alles. */
+    private fun choicesFor(categoryName: String?) = repo.choices().filter { categoryName == null || it.categoryName == categoryName }.map { c ->
+        mapOf("kind" to (if (c.kind == "SAVED") "bezuinigd" else "bewust gehouden"), "date" to c.onDate.toString(), "category" to c.categoryName,
+            "post" to c.postName, "title" to c.title, "beforePerMonth" to c.beforeMonth, "afterPerMonth" to c.afterMonth, "note" to c.note)
+    }
+
     /**
      * Het netto jaarinkomen: wat het actieve budget voor de inkomstencategorieën verwacht (twaalf
      * maanden opgeteld). Echte bijschrijvingen bevatten soms giften of eenmalige bedragen; het budget
      * is wat het huishouden zelf als inkomen ziet. Zonder budget voor inkomsten: de laatste 12 maanden.
      */
     fun netIncome(period: YearMonth): BigDecimal {
+        household().incomeYear.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let { return it }
         val incomeCats = repo.categories().filter { it.kind == "INCOME" }.map { it.id }.toSet()
         val postCat = repo.posts().associate { it.id to it.categoryId }
         val budget = repo.budgets().firstOrNull { it.active }

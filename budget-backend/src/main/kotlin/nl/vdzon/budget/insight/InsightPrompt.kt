@@ -92,8 +92,12 @@ Wat je krijgt (zie de JSON onderaan):
   inkomensklasse, wonen, werk), "netIncomePerYear" (hun netto jaarinkomen volgens hun actieve
   budget, zonder giften; gebruik dit als hun inkomen, niet de losse bijschrijvingen), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
 - "previousComparison": de vergelijking uit de vorige analyse van deze categorie (of null).
+- "choices": het logboek van keuzes die het huishouden al maakte: "bezuinigd" (overgestapt,
+  opgezegd, met het bedrag per maand voor en na) of "bewust gehouden" (met reden). Stel niet opnieuw
+  voor wat al bezuinigd is, respecteer wat bewust gehouden is, en noem een bezuiniging gerust als die
+  in de bedragen terug te zien is (of juist niet).
 
-Wat het huishouden bewust zo wil, staat alleen in de toelichting ("note"), bij een post in
+Wat het huishouden bewust zo wil, staat alleen in de toelichting ("note"), in het logboek ("choices"), bij een post in
 "saveNote" of in hun antwoorden. Neem nooit zelf aan dat iets een bewuste keuze is.
 
 Wat je doet:
@@ -150,9 +154,12 @@ Wat je krijgt (zie de JSON onderaan):
   hun inkomen: bij de inkomstencategorieën kunnen giften of eenmalige bedragen zitten die nog niet
   als gift zijn aangemerkt), de giften per jaar
   (die tellen niet als eigen inkomen), het profiel ("household"), de toelichtingen ("note" per
-  categorie en voor het geheel), afgewezen ideeën en antwoorden op eerdere vragen.
+  categorie en voor het geheel), afgewezen ideeën en antwoorden op eerdere vragen;
+- "choices": het logboek van keuzes: "bezuinigd" (met bedrag per maand voor en na) of "bewust
+  gehouden". Tel de bezuinigingen mee in je beeld, stel ze niet opnieuw voor en respecteer wat bewust
+  gehouden is.
 
-Wat bewust zo is, staat alleen in een toelichting of antwoord. Neem nooit zelf aan dat iets een bewuste keuze is.
+Wat bewust zo is, staat alleen in een toelichting, antwoord of het logboek ("choices"). Neem nooit zelf aan dat iets een bewuste keuze is.
 
 Wat je doet:
 1. "summary": drie tot vijf zinnen: inkomen (zonder giften) tegenover uitgaven per jaar, het tekort of

@@ -254,6 +254,8 @@ class LedgerService(
             "rules" to repo.rules(),
             "mixed" to repo.mixed().sorted(),
             "notFixed" to repo.notFixed(),
+            "choices" to repo.choices().map { c -> mapOf("id" to c.id, "kind" to c.kind, "date" to c.onDate.toString(), "categoryName" to c.categoryName,
+                "postId" to c.postId, "postName" to c.postName, "title" to c.title, "beforeMonth" to c.beforeMonth, "afterMonth" to c.afterMonth, "note" to c.note) },
             "cardStatements" to repo.cardStatements().map { mapOf("card" to it.card, "date" to it.date.toString(), "lines" to it.lines) },
             "settings" to mapOf(
                 "warnAt" to (settings["warnAt"]?.toIntOrNull() ?: 80),
@@ -695,6 +697,35 @@ class LedgerService(
         repo.setGift(t.id, amount)
         touched += t.id
         undo += { repo.setGift(t.id, t.gift); touched += t.id }
+    }
+
+    /** Legt een keuze vast in het logboek, of wijzigt er een ([ChoiceRequest.id] gezet). */
+    fun saveChoice(user: String, input: ChoiceRequest): Mutation = mutate { undo ->
+        require(input.kind == "SAVED" || input.kind == "KEPT") { "Onbekend soort keuze" }
+        val title = input.title.trim().replace(Regex("\\s+"), " ")
+        require(title.isNotEmpty() && title.length <= 200) { "Geef de keuze een korte omschrijving" }
+        require(input.note.length <= 500) { "De notitie is te lang (meer dan 500 tekens)" }
+        val date = runCatching { LocalDate.parse(input.date) }.getOrNull() ?: throw IllegalArgumentException("Ongeldige datum")
+        val post = input.postId?.let { id -> repo.posts().firstOrNull { it.id == id } }
+        val category = (post?.categoryId ?: input.categoryId)?.let { id -> repo.categories().firstOrNull { it.id == id } }
+        fun money(v: BigDecimal?) = v?.setScale(2, RoundingMode.HALF_UP)?.also { require(it.signum() >= 0) { "Een bedrag kan niet negatief zijn" } }
+        val existing = input.id?.let { id -> repo.choices().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Deze keuze bestaat niet meer") }
+        val choice = Choice(existing?.id ?: 0, input.kind, date, category?.name ?: existing?.categoryName ?: "", post?.id ?: existing?.postId,
+            post?.name ?: existing?.postName ?: "", title, money(input.beforeMonth), money(input.afterMonth), input.note.trim(),
+            existing?.createdBy ?: user, existing?.createdAt ?: Instant.now())
+        if (existing == null) {
+            val id = repo.insertChoice(choice)
+            undo += { repo.deleteChoice(id) }
+        } else {
+            repo.updateChoice(choice)
+            undo += { repo.updateChoice(existing) }
+        }
+    }
+
+    fun deleteChoice(id: Long): Mutation = mutate { undo ->
+        val existing = repo.choices().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Deze keuze bestaat niet meer")
+        repo.deleteChoice(id)
+        undo += { repo.restoreChoice(existing) }
     }
 
     /** Laat de app opnieuw ophalen, bijvoorbeeld na een nieuwe melding. */

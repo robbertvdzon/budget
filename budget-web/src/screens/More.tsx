@@ -486,6 +486,10 @@ function CardStatements({ s }: { s: State }) {
           als pdf bij ICS en lees het hier in: dan staat elke aankoop bij Betalingen en valt hij in zijn eigen categorie. De afrekening
           van dat afschrift op je bankrekening telt dan niet meer mee, anders zou alles dubbel tellen.
         </p>
+        <p className="small">
+          <a className="link" href="https://www.icscards.nl/abnamro/login/login" target="_blank" rel="noopener noreferrer">Inloggen bij ICS (ABN AMRO Credit Card) ↗</a>
+          <br /><span className="muted">Daar staat bij elke maand rechts een downloadpijltje voor het afschrift.</span>
+        </p>
         <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden
           onChange={(event) => {
             const files = [...(event.target.files ?? [])]

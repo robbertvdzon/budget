@@ -56,7 +56,7 @@ describe('indelen: alleen wat de app niet herkent', () => {
     status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories, rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [], choices: [],
   })
 
   it('legt uit dat de afrekening van een ingelezen creditcardafschrift niet meetelt', () => {
@@ -119,7 +119,7 @@ describe('wat er in een categorie zit, en een tegenpartij verplaatsen', () => {
       { id: 'uit', iban: '', name: 'Telt niet mee', label: '', included: false, balance: null, balanceAt: null },
     ],
     categories: [], rules, posts: [], budgets: [], mixed: new Set(mixed), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [], choices: [],
   })
   const pay = (key: string, detail: string, cents: number, src: Txn['src'], cat: number | null, more: Partial<Txn> = {}): Txn => ({ ...txn(detail, cents, key), name: key, src, cat, ...more })
 
@@ -233,7 +233,7 @@ describe('posten in het budget', () => {
   let rev = 700
   const state = (categories: Category[], posts: Post[], budgets: Budget[]): State => ({
     status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: ++rev, txns: [], accounts: [], categories, rules: [], posts, budgets, mixed: new Set(),
-    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+    settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null, notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [], choices: [],
   })
   const housing = category(1)
   const transport = category(2)
@@ -285,7 +285,7 @@ describe('twaalf maanden van een categorie', () => {
     status: 'ready', countGifts: false, error: '', user: '', demo: false, version: 1, rev: 9000 + next, txns,
     accounts: [{ id: 'a', iban: '', name: 'Rekening', label: '', included: true, balance: null, balanceAt: null }],
     categories: [], rules: [], posts: [], budgets: [], mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+    notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [], choices: [],
   })
   const s = state([
     at('2025-11-21', -5000), at('2025-12-05', -9900), at('2026-01-10', -30000), at('2026-06-10', -3000), at('2026-06-20', 500),

@@ -79,6 +79,23 @@ export interface Post {
 }
 export type PostDraft = Omit<Post, 'id' | 'sort' | 'householdAt' | 'saveCheck' | 'saveNote'> & { id?: number }
 /** Wat een budget voor een post reserveert: twaalf bedragen in euro's, januari tot en met december. */
+/**
+ * Een keuze uit het logboek: een doorgevoerde bezuiniging (SAVED) of iets dat bewust zo blijft (KEPT).
+ * Bedragen per maand in euro's. Blijft staan als de post verdwijnt; de namen zijn bewaard.
+ */
+export interface Choice {
+  id: number
+  kind: 'SAVED' | 'KEPT'
+  date: string
+  categoryName: string
+  postId: number | null
+  postName: string
+  title: string
+  beforeMonth: number | null
+  afterMonth: number | null
+  note: string
+}
+export interface ChoiceDraft { id?: number; kind: 'SAVED' | 'KEPT'; date: string; categoryId?: number | null; postId?: number | null; title: string; beforeMonth: number | null; afterMonth: number | null; note: string }
 export interface BudgetLine {
   postId: number
   months: number[]
@@ -173,6 +190,7 @@ export interface State {
   /** Wat de app als terugkerend herkende, maar het volgens de gebruiker niet is: geen voorstel meer. */
   notFixed: NotFixed[]
   cardStatements: CardStatement[]
+  choices: Choice[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -202,6 +220,7 @@ interface Meta {
   mixed: string[]
   notFixed?: NotFixed[]
   cardStatements?: CardStatement[]
+  choices?: Choice[]
   settings: Settings
   lastSync: string | null
   bankLastSync: string | null
@@ -241,7 +260,7 @@ function withCats(txns: Txn[], posts: Post[]): Txn[] {
 let state: State = {
   status: 'loading', error: '', user: '', demo: false, version: 0, rev: 0, countGifts: readCountGifts(), txns: [], accounts: [], categories: [], rules: [], posts: [], budgets: [],
   mixed: new Set(), settings: { warnAt: 80, notifyOver: true, notifyReview: true }, lastSync: null, bankLastSync: null,
-  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [],
+  notifications: [], readUpTo: 0, pushKey: '', busy: 0, toast: null, hidden: new Set(), notFixed: [], cardStatements: [], choices: [],
 }
 function readCountGifts(): boolean {
   try { return window.localStorage.getItem('budget.withGifts') === 'true' } catch { return false }
@@ -269,7 +288,7 @@ function metaPatch(meta: Meta): Partial<State> {
   return {
     accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
     posts: [...(meta.posts ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id), budgets: meta.budgets ?? [],
-    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], cardStatements: meta.cardStatements ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
+    mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], cardStatements: meta.cardStatements ?? [], choices: meta.choices ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }
 }
 
@@ -406,6 +425,9 @@ export const saveLines = (lines: LineChange[], message = 'Budget opgeslagen.') =
 /** Zet een post op de lijst Bezuinigen of haalt hem eraf. */
 export const setSaving = (post: Post, check: boolean, note: string, message?: string) =>
   change(`/posts/${post.id}/saving`, { check, note }, message ?? (check === post.saveCheck ? 'Notitie bewaard.' : check ? `${post.name} staat op de lijst Bezuinigen.` : `${post.name} is van de lijst Bezuinigen.`))
+/** Legt een keuze vast in het logboek of wijzigt hem. */
+export const saveChoice = (c: ChoiceDraft) => change('/choices', c, c.id ? 'Keuze bijgewerkt.' : c.kind === 'SAVED' ? 'Bezuiniging bewaard in het logboek.' : 'Keuze bewaard in het logboek.')
+export const deleteChoice = (c: Choice) => change(`/choices/${c.id}`, undefined, 'Keuze uit het logboek gehaald.', 'DELETE')
 /** Zet welk deel van een bijschrijving een gift is (in euro's; 0 = geen gift). */
 export const setGift = (t: Txn, euros: number) =>
   change(`/transactions/${t.n}/gift`, { amount: euros }, euros > 0 ? `€ ${euros.toLocaleString('nl-NL')} staat als gift.` : 'Geen gift meer.')

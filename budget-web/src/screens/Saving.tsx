@@ -4,6 +4,7 @@ import { spread } from '../fill'
 import { addMonths, euro, parseEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, Icon, PageHeader } from '../ui'
 import { Amount } from './BudgetFill'
+import { ChoicesSection } from './Choices'
 
 /** Wat er de laatste twaalf hele maanden aan een post uitging (inkomsten positief bij een inkomstencategorie), in centen. */
 export function lastYearOf(s: State, categories: Map<number, Category>, posts: Post[]): Map<number, number> {
@@ -151,6 +152,7 @@ export function SavingsPage() {
           </div>
         </div>
       )}
+      <ChoicesSection s={s} />
     </div>
   )
 }

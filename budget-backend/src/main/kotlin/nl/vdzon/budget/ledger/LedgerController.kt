@@ -25,6 +25,8 @@ data class OrderRequest(val ids: List<Long> = emptyList())
 data class LinesRequest(val lines: List<LineInput> = emptyList())
 data class AccountRequest(val label: String = "", val included: Boolean = true)
 data class ReadRequest(val upTo: Long = 0)
+data class ChoiceRequest(val id: Long? = null, val kind: String = "SAVED", val date: String = "", val categoryId: Long? = null, val postId: Long? = null,
+    val title: String = "", val beforeMonth: java.math.BigDecimal? = null, val afterMonth: java.math.BigDecimal? = null, val note: String = "")
 data class GiftRequest(val amount: java.math.BigDecimal = java.math.BigDecimal.ZERO)
 data class SavingRequest(val check: Boolean = false, val note: String = "")
 data class SubscribeRequest(val endpoint: String = "", val p256dh: String = "", val auth: String = "", val device: String = "")
@@ -85,6 +87,15 @@ class LedgerController(private val auth: AuthService, private val ledger: Ledger
     @PostMapping("/categories")
     fun saveCategory(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: CategoryInput): ResponseEntity<Mutation> {
         user(h); return private(ledger.saveCategory(request))
+    }
+
+    @PostMapping("/choices")
+    fun choice(@RequestHeader("Authorization", required = false) h: String?, @RequestBody request: ChoiceRequest): ResponseEntity<Mutation> =
+        private(ledger.saveChoice(user(h), request))
+
+    @DeleteMapping("/choices/{id}")
+    fun deleteChoice(@RequestHeader("Authorization", required = false) h: String?, @PathVariable id: Long): ResponseEntity<Mutation> {
+        user(h); return private(ledger.deleteChoice(id))
     }
 
     @PostMapping("/transactions/{n}/gift")
