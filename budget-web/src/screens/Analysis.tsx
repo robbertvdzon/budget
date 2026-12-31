@@ -431,48 +431,69 @@ function Benchmark({ comparison, profile, posts, title = 'Vergeleken met andere 
 }
 
 /** De vergelijking met vijf groepen (minimum, modaal, dubbel modaal, zoals jullie, hoger), per maand. */
+/** Korte kolomkoppen voor de vijf groepen; de volledige omschrijving staat in de uitleg erboven. */
+const SHORT: Record<string, string> = { minimum: 'Minimum', modaal: 'Modaal', dubbelModaal: '2× modaal', zoalsJullie: 'Zoals jullie', hoger: 'Hoger' }
+const thousands = (euros: number) => `€ ${Math.round(euros / 1000)}k`
+
 export function GroupCompare({ comparison, title, posts }: { comparison: Comparison; title: string; posts?: Map<number, { name: string }> }) {
   const groups = comparison.groups ?? []
   const us = groups.findIndex((g) => g.key === 'zoalsJullie')
   const total = (pick: (r: Row) => number) => comparison.rows.reduce((a, r) => a + pick(r), 0)
+  const sources = [...new Set(comparison.rows.map((r) => r.source).filter(Boolean))]
+  const estimate = comparison.rows.some((r) => r.estimate)
+  const cols = groups.length + 1
   return (
     <>
       <div className="an-sec">{title}</div>
-      <p className="muted an-note-text">{comparison.group}. Bron: {comparison.source}.</p>
-      <div className="gc-wrap">
-        <table className="gc">
-          <thead>
-            <tr>
-              <th>Per maand</th>
-              {groups.map((g, i) => (
-                <th key={g.key} className={i === us ? 'is-us' : ''}>{g.label}<small>{euro(cents(g.netIncomePerYear))} per jaar</small></th>
-              ))}
-              <th className="gc-ours">Jullie</th>
-            </tr>
-          </thead>
-          <tbody>
-            {comparison.rows.map((r, i) => (
+      <p className="muted an-note-text">
+        Wat huishoudens zoals jullie ({comparison.group}) per maand uitgeven, bij vijf verschillende netto inkomens. De laatste kolom is wat jullie
+        de afgelopen 12 maanden gemiddeld per maand uitgaven; oranje betekent ruim boven de groep met jullie inkomen.
+      </p>
+      <dl className="gc-legend">
+        {groups.map((g) => (
+          <div key={g.key} className={g.key === 'zoalsJullie' ? 'is-us' : ''}>
+            <dt>{SHORT[g.key] ?? g.label}</dt>
+            <dd>{g.label}, {euro(cents(g.netIncomePerYear))} netto per jaar</dd>
+          </div>
+        ))}
+      </dl>
+      <table className="gc">
+        <thead>
+          <tr>
+            <th className="gc-name">Per maand</th>
+            {groups.map((g, i) => (
+              <th key={g.key} className={i === us ? 'is-us' : ''} title={g.label}>{SHORT[g.key] ?? g.label}<small>{thousands(g.netIncomePerYear)}</small></th>
+            ))}
+            <th className="gc-ours">Jullie</th>
+          </tr>
+        </thead>
+        <tbody>
+          {comparison.rows.map((r, i) => {
+            const name = r.postId != null ? posts?.get(r.postId)?.name : undefined
+            return [
+              <tr key={`l${i}`} className="gc-label-row"><td colSpan={cols} title={name}>{r.label}</td></tr>,
               <tr key={i}>
-                <td title={r.postId != null ? posts?.get(r.postId)?.name : undefined}>
-                  {r.label}
-                  {(r.source || r.estimate) && <small>{r.estimate && <span className="an-tag">schatting</span>} {r.source}</small>}
-                </td>
+                <td className="gc-name" title={[name, r.source].filter(Boolean).join(' · ') || undefined}>{r.label}</td>
                 {(r.values ?? []).map((v, j) => <td key={j} className={j === us ? 'is-us' : ''}>{r.estimate ? '≈ ' : ''}{euro(cents(v))}</td>)}
                 <td className={`gc-ours${r.ours > (r.values?.[us] ?? r.typical) * 1.1 ? ' is-high' : ''}`}>{euro(cents(r.ours))}</td>
-              </tr>
-            ))}
-          </tbody>
-          {comparison.rows.length > 1 && (
-            <tfoot>
-              <tr>
-                <td>Samen</td>
-                {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>{euro(cents(total((r) => r.values?.[j] ?? 0)))}</td>)}
-                <td className="gc-ours">{euro(cents(total((r) => r.ours)))}</td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
+              </tr>,
+            ]
+          })}
+        </tbody>
+        {comparison.rows.length > 1 && (
+          <tfoot>
+            <tr className="gc-label-row"><td colSpan={cols}>Samen</td></tr>
+            <tr>
+              <td className="gc-name">Samen</td>
+              {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>{euro(cents(total((r) => r.values?.[j] ?? 0)))}</td>)}
+              <td className="gc-ours">{euro(cents(total((r) => r.ours)))}</td>
+            </tr>
+          </tfoot>
+        )}
+      </table>
+      <p className="muted small gc-sources">
+        {estimate && <>≈ = schatting. </>}Bron: {comparison.source}{sources.length > 0 && <>; per regel: {sources.join(', ')}</>}.
+      </p>
       {comparison.text && <p className="muted an-note-text">{comparison.text}</p>}
       {comparison.lowIncomeText && (
         <div className="card an-low">
