@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { categoryMap, lineOf, saveLines, setSaving, showToast, type Budget, type Post, type State } from '../store'
 import { spread } from '../fill'
@@ -372,6 +372,31 @@ export function SavingsReport({ s }: { s: State }) {
   const cols = [...s.budgets].sort((a, b) => Number(b.active) - Number(a.active))
   const real = useMemo(() => lastYearOf(s, categoryMap(s), s.posts.filter((p) => p.saveCheck)), [s.rev])
   const budgetOf = (b: Budget, posts: Post[]) => Math.round(posts.reduce((a, p) => a + (lineOf(s, b, p.id) ?? []).reduce((x, v) => x + v, 0), 0) / 12)
+  // De regels per categorie (van de eerste post), in de volgorde van de categorieën.
+  const catName = new Map(s.categories.map((c) => [c.id, c.name]))
+  const order = new Map(s.categories.map((c, i) => [c.id, i]))
+  const groups = [...rows.reduce((map, r) => {
+    const id = r.posts[0]?.categoryId ?? 0
+    map.set(id, [...(map.get(id) ?? []), r])
+    return map
+  }, new Map<number, PlanRow[]>())].sort((a, b) => (order.get(a[0]) ?? 0) - (order.get(b[0]) ?? 0))
+    .map(([id, list]) => ({ name: catName.get(id) ?? 'Overig', rows: list }))
+  const sumRow = (label: string, list: PlanRow[], className: string) => {
+    const now = list.reduce((a, r) => a + r.now, 0)
+    const withPlan = list.filter((r) => r.reasonable !== null)
+    const red = withPlan.reduce((a, r) => a + (r.reasonable ?? 0), 0) + list.filter((r) => r.reasonable === null).reduce((a, r) => a + r.now, 0)
+    const ext = withPlan.reduce((a, r) => a + (r.extreme ?? 0), 0) + list.filter((r) => r.extreme === null).reduce((a, r) => a + r.now, 0)
+    return (
+      <tbody className={className}>
+        <tr>
+          <td>{label}</td>
+          <td className="num">{euro(now)}</td>
+          {cols.map((b) => <td key={b.id} className="num">{euro(budgetOf(b, list.flatMap((r) => r.posts)))}</td>)}
+          <td>{withPlan.length > 0 ? <>Redelijk {euro(red)} · Uiterst {euro(ext)}</> : ''}</td>
+        </tr>
+      </tbody>
+    )
+  }
   return (
     <div className="pr-doc print-only">
       <h1 className="pr-title">Bezuinigingsplan</h1>
@@ -402,7 +427,10 @@ export function SavingsReport({ s }: { s: State }) {
       <table className="pr-table pr-plan">
         <colgroup><col className="pr-c-post" /><col className="pr-c-num" />{cols.map((b) => <col key={b.id} className="pr-c-num" />)}<col /></colgroup>
         <thead><tr><th>Post</th><th className="num">Nu</th>{cols.map((b) => <th key={b.id} className="num">{b.active ? '★ ' : ''}{b.name}</th>)}<th>Hoe</th></tr></thead>
-        {rows.map((r) => (
+        {groups.map((g) => (
+          <Fragment key={g.name}>
+            <tbody className="pr-cat-head"><tr><td colSpan={3 + cols.length}>{g.name}</td></tr></tbody>
+            {g.rows.map((r) => (
           <tbody key={r.key}>
             <tr>
               <td><b>{r.label}</b></td>
@@ -426,13 +454,21 @@ export function SavingsReport({ s }: { s: State }) {
             ))}
           </tbody>
         ))}
-        <tfoot>
+            {sumRow(`Samen ${g.name}`, g.rows, 'pr-subtotal')}
+          </Fragment>
+        ))}
+        {groups.length > 1 && sumRow('Totaal', rows, 'pr-total')}
+        <tbody className="pr-saving">
           <tr>
-            <td>Samen</td><td className="num">{euro(totals.now)}</td>
-            {cols.map((b) => <td key={b.id} className="num">{euro(budgetOf(b, rows.flatMap((r) => r.posts)))}</td>)}
-            <td>Redelijk {euro(totals.now - totals.reasonable)} · Uiterst {euro(totals.now - totals.extreme)}</td>
+            <td>Besparing per maand</td>
+            <td className="num">–</td>
+            {cols.map((b) => {
+              const d = totals.now - budgetOf(b, rows.flatMap((r) => r.posts))
+              return <td key={b.id} className="num">{d > 0 ? `− ${euro(d)}` : d < 0 ? `+ ${euro(-d)}` : '–'}</td>
+            })}
+            <td>{done ? <>Redelijk − {euro(totals.reasonable)} · Uiterst − {euro(totals.extreme)}</> : ''}</td>
           </tr>
-        </tfoot>
+        </tbody>
       </table>
       {(done?.content?.extra.length ?? 0) > 0 && (
         <>
