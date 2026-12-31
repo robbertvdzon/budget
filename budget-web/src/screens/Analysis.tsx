@@ -576,7 +576,7 @@ function HouseholdCard({ household, onSaved }: { household: Household; onSaved: 
   return (
     <div className="card an-side">
       <h3>Ons huishouden</h3>
-      <p className="muted small">Geldt voor alle categorieën. De AI vergelijkt met huishoudens zoals jullie, met vijf verschillende inkomens; jullie eigen netto inkomen rekent de app zelf uit (zonder giften).</p>
+      <p className="muted small">Geldt voor alle categorieën. De AI vergelijkt met huishoudens zoals jullie, met vijf verschillende inkomens; jullie netto jaarinkomen haalt de app uit de inkomsten in het actieve budget (zonder giften).</p>
       {HOUSEHOLD.map((field) => (
         <label key={field.key} className="an-field">
           <span>{field.label}</span>

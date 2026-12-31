@@ -361,10 +361,18 @@ class InsightService(
             "failed" to statuses.count { it == "FAILED" }, "totalId" to b.totalId, "finished" to b.finished)
     }
 
-    /** Het netto inkomen van de 12 maanden tot en met [period], zonder giften, in hele euro's. */
+    /**
+     * Het netto jaarinkomen: wat het actieve budget voor de inkomstencategorieën verwacht (twaalf
+     * maanden opgeteld). Echte bijschrijvingen bevatten soms giften of eenmalige bedragen; het budget
+     * is wat het huishouden zelf als inkomen ziet. Zonder budget voor inkomsten: de laatste 12 maanden.
+     */
     fun netIncome(period: YearMonth): BigDecimal {
         val incomeCats = repo.categories().filter { it.kind == "INCOME" }.map { it.id }.toSet()
         val postCat = repo.posts().associate { it.id to it.categoryId }
+        val budget = repo.budgets().firstOrNull { it.active }
+        val planned = budget?.lines?.filter { postCat[it.postId] in incomeCats }
+            ?.fold(BigDecimal.ZERO) { sum, l -> l.months.fold(sum, BigDecimal::add) } ?: BigDecimal.ZERO
+        if (planned.signum() > 0) return planned.setScale(0, RoundingMode.HALF_UP)
         val included = repo.accounts().filter { it.included }.map { it.id }.toSet()
         val first = period.minusMonths(11)
         return repo.transactions().filter { t ->

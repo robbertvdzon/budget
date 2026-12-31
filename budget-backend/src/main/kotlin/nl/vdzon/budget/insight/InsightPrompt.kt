@@ -89,8 +89,8 @@ Wat je krijgt (zie de JSON onderaan):
   over alles wat er is ("perCalendarYear"; het eerste jaar kan onvolledig zijn, zie "firstBooking");
 - per post wat elk budget per maand verwacht; het actieve budget is het budget waar de meldingen op lopen;
 - de toelichting van het huishouden over deze categorie, hun profiel (samenstelling, leeftijd,
-  inkomensklasse, wonen, werk), "netIncomePerYear" (hun echte netto inkomen van de laatste 12
-  maanden, zonder giften), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
+  inkomensklasse, wonen, werk), "netIncomePerYear" (hun netto jaarinkomen volgens hun actieve
+  budget, zonder giften; gebruik dit als hun inkomen, niet de losse bijschrijvingen), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
 - "previousComparison": de vergelijking uit de vorige analyse van deze categorie (of null).
 
 Wat het huishouden bewust zo wil, staat alleen in de toelichting ("note"), bij een post in
@@ -146,7 +146,9 @@ Wat je krijgt (zie de JSON onderaan):
   "lastYear", positief = uitgegeven, bij inkomsten = ontvangen), wat elk budget per jaar verwacht
   ("budgetsPerYear") en wat de laatste analyse van die categorie vond ("latestAnalysis", met de
   totalen van de vergelijking met de vijf groepen: "ours" en "values" per maand);
-- het netto inkomen van de laatste 12 maanden zonder giften ("netIncomePerYear"), de giften per jaar
+- het netto jaarinkomen volgens het actieve budget, zonder giften ("netIncomePerYear"; gebruik dit als
+  hun inkomen: bij de inkomstencategorieën kunnen giften of eenmalige bedragen zitten die nog niet
+  als gift zijn aangemerkt), de giften per jaar
   (die tellen niet als eigen inkomen), het profiel ("household"), de toelichtingen ("note" per
   categorie en voor het geheel), afgewezen ideeën en antwoorden op eerdere vragen.
 
