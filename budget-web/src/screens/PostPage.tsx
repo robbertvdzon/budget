@@ -4,7 +4,7 @@ import {
   type Category, type Holding, type Level, type LineChange, type Post, type PostDraft, type Source, type State,
 } from '../store'
 import { pastYears } from '../outlook'
-import { amount, count, day, euro, monthName, monthShort, parseEuro, plural, today } from '../format'
+import { amount, count, day, euro, monthName, monthShort, parseEuro, parseSignedEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, go, Icon, PageHeader, Sheet, showTxn } from '../ui'
 import { AttachSheet, holdingStats, NewPostSheet, postWhen, spread } from './Posts'
 import { SavingCard } from './Saving'
@@ -13,7 +13,7 @@ import { PostChoices } from './Choices'
 const sourceText: Record<Source, string> = { R: 'regel', M: 'handmatig', S: 'app', I: 'eigen rekening', N: 'niet herkend' }
 const MONTHS = Array.from({ length: 12 }, (_, i) => i)
 const text = (cents: number) => (cents === 0 ? '' : (cents / 100).toFixed(2).replace('.', ','))
-const centsOf = (value: string) => Math.round((parseEuro(value) ?? 0) * 100)
+const centsOf = (value: string) => Math.round((parseSignedEuro(value) ?? 0) * 100)
 
 /**
  * De pagina van één post: wat het is, waaraan de app zijn betalingen herkent, wat elk budget er per
@@ -241,7 +241,7 @@ function BudgetTable({ s, post, income }: { s: State; post: Post; income: boolea
     else if (fill.how === 'from') values = MONTHS.map((i) => text(i >= fill.month ? cents : 0))
     else if (fill.how === 'once') values = MONTHS.map((i) => text(i === fill.month ? cents : 0))
     else if (fill.how === 'every3' || fill.how === 'every6' || fill.how === 'every12') values = spread(cents, Number(fill.how.slice(5)), month).map((v) => text(Math.round(v * 100)))
-    else if (fill.how === 'real') values = real.map((v) => text(Math.max(0, v)))
+    else if (fill.how === 'real') values = real.map((v) => text(real.reduce((a, b) => a + b, 0) < 0 ? v : Math.max(0, v)))
     else if (fill.how === 'out') values = null
     else {
       const source = budgets.find((b) => `copy${b.id}` === fill.how)
@@ -323,7 +323,7 @@ function BudgetTable({ s, post, income }: { s: State; post: Post; income: boolea
             </select>
           )}
           {needsAmount && <input className="fill-amount" value={fill.amount} inputMode="decimal" placeholder="€ 0,00" aria-label="Bedrag" onChange={(event) => setFill({ ...fill, amount: event.target.value })} />}
-          <button className="button button-small" disabled={needsAmount && centsOf(fill.amount) <= 0} onClick={apply}>Invullen</button>
+          <button className="button button-small" disabled={needsAmount && centsOf(fill.amount) === 0} onClick={apply}>Invullen</button>
         </div>
       </div>
 

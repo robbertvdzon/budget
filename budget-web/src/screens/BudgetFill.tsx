@@ -4,7 +4,7 @@ import {
 } from '../store'
 import { pastOf, setLook, useLook } from '../outlook'
 import { isMonthly, isTimes, money, pattern, shape, timesPerYear, uniform, type Pattern, type Rhythm } from '../fill'
-import { euro, monthShort, parseEuro, plural, today } from '../format'
+import { euro, monthShort, parseSignedEuro, plural, today } from '../format'
 import { Empty, PageHeader } from '../ui'
 import { SavingChip } from './Saving'
 
@@ -17,7 +17,7 @@ const RHYTHMS: { value: string; label: string }[] = [
 ]
 /** Een bedrag in centen als invoertekst: "117,60", "183". */
 const text = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2).replace('.', ','))
-const centsOf = (value: string) => Math.round((parseEuro(value) ?? 0) * 100)
+const centsOf = (value: string) => Math.round((parseSignedEuro(value) ?? 0) * 100)
 const sum = (list: number[]) => list.reduce((total, v) => total + v, 0)
 const same = (a: number[] | null, b: number[] | null) => JSON.stringify(a) === JSON.stringify(b)
 

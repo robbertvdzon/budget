@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { categoryMap, deleteChoice, lineOf, saveChoice, saveLines, type Choice, type Post, type State } from '../store'
 import { spread } from '../fill'
-import { euro, parseEuro, today } from '../format'
+import { euro, parseEuro, parseSignedEuro, today } from '../format'
 import { Icon, Sheet } from '../ui'
 import { lastYearOf } from './Saving'
 
@@ -105,12 +105,12 @@ function BudgetStep({ s, post, afterMonth, onClose }: { s: State; post: Post; af
   const [values, setValues] = useState<Record<number, string>>(() => Object.fromEntries(budgets.map((b) => [b.id, String(Math.round(yearOf(b.id) / 100))])))
   const suggestion = afterMonth !== null ? Math.round(afterMonth * 12) : null
   const changed = budgets.filter((b) => {
-    const euros = parseEuro(values[b.id] ?? '')
+    const euros = parseSignedEuro(values[b.id] ?? '')
     return euros !== null && Math.round(euros) !== Math.round(yearOf(b.id) / 100)
   })
   const save = async () => {
     if (changed.length === 0) return onClose()
-    const done = await saveLines(changed.map((b) => ({ budgetId: b.id, postId: post.id, months: spread(lineOf(s, b, post.id), parseEuro(values[b.id])!) })),
+    const done = await saveLines(changed.map((b) => ({ budgetId: b.id, postId: post.id, months: spread(lineOf(s, b, post.id), parseSignedEuro(values[b.id])!) })),
       `${post.name}: ${changed.length === 1 ? '1 budget' : `${changed.length} budgetten`} aangepast.`)
     if (done) onClose()
   }

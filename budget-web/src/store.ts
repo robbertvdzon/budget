@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError, upload } from './api'
-import { addMonths, today } from './format'
+import { addMonths, plainEuro, today } from './format'
 
 // ---------------------------------------------------------------- gegevens
 
@@ -788,9 +788,9 @@ export function describeRule(s: State, rule: RuleDraft): string {
     if (rule.direction === 'BIJ') parts.push('alleen bijschrijvingen')
     if (account) parts.push(`op ${account}`)
   }
-  if (rule.amountMin != null && rule.amountMax != null) parts.push(`€ ${rule.amountMin} tot € ${rule.amountMax}`)
-  else if (rule.amountMin != null) parts.push(`vanaf € ${rule.amountMin}`)
-  else if (rule.amountMax != null) parts.push(`tot € ${rule.amountMax}`)
+  if (rule.amountMin != null && rule.amountMax != null) parts.push(`€ ${plainEuro(rule.amountMin)} tot € ${plainEuro(rule.amountMax)}`)
+  else if (rule.amountMin != null) parts.push(`vanaf € ${plainEuro(rule.amountMin)}`)
+  else if (rule.amountMax != null) parts.push(`tot € ${plainEuro(rule.amountMax)}`)
   return parts.join(', ')
 }
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { active, categoryMap, lineOf, saveLines, setSaving, useStore, type Budget, type Category, type Post, type State } from '../store'
 import { spread } from '../fill'
-import { addMonths, euro, parseEuro, plural, today } from '../format'
+import { addMonths, euro, parseSignedEuro, plural, today } from '../format'
 import { CategoryBadge, Empty, Icon, PageHeader } from '../ui'
 import { Amount } from './BudgetFill'
 import { ChoicesSection } from './Choices'
@@ -75,7 +75,7 @@ export function SavingsPage() {
   const main = budgets.find((b) => b.active)
 
   const change = (b: Budget, p: Post, text: string) => {
-    const euros = parseEuro(text)
+    const euros = parseSignedEuro(text)
     if (euros === null) return
     saveLines([{ budgetId: b.id, postId: p.id, months: spread(lineOf(s, b, p.id), euros) }], `${p.name} in ${b.name}: ${euro(Math.round(euros * 100))} per jaar.`)
   }

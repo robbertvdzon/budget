@@ -89,3 +89,17 @@ export function parseEuro(text: string): number | null {
   const value = Number(cleaned)
   return Number.isFinite(value) && value >= 0 ? value : null
 }
+
+/**
+ * Als [parseEuro], maar een min-teken mag: voor budgetbedragen, waar een negatief bedrag geld is dat
+ * terugkomt (zoals een reiskostenvergoeding in Vervoer).
+ */
+export function parseSignedEuro(text: string): number | null {
+  const trimmed = text.trim().replace(/^[−–]/, '-')
+  const negative = trimmed.startsWith('-')
+  const value = parseEuro(negative ? trimmed.slice(1) : trimmed)
+  return value === null ? null : negative ? -value : value
+}
+
+/** Een bedrag in euro's voor een regel of formulier: met een komma, zonder overbodige nullen. */
+export const plainEuro = (euros: number) => (Number.isInteger(euros) ? String(euros) : euros.toFixed(2).replace('.', ','))
