@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { active, lineOf, postMap, postsOf, saveLines, showToast, type Budget, type Category, type State } from '../store'
+import { active, lineOf, postMap, postsOf, saveLines, showToast, useStore, type Budget, type Category, type State } from '../store'
 import { addMonths, euro, monthName, monthShort } from '../format'
 import { spread } from '../fill'
 
 // ---------------------------------------------------------------- wat de server teruggeeft
 
 interface Point { tone: 'up' | 'down' | 'same' | 'good'; title: string; text: string; postId: number | null; amountPerYear: number | null; respect: boolean }
-interface Row { label: string; postId: number | null; ours: number; typical: number; source?: string; estimate?: boolean }
-interface Comparison { group: string; source: string; rows: Row[]; text: string }
+interface Row { label: string; postId: number | null; ours: number; typical: number; values?: number[]; source?: string; estimate?: boolean }
+interface Group { key: string; label: string; netIncomePerYear: number }
+export interface Comparison { group: string; source: string; rows: Row[]; text: string; groups?: Group[]; lowIncomeText?: string }
 interface Idea { id: string; title: string; text: string; savingMin: number; savingMax: number; postId: number | null; newYearAmount: number | null }
 interface Advice { postId: number; title: string; text: string; newYearAmount: number; savingPerYear: number }
 interface Question { id: string; text: string }
@@ -26,11 +27,12 @@ interface Analysis {
   decisions: Record<string, Decision>
 }
 export interface Household { composition: string; age: string; income: string; housing: string; work: string }
-interface Overview { configured: boolean; sample: boolean; note: string; monthly: boolean; household: Household; analyses: Analysis[] }
+interface Batch { categories: number; done: number; failed: number; totalId: number | null; finished: boolean }
+interface Overview { configured: boolean; sample: boolean; note: string; monthly: boolean; household: Household; analyses: Analysis[]; batch?: Batch | null }
 
 const HOUSEHOLD: { key: keyof Household; label: string; options: string[] }[] = [
   { key: 'composition', label: 'Samenstelling', options: ['Alleenstaand', 'Alleenstaand met kinderen', 'Paar, geen thuiswonende kinderen', 'Paar met kinderen', 'Anders'] },
-  { key: 'age', label: 'Leeftijd', options: ['Onder 30 jaar', '30 – 45 jaar', '45 – 55 jaar', '55 – 65 jaar', '65 jaar en ouder'] },
+  { key: 'age', label: 'Leeftijd', options: ['Onder 30 jaar', '30 – 45 jaar', '45 – 50 jaar', '50 – 55 jaar', '55 – 65 jaar', '65 jaar en ouder'] },
   { key: 'income', label: 'Netto inkomen per maand (samen)', options: ['Onder € 2.000', '€ 2.000 – 3.000', '€ 3.000 – 4.000', '€ 4.000 – 5.000', '€ 5.000 – 6.000', '€ 6.000 – 8.000', 'Boven € 8.000'] },
   { key: 'housing', label: 'Wonen', options: ['Huurhuis', 'Koophuis', 'Anders'] },
   { key: 'work', label: 'Werk', options: ['Loondienst', 'Zzp', 'Zzp en loondienst', 'Gepensioneerd', 'Anders'] },
@@ -68,23 +70,38 @@ function gist(a: Analysis): string {
  * en het jaar daarvoor, de budgetten, de toelichting en het profiel van het huishouden, en vergelijkt
  * met huishoudens zoals jullie. Ideeën kun je met één tik in een budget zetten of afwijzen.
  */
-export function AnalysisTab({ s, category }: { s: State; category: Category }) {
+/** De pagina met de analyse van het geheel (onder Meer). */
+export function AnalysisPage() {
+  const s = useStore()
+  return (
+    <div className="page page-wide page-analyse">
+      <header className="page-header"><h1>Analyse van het geheel</h1></header>
+      <AnalysisTab s={s} category={null} />
+    </div>
+  )
+}
+
+export function AnalysisTab({ s, category }: { s: State; category: Category | null }) {
+  // Zonder categorie: de analyse van het geheel (nummer 0 in de backend).
+  const id = category?.id ?? 0
+  const subject = category ? category.name.toLowerCase() : 'alle categorieën samen'
   const [data, setData] = useState<Overview | null>(null)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const load = () => api<Overview>(`/analysis/${category.id}`).then((o) => { setData(o); setError('') }, (e: Error) => setError(e.message))
-  useEffect(() => { setData(null); setChosen(null); load() }, [category.id])
+  const load = () => api<Overview>(`/analysis/${id}`).then((o) => { setData(o); setError('') }, (e: Error) => setError(e.message))
+  useEffect(() => { setData(null); setChosen(null); load() }, [id])
   // Een analyse die klaar is (ook een maandelijkse, of een die de ander startte) verandert de versie van de gegevens.
   useEffect(() => { if (data) load() }, [s.version])
-  const running = data?.analyses.some((a) => a.status === 'RUNNING') ?? false
+  const batchRunning = !category && !!data?.batch && !data.batch.finished
+  const running = (data?.analyses.some((a) => a.status === 'RUNNING') ?? false) || batchRunning
   // Loopt er een analyse, dan kijken we elke paar seconden of hij klaar is.
   useEffect(() => {
     if (!running) return
     const timer = window.setInterval(load, 4000)
     return () => window.clearInterval(timer)
-  }, [running, category.id])
+  }, [running, id])
 
   if (error && !data) return <div className="card an-card"><p className="muted">{error}</p></div>
   if (!data) return <div className="card an-card"><p className="muted">Analyses ophalen…</p></div>
@@ -96,7 +113,19 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
   const run = async () => {
     setBusy(true)
     try {
-      await api<Analysis>(`/analysis/${category.id}/run`, {})
+      await api<Analysis>(`/analysis/${id}/run`, {})
+      setChosen(null)
+      await load()
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Starten lukte niet.', { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const runAll = async () => {
+    setBusy(true)
+    try {
+      await api(`/analysis/all/run`, {})
       setChosen(null)
       await load()
     } catch (e) {
@@ -119,7 +148,19 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
   return (
     <div className="an-grid">
       <div className="an-main">
-        {running && (
+        {batchRunning && data.batch && (
+          <div className="card an-card an-running">
+            <span className="an-pulse" aria-hidden />
+            <div>
+              <b>{data.batch.totalId ? 'Alle categorieën zijn klaar; nu de analyse van het geheel' : `Categorieën analyseren: ${data.batch.done} van ${data.batch.categories} klaar`}</b>
+              <p className="muted">
+                {data.batch.failed > 0 ? `${data.batch.failed} mislukt. ` : ''}Ze lopen tegelijk; daarna volgt vanzelf de analyse van het geheel. Je krijgt een melding als die klaar is.
+              </p>
+              <div className="an-progress" aria-hidden><i style={{ width: `${data.batch.categories ? (data.batch.done / data.batch.categories) * 100 : 100}%` }} /></div>
+            </div>
+          </div>
+        )}
+        {running && !batchRunning && (
           <div className="card an-card an-running">
             <span className="an-pulse" aria-hidden />
             <div><b>De analyse loopt</b><p className="muted">Dit duurt meestal een paar minuten: de AI zoekt ook vergelijkingscijfers op. Je kunt de app gewoon blijven gebruiken.</p></div>
@@ -140,18 +181,29 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
             <div className="an-spark" aria-hidden><Sparkle /></div>
             <h2 className="an-title">Nog geen analyse</h2>
             <p className="muted">
-              Een AI kijkt naar wat je de afgelopen twee jaar in {category.name.toLowerCase()} uitgaf, legt dat naast je budgetten en
-              naast huishoudens zoals jullie, en komt met wat opvalt en ideeën. Vul rechts eerst je toelichting en jullie huishouden in.
+              {category
+                ? <>Een AI kijkt naar wat je de afgelopen twee jaar in {subject} uitgaf, legt dat naast je budgetten en naast huishoudens met vijf verschillende inkomens, en komt met wat opvalt en ideeën. Vul rechts eerst je toelichting en jullie huishouden in.</>
+                : <>Een AI kijkt naar al jullie inkomsten en uitgaven, wat er vroeger werd uitgegeven, de budgetten en hoe het de laatste tijd gaat, en vergelijkt het geheel met huishoudens met vijf verschillende inkomens. Met Alles analyseren worden eerst alle categorieën geanalyseerd, en daarna het geheel.</>}
             </p>
             {data.configured
-              ? <button className="button button-primary" disabled={busy} onClick={run}>Nu analyseren</button>
+              ? <div className="an-acts">
+                  {!category && <button className="button button-primary" disabled={busy} onClick={runAll}>Alles analyseren</button>}
+                  <button className={`button${category ? ' button-primary' : ''}`} disabled={busy} onClick={run}>{category ? 'Nu analyseren' : 'Alleen het geheel'}</button>
+                </div>
               : <p className="muted small">De koppeling met de agent-factory is nog niet ingesteld.</p>}
           </div>
         )}
       </div>
 
       <div className="an-side-col">
-        <NoteCard key={`note-${category.id}`} categoryId={category.id} note={data.note} onSaved={setData} />
+        {!category && data.configured && (
+          <div className="card an-side">
+            <h3>Alles analyseren</h3>
+            <p className="muted small">Analyseert alle uitgavencategorieën tegelijk en daarna het geheel, met de nieuwste cijfers. Duurt ongeveer tien minuten.</p>
+            <button className="button button-primary button-small" disabled={busy || running} onClick={runAll}>{batchRunning ? 'Loopt…' : 'Alles analyseren'}</button>
+          </div>
+        )}
+        <NoteCard key={`note-${id}`} categoryId={id} note={data.note} onSaved={setData} />
         {!Object.values(data.household).some(Boolean) && (
           <div className="card an-side an-warn">
             <b>Vul eerst jullie huishouden in</b>
@@ -164,7 +216,7 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
           <label className="an-row">
             <span>Maandelijkse analyse</span>
             <input type="checkbox" className="switch" checked={data.monthly} disabled={!data.configured}
-              onChange={(e) => api<Overview>(`/analysis/${category.id}/monthly`, { on: e.target.checked }).then(setData, (err: Error) => showToast(err.message, { error: true }))} />
+              onChange={(e) => api<Overview>(`/analysis/${id}/monthly`, { on: e.target.checked }).then(setData, (err: Error) => showToast(err.message, { error: true }))} />
           </label>
           <p className="muted small">Op de 1e van de maand, over de maand ervoor. Je krijgt een melding als hij klaar is.</p>
           {data.configured && (
@@ -192,8 +244,9 @@ export function AnalysisTab({ s, category }: { s: State; category: Category }) {
         <div className="card an-side">
           <h3>Wat de AI ziet</h3>
           <p className="muted small">
-            Per post de bedragen per maand van de afgelopen twee jaar, je budgetten, je toelichting, jullie huishouden (in bandbreedtes),
-            je antwoorden en welke ideeën je afwees. Geen rekeningnummers. De analyse draait via de agent-factory.
+            {category
+              ? 'Per post de bedragen per maand van de afgelopen twee jaar, je budgetten, je toelichting, jullie huishouden (in bandbreedtes) en netto inkomen, je antwoorden en welke ideeën je afwees.'
+              : 'Per categorie de bedragen per jaar en per maand, de budgetten, de toelichtingen en de laatste analyse; het netto inkomen en de giften apart; jullie huishouden, je antwoorden en welke ideeën je afwees.'} Geen rekeningnummers. De analyse draait via de agent-factory.
           </p>
         </div>
       </div>
@@ -212,7 +265,7 @@ function Sparkle() {
 // ---------------------------------------------------------------- de analyse zelf
 
 function Report({ s, category, analysis, content, household, sample, others, onPick, onDecide }: {
-  s: State; category: Category; analysis: Analysis; content: Content; household: Household; sample: boolean
+  s: State; category: Category | null; analysis: Analysis; content: Content; household: Household; sample: boolean
   others: Analysis[]; onPick: (id: number) => void; onDecide: (key: string, value: Decision | null) => Promise<boolean>
 }) {
   const posts = postMap(s)
@@ -223,8 +276,8 @@ function Report({ s, category, analysis, content, household, sample, others, onP
       <div className="an-head">
         <div className="an-spark" aria-hidden><Sparkle /></div>
         <div className="an-head-text">
-          <h2 className="an-title">Analyse van {monthName(analysis.period)}</h2>
-          <small>Gemaakt op {dateText(analysis.requestedAt)} · keek naar {monthShort(from)} {from.slice(0, 4)} t/m {monthName(analysis.period)}, je budgetten en je toelichting</small>
+          <h2 className="an-title">{category ? 'Analyse' : 'Analyse van het geheel'} van {monthName(analysis.period)}</h2>
+          <small>Gemaakt op {dateText(analysis.requestedAt)} · keek naar {category ? `${monthShort(from)} ${from.slice(0, 4)} t/m ${monthName(analysis.period)}` : 'alle jaren'}, je budgetten en je toelichting</small>
         </div>
         {others.length > 1 && (
           <select className="ct-year" aria-label="Andere analyse" value={analysis.id} onChange={(e) => onPick(Number(e.target.value))}>
@@ -253,7 +306,7 @@ function Report({ s, category, analysis, content, household, sample, others, onP
         </>
       )}
 
-      <BudgetCompare s={s} category={category} period={analysis.period} />
+      {category && <BudgetCompare s={s} category={category} period={analysis.period} />}
       {content.budgetText && <p className="muted an-note-text">{content.budgetText}</p>}
 
       {content.comparison && content.comparison.rows.length > 0 && (
@@ -333,7 +386,10 @@ function BudgetCompare({ s, category, period }: { s: State; category: Category; 
   )
 }
 
-function Benchmark({ comparison, profile, posts }: { comparison: Comparison; profile: string[]; posts: Map<number, { name: string }> }) {
+function Benchmark({ comparison, profile, posts, title = 'Vergeleken met andere huishoudens' }: { comparison: Comparison; profile: string[]; posts: Map<number, { name: string }>; title?: string }) {
+  if (comparison.groups?.length === 5 && comparison.rows.every((r) => r.values?.length === 5)) {
+    return <GroupCompare comparison={comparison} title={title} posts={posts} />
+  }
   const max = Math.max(...comparison.rows.flatMap((r) => [r.ours, r.typical]), 1)
   const ours = comparison.rows.reduce((a, r) => a + r.ours, 0)
   const typical = comparison.rows.reduce((a, r) => a + r.typical, 0)
@@ -362,6 +418,60 @@ function Benchmark({ comparison, profile, posts }: { comparison: Comparison; pro
         )}
       </div>
       {comparison.text && <p className="muted an-note-text">{comparison.text}</p>}
+    </>
+  )
+}
+
+/** De vergelijking met vijf groepen (minimum, modaal, dubbel modaal, zoals jullie, hoger), per maand. */
+export function GroupCompare({ comparison, title, posts }: { comparison: Comparison; title: string; posts?: Map<number, { name: string }> }) {
+  const groups = comparison.groups ?? []
+  const us = groups.findIndex((g) => g.key === 'zoalsJullie')
+  const total = (pick: (r: Row) => number) => comparison.rows.reduce((a, r) => a + pick(r), 0)
+  return (
+    <>
+      <div className="an-sec">{title}</div>
+      <p className="muted an-note-text">{comparison.group}. Bron: {comparison.source}.</p>
+      <div className="gc-wrap">
+        <table className="gc">
+          <thead>
+            <tr>
+              <th>Per maand</th>
+              {groups.map((g, i) => (
+                <th key={g.key} className={i === us ? 'is-us' : ''}>{g.label}<small>{euro(cents(g.netIncomePerYear))} per jaar</small></th>
+              ))}
+              <th className="gc-ours">Jullie</th>
+            </tr>
+          </thead>
+          <tbody>
+            {comparison.rows.map((r, i) => (
+              <tr key={i}>
+                <td title={r.postId != null ? posts?.get(r.postId)?.name : undefined}>
+                  {r.label}
+                  {(r.source || r.estimate) && <small>{r.estimate && <span className="an-tag">schatting</span>} {r.source}</small>}
+                </td>
+                {(r.values ?? []).map((v, j) => <td key={j} className={j === us ? 'is-us' : ''}>{r.estimate ? '≈ ' : ''}{euro(cents(v))}</td>)}
+                <td className={`gc-ours${r.ours > (r.values?.[us] ?? r.typical) * 1.1 ? ' is-high' : ''}`}>{euro(cents(r.ours))}</td>
+              </tr>
+            ))}
+          </tbody>
+          {comparison.rows.length > 1 && (
+            <tfoot>
+              <tr>
+                <td>Samen</td>
+                {groups.map((g, j) => <td key={g.key} className={j === us ? 'is-us' : ''}>{euro(cents(total((r) => r.values?.[j] ?? 0)))}</td>)}
+                <td className="gc-ours">{euro(cents(total((r) => r.ours)))}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {comparison.text && <p className="muted an-note-text">{comparison.text}</p>}
+      {comparison.lowIncomeText && (
+        <div className="card an-low">
+          <b>Hoe komt een huishouden met minder inkomen rond?</b>
+          <p>{comparison.lowIncomeText}</p>
+        </div>
+      )}
     </>
   )
 }
@@ -459,13 +569,14 @@ function HouseholdCard({ household, onSaved }: { household: Household; onSaved: 
   return (
     <div className="card an-side">
       <h3>Ons huishouden</h3>
-      <p className="muted small">Geldt voor alle categorieën. Hiermee zoekt de AI de juiste groep om jullie mee te vergelijken.</p>
+      <p className="muted small">Geldt voor alle categorieën. De AI vergelijkt met huishoudens zoals jullie, met vijf verschillende inkomens; jullie eigen netto inkomen rekent de app zelf uit (zonder giften).</p>
       {HOUSEHOLD.map((field) => (
         <label key={field.key} className="an-field">
           <span>{field.label}</span>
           <select value={household[field.key]} onChange={(e) => change(field.key, e.target.value)}>
             <option value="">Niet ingevuld</option>
-            {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            {[...field.options, ...(household[field.key] && !field.options.includes(household[field.key]) ? [household[field.key]] : [])]
+              .map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
         </label>
       ))}

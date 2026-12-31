@@ -21,6 +21,10 @@ class InsightController(private val auth: AuthService, private val insights: Ins
     fun overview(@RequestHeader("Authorization", required = false) h: String?, @PathVariable categoryId: Long) =
         private(auth.requireIdentity(h).let { insights.overview(categoryId) })
 
+    @PostMapping("/analysis/all/run")
+    fun runAll(@RequestHeader("Authorization", required = false) h: String?) =
+        private(auth.requireIdentity(h).let { insights.startAll() })
+
     @PostMapping("/analysis/{categoryId}/run")
     fun run(@RequestHeader("Authorization", required = false) h: String?, @PathVariable categoryId: Long) =
         private(auth.requireIdentity(h).let { insights.start(categoryId) })

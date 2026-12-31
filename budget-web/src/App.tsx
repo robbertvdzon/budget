@@ -130,6 +130,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const more = [
     { href: '#/meer/regels', icon: 'rule', label: 'Regels', page: 'regels' },
     { href: '#/meer/meldingen', icon: 'bell', label: 'Meldingen', page: 'meldingen' },
+    { href: '#/meer/analyse', icon: 'sparkle', label: 'Analyse', page: 'analyse' },
     { href: '#/meer/bezuinigen', icon: 'scissors', label: 'Bezuinigen', page: 'bezuinigen' },
     { href: '#/meer/printen', icon: 'print', label: 'Printen', page: 'printen' },
     { href: '#/meer/rekeningen', icon: 'card', label: 'Rekeningen', page: 'rekeningen' },

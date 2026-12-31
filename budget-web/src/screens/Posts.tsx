@@ -96,7 +96,10 @@ export function CategoryPosts({ s, category, past, onPast }: { s: State; categor
               <a key={p.id} className={`ct-row ct-link${isDone(p) ? ' is-done' : ''}`} href={`#/post/${p.id}`}>
                 <span className="ct-name">
                   <span className="ct-title">
-                    {p.type === 'O' ? 'Overig' : p.name}
+                    <span className="ct-title-name">
+                      {p.type === 'O' ? 'Overig' : p.name}
+                      {p.saveCheck && <span className="ct-save" title={p.saveNote ? `Op de lijst Bezuinigen: ${p.saveNote}` : 'Op de lijst Bezuinigen'}><Icon name="scissors" size={14} /><span className="sr-only">op de lijst Bezuinigen</span></span>}
+                    </span>
                     <small className="muted">{postWhen(p)}</small>
                   </span>
                 </span>

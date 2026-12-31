@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { assign, byMerchant, categoryMap, explain, postMap, ruleMatches, saveRule, setMixed, tokens, useStore, type Category, type Txn } from '../store'
-import { amount, day, plural } from '../format'
+import { assign, setGift, byMerchant, categoryMap, explain, postMap, ruleMatches, saveRule, setMixed, tokens, useStore, type Category, type Txn } from '../store'
+import { amount, day, euro, parseEuro, plural } from '../format'
 import { CategoryBadge, CategoryPicker, go, Icon, Sheet, showTxn } from '../ui'
 
 /** Eén betaling: wat is het, waarom staat het in deze categorie, en hoe verander je dat (voor één of voor allemaal). */
@@ -35,7 +35,7 @@ export function TxnSheet({ n }: { n: number }) {
   return (
     <Sheet title={t.name} onClose={close}>
       <div className="txn-hero">
-        <div className={`txn-amount${t.cents > 0 ? ' is-in' : ''}`}>{amount(t.cents)}</div>
+        <div className={`txn-amount${t.cents + t.gift > 0 ? ' is-in' : ''}`}>{amount(t.cents + t.gift)}</div>
         <div className="muted">{day(t.date)} · {account?.label || account?.name || 'rekening'}</div>
         {t.detail && <div className="txn-detail">{t.detail}</div>}
       </div>
@@ -60,6 +60,7 @@ export function TxnSheet({ n }: { n: number }) {
           <Icon name="right" size={18} />
         </button>
       )}
+      {t.cents + t.gift > 0 && <GiftCard key={`${t.n}-${t.gift}`} t={t} />}
       {t.src === 'M' && (
         <button className="button button-block" onClick={async () => {
           await assign([{ txns: [t.n], categoryId: null }], [], 'Eigen keuze gewist.')
@@ -151,5 +152,54 @@ function Scope({ t, target, siblings, mixed, onBack, onDone }: {
         </div>
       </div>
     </Sheet>
+  )
+}
+
+/**
+ * Welk deel van een bijschrijving een gift is (bijvoorbeeld van ouders). Dat deel telt niet als eigen
+ * inkomen; de rest hoort bij de categorie van de betaling, zodat een teruggave de kosten verlaagt.
+ */
+function GiftCard({ t }: { t: Txn }) {
+  const total = t.cents + t.gift
+  const [open, setOpen] = useState(t.gift > 0)
+  const [text, setText] = useState(t.gift > 0 ? String(t.gift / 100).replace('.', ',') : '')
+  const [error, setError] = useState('')
+  const save = async (euros: number) => {
+    if (euros < 0 || euros * 100 > total) { setError(`Hooguit ${euro(total)}`); return }
+    setError('')
+    await setGift(t, euros)
+  }
+  if (!open) {
+    return (
+      <button className="row row-button" onClick={() => setOpen(true)}>
+        <span className="row-main">
+          <span className="row-title">Is (een deel hiervan) een gift?</span>
+          <span className="row-sub">Bijvoorbeeld geld van ouders: dat telt dan niet als eigen inkomen.</span>
+        </span>
+        <span className="link">Aangeven</span>
+      </button>
+    )
+  }
+  const rest = total - t.gift
+  return (
+    <div className="card gift-card">
+      <div className="gift-row">
+        <label htmlFor="gift-amount" className="row-title">Daarvan een gift</label>
+        <input id="gift-amount" className="input gift-input" inputMode="decimal" placeholder="0" value={text} aria-describedby="gift-error"
+          onChange={(event) => { setText(event.target.value); setError('') }}
+          onKeyDown={(event) => { if (event.key === 'Enter') save(parseEuro(text) ?? 0) }} />
+      </div>
+      <p id="gift-error" className="small gift-error" aria-live="polite">{error}</p>
+      {t.gift > 0 && (
+        <p className="small muted">
+          {euro(t.gift)} telt als gift{rest > 0 ? `, ${euro(rest)} hoort bij de categorie hierboven (een teruggave verlaagt daar de kosten)` : ''}.
+        </p>
+      )}
+      <div className="gift-acts">
+        <button className="button button-primary" onClick={() => save(parseEuro(text) ?? 0)}>Bewaren</button>
+        <button className="button" onClick={() => { setText(String(total / 100).replace('.', ',')); save(total / 100) }}>Hele bedrag is gift</button>
+        {t.gift > 0 && <button className="button" onClick={() => { setText(''); save(0) }}>Geen gift</button>}
+      </div>
+    </div>
   )
 }

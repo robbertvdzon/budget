@@ -3,7 +3,7 @@ import { averages, categoryBudget, deriveRules, describeRule, explain, extrasDue
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
-  n: next++, acc: 'a', date: '2026-11-01', ym: '2026-11', cents, key, name: 'Belastingdienst', detail, cp: 'Belastingdienst', desc: `Naam: Belastingdienst Omschrijving: ${detail}`, post: null, cat: null, src: 'S', rule: null,
+  n: next++, acc: 'a', date: '2026-11-01', ym: '2026-11', cents, key, name: 'Belastingdienst', detail, cp: 'Belastingdienst', desc: `Naam: Belastingdienst Omschrijving: ${detail}`, post: null, cat: null, src: 'S', rule: null, gift: 0,
 })
 
 describe('regels afleiden uit een deel van de betalingen', () => {

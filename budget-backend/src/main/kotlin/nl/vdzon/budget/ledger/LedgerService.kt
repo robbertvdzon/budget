@@ -269,8 +269,8 @@ class LedgerService(
 
     /** Eén betaling als compacte rij; de volgorde van de velden staat ook in de webapp (`store.ts`). */
     private fun row(t: Txn): List<Any?> = listOf(t.n, shortId(t.accountId), t.booked.toString(),
-        t.amount.movePointRight(2).toLong(), t.merchantKey, t.merchantName, t.detail, t.counterparty, t.description,
-        t.postId, sourceCode(t.source), t.ruleId)
+        t.net.movePointRight(2).toLong(), t.merchantKey, t.merchantName, t.detail, t.counterparty, t.description,
+        t.postId, sourceCode(t.source), t.ruleId, t.gift.movePointRight(2).toLong())
 
     private fun sourceCode(source: String) = when (source) {
         Classifier.MANUAL -> "M"; Classifier.RULE -> "R"; Classifier.INTERNAL -> "I"; Classifier.SUGGEST -> "S"; else -> "N"
@@ -278,10 +278,19 @@ class LedgerService(
 
     // ---------------------------------------------------------------- wijzigen
 
+    /** Betalingen die een wijziging zelf aanpaste (niet via de indeling), zodat de app ze ook bijwerkt. */
+    private val touched = mutableSetOf<String>()
+
     private fun mutate(undoable: Boolean = true, block: (undo: MutableList<() -> Unit>) -> Unit): Mutation {
         val result = synchronized(lock) {
             val steps = mutableListOf<() -> Unit>()
-            val changed = tx.execute { block(steps); ensureStructure(); reclassify() }!!
+            touched.clear()
+            val changed = tx.execute {
+                block(steps); ensureStructure()
+                val moved = reclassify()
+                val ids = moved.map { it.id }.toSet()
+                moved + repo.transactions().filter { it.id in touched && it.id !in ids }
+            }!!
             bump()
             val token = if (undoable && steps.isNotEmpty()) UUID.randomUUID().toString().also { token ->
                 undoStack[token] = steps.toList()
@@ -297,7 +306,13 @@ class LedgerService(
     fun undo(token: String): Mutation {
         val result = synchronized(lock) {
             val steps = undoStack.remove(token) ?: throw IllegalArgumentException("Dit kan niet meer ongedaan worden gemaakt.")
-            val changed = tx.execute { steps.asReversed().forEach { it() }; reclassify() }!!
+            touched.clear()
+            val changed = tx.execute {
+                steps.asReversed().forEach { it() }
+                val moved = reclassify()
+                val ids = moved.map { it.id }.toSet()
+                moved + repo.transactions().filter { it.id in touched && it.id !in ids }
+            }!!
             bump()
             Mutation(version, changed.map(::row), meta(), null)
         }
@@ -666,6 +681,20 @@ class LedgerService(
         require(text.length <= 300) { "De notitie is te lang (meer dan 300 tekens)" }
         repo.setSaving(postId, check, text)
         undo += { repo.setSaving(postId, before.saveCheck, before.saveNote) }
+    }
+
+    /**
+     * Zet welk deel van een bijschrijving een gift is (0 = geen gift). De rest blijft bij de post van
+     * de betaling; zo kan een teruggave de kosten van een categorie verlagen.
+     */
+    fun setGift(n: Long, gift: BigDecimal): Mutation = mutate { undo ->
+        val t = repo.transactions().firstOrNull { it.n == n } ?: throw IllegalArgumentException("Deze betaling bestaat niet meer")
+        val amount = gift.setScale(2, RoundingMode.HALF_UP)
+        require(t.amount.signum() > 0) { "Alleen een bijschrijving kan een gift zijn" }
+        require(amount.signum() >= 0 && amount <= t.amount) { "De gift kan niet groter zijn dan het bedrag" }
+        repo.setGift(t.id, amount)
+        touched += t.id
+        undo += { repo.setGift(t.id, t.gift); touched += t.id }
     }
 
     /** Laat de app opnieuw ophalen, bijvoorbeeld na een nieuwe melding. */

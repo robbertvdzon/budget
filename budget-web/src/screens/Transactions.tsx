@@ -14,6 +14,7 @@ export function Transactions({ route }: { route: Route }) {
   const account = route.query.get('r') ?? ''
   // "geen" is de oude naam van dit filter; oude koppelingen blijven zo werken.
   const unknownOnly = category === 'open' || category === 'geen'
+  const giftsOnly = category === 'gift'
   const [limit, setLimit] = useState(60)
   const sentinel = useRef<HTMLDivElement>(null)
 
@@ -34,7 +35,8 @@ export function Transactions({ route }: { route: Route }) {
       if (merchant && t.key !== merchant) return false
       if (month && t.ym !== month) return false
       if (unknownOnly && !isOpen(t)) return false
-      if (category && !unknownOnly && t.cat !== Number(category)) return false
+      if (giftsOnly && t.gift <= 0) return false
+      if (category && !unknownOnly && !giftsOnly && t.cat !== Number(category)) return false
       if (needle && !haystack(t).includes(needle) && !(cents !== null && Math.abs(t.cents) === cents)) return false
       return true
     })
@@ -73,6 +75,7 @@ export function Transactions({ route }: { route: Route }) {
         <select value={unknownOnly ? 'open' : category} onChange={(event) => setFilter('c', event.target.value)} aria-label="Categorie">
           <option value="">Alle categorieën</option>
           <option value="open">❓ Nog niet ingedeeld</option>
+          <option value="gift">🎁 Giften</option>
           {s.categories.filter(pickable).map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
         </select>
         {s.accounts.length > 1 && (

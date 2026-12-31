@@ -62,7 +62,7 @@ class AlertService(private val repo: LedgerRepository, secrets: AppSecrets, priv
         val posts = repo.posts()
         val categoryOf = posts.associate { it.id to it.categoryId }
         val thisMonth = transactions.filter { it.postId != null && YearMonth.from(it.booked) == month }
-            .groupBy { categoryOf[it.postId] ?: 0L }.mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, t -> sum - t.amount } }
+            .groupBy { categoryOf[it.postId] ?: 0L }.mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, t -> sum - t.net } }
         val messages = mutableListOf<Message>()
 
         // De melding opent de categorie op de maand waar ze over gaat; zonder maand toont die pagina twaalf maanden.

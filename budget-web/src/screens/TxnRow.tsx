@@ -1,5 +1,5 @@
 import { categoryMap, isOpen, type State, type Txn } from '../store'
-import { amount, day } from '../format'
+import { amount, euro, day } from '../format'
 import { CategoryBadge, showTxn } from '../ui'
 
 /** Eén betaling in een lijst; tikken opent het venster om de categorie te wijzigen. */
@@ -14,6 +14,7 @@ export function TxnRow({ s, t, showCategory = true }: { s: State; t: Txn; showCa
         <span className="row-sub">
           {day(t.date)}
           {t.detail && ` · ${t.detail}`}
+          {t.gift > 0 && ` · 🎁 ${euro(t.gift)} gift`}
         </span>
         {showCategory && (
           <span className={`row-sub txn-cat${open ? ' is-open' : ''}`}>
@@ -21,7 +22,7 @@ export function TxnRow({ s, t, showCategory = true }: { s: State; t: Txn; showCa
           </span>
         )}
       </span>
-      <span className={`txn-value${t.cents > 0 ? ' is-in' : ''}`}>{amount(t.cents)}</span>
+      <span className={`txn-value${t.cents + t.gift > 0 ? ' is-in' : ''}`}>{amount(t.cents + t.gift)}</span>
     </button>
   )
 }

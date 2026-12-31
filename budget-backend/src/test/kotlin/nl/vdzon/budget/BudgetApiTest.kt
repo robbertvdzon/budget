@@ -45,6 +45,11 @@ class BudgetApiTest {
         return mapper.readTree(response.body)
     }
 
+    private fun postStatus(path: String, body: Any): Int {
+        val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
+        return rest.exchange("/api/v1$path", HttpMethod.POST, HttpEntity(mapper.writeValueAsString(body), headers), String::class.java).statusCode.value()
+    }
+
     // Kolommen van een rij, zoals in LedgerService.row.
     private val MERCHANT = 4; private val POST = 9; private val SOURCE = 10
     private fun JsonNode.category(sys: String) = path("categories").first { it.path("sys").asText() == sys }.path("id").asLong()
@@ -590,5 +595,36 @@ class BudgetApiTest {
         assertEquals(true, get("/ledger").path("posts").first { it.path("id").asLong() == id }.path("saveCheck").asBoolean())
         post("/undo", mapOf("token" to post("/posts/$id/saving", mapOf("check" to false, "note" to "")).path("undo").asText()))
         assertEquals(true, get("/ledger").path("posts").first { it.path("id").asLong() == id }.path("saveCheck").asBoolean())
+    }
+
+    @Test @Order(42)
+    fun `een deel van een bijschrijving als gift aanmerken`() {
+        val row = get("/ledger").path("transactions").first { it[3].asLong() > 1000 }
+        val n = row[0].asLong()
+        val total = row[3].asLong()
+        val gift = (total / 2) / 100
+        val changed = post("/transactions/$n/gift", mapOf("amount" to gift))
+        val after = changed.path("rows").first { it[0].asLong() == n }
+        assertEquals(gift * 100, after[12].asLong())
+        assertEquals(total - gift * 100, after[3].asLong())
+        // Meer dan het bedrag kan niet; ongedaan maken zet de gift terug op 0.
+        assertEquals(400, postStatus("/transactions/$n/gift", mapOf("amount" to total)))
+        post("/undo", mapOf("token" to changed.path("undo").asText()))
+        val back = get("/ledger").path("transactions").first { it[0].asLong() == n }
+        assertEquals(0, back[12].asLong())
+        assertEquals(total, back[3].asLong())
+    }
+
+    @Test @Order(43)
+    fun `alles analyseren en daarna het geheel`() {
+        val started = post("/analysis/all/run", emptyMap<String, Any>())
+        assertTrue(started.path("categories").asInt() > 0) { started.toString() }
+        var state = get("/analysis/0").path("batch")
+        repeat(200) { if (!state.path("finished").asBoolean()) { Thread.sleep(100); state = get("/analysis/0").path("batch") } }
+        assertEquals(true, state.path("finished").asBoolean()) { state.toString() }
+        assertEquals(state.path("categories").asInt(), state.path("done").asInt())
+        val total = get("/analysis/0").path("analyses")[0]
+        assertEquals("DONE", total.path("status").asText()) { total.toString() }
+        assertEquals(0, total.path("categoryId").asLong())
     }
 }

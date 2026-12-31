@@ -28,6 +28,8 @@ export interface Txn {
   cat: number | null
   src: Source
   rule: number | null
+  /** Het deel van een bijschrijving dat een gift is, in centen; `cents` is het bedrag zonder dat deel. */
+  gift: number
 }
 export interface Category {
   id: number
@@ -188,7 +190,7 @@ export interface NotFixed {
   label: string
 }
 
-type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null]
+type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null, number?]
 interface Meta {
   accounts: Account[]
   categories: Category[]
@@ -221,7 +223,7 @@ interface LedgerResponse extends Meta {
 function parse(row: Row): Txn {
   return {
     n: row[0], acc: row[1], date: row[2], ym: row[2].slice(0, 7), cents: row[3], key: row[4], name: row[5], detail: row[6],
-    cp: row[7], desc: row[8], post: row[9], cat: null, src: row[10], rule: row[11],
+    cp: row[7], desc: row[8], post: row[9], cat: null, src: row[10], rule: row[11], gift: row[12] ?? 0,
   }
 }
 
@@ -394,6 +396,9 @@ export const saveLines = (lines: LineChange[], message = 'Budget opgeslagen.') =
 /** Zet een post op de lijst Bezuinigen of haalt hem eraf. */
 export const setSaving = (post: Post, check: boolean, note: string, message?: string) =>
   change(`/posts/${post.id}/saving`, { check, note }, message ?? (check === post.saveCheck ? 'Notitie bewaard.' : check ? `${post.name} staat op de lijst Bezuinigen.` : `${post.name} is van de lijst Bezuinigen.`))
+/** Zet welk deel van een bijschrijving een gift is (in euro's; 0 = geen gift). */
+export const setGift = (t: Txn, euros: number) =>
+  change(`/transactions/${t.n}/gift`, { amount: euros }, euros > 0 ? `€ ${euros.toLocaleString('nl-NL')} staat als gift.` : 'Geen gift meer.')
 /** Maakt een budget (leeg, of een kopie van [copyOf]) of geeft een bestaand budget een andere naam of een ander jaar. Geeft het budget terug. */
 export async function saveBudget(input: { id?: number; name: string; year: number; copyOf?: number }, message?: string): Promise<Budget | null> {
   const done = await change('/budgets', input, message)
@@ -491,7 +496,8 @@ export const byMerchant = derived((s) => {
 })
 export const months = derived((s) => [...new Set(active(s).map((t) => t.ym))].sort().reverse())
 /** De app herkent deze betaling niet; zo lang telt hij bij geen categorie. */
-export const isOpen = (t: Txn) => t.src === 'N'
+/** Nog in te delen; een bijschrijving die helemaal een gift is, hoeft nergens heen. */
+export const isOpen = (t: Txn) => t.src === 'N' && !(t.gift > 0 && t.cents === 0)
 /** Categorieën waar je zelf voor kunt kiezen: allemaal. */
 export const pickable = (_c: Category) => true
 
@@ -508,6 +514,8 @@ export interface Period {
   /** Betalingen zonder categorie, gesplitst in af en bij. */
   unknownOut: Bucket
   unknownIn: Bucket
+  /** Giften in deze periode, in centen; die tellen niet mee in de buckets. */
+  gifts: number
 }
 
 function periodOf(s: State, match: (t: Txn) => boolean): Period {
@@ -515,8 +523,11 @@ function periodOf(s: State, match: (t: Txn) => boolean): Period {
   const byPost = new Map<number, Bucket>()
   const unknownOut: Bucket = { net: 0, count: 0, open: 0 }
   const unknownIn: Bucket = { net: 0, count: 0, open: 0 }
+  let gifts = 0
   for (const t of active(s)) {
     if (!match(t)) continue
+    gifts += t.gift
+    if (t.gift > 0 && t.cents === 0) continue
     let bucket: Bucket
     if (t.cat === null) bucket = t.cents < 0 ? unknownOut : unknownIn
     else {
@@ -533,7 +544,7 @@ function periodOf(s: State, match: (t: Txn) => boolean): Period {
       byPost.set(t.post, own)
     }
   }
-  return { byCat, byPost, unknownOut, unknownIn }
+  return { byCat, byPost, unknownOut, unknownIn, gifts }
 }
 
 const periodCache = new Map<string, Period>()

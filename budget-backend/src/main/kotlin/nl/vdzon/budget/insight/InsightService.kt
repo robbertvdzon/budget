@@ -82,7 +82,14 @@ class InsightService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val zone = ZoneId.of("Europe/Amsterdam")
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "analyse").apply { isDaemon = true } }
+    /** Meerdere analyses tegelijk, zodat "Alles analyseren" niet uren duurt. */
+    private val worker = Executors.newFixedThreadPool(6) { r -> Thread(r, "analyse").apply { isDaemon = true } }
+    /** Wacht tot de analyses van "Alles analyseren" klaar zijn en start dan die van het geheel. */
+    private val coordinator = Executors.newSingleThreadExecutor { r -> Thread(r, "analyse-alles").apply { isDaemon = true } }
+
+    /** De lopende of laatste ronde van "Alles analyseren". */
+    @Volatile private var batch: Batch? = null
+    data class Batch(val startedAt: Instant, val ids: List<Long>, @Volatile var totalId: Long? = null, @Volatile var finished: Boolean = false)
 
     /** Echte analyses via de Agent Runtime; lokaal zonder token een proefanalyse; in productie zonder token niets. */
     private val runtime: AgentRuntime? = when {
@@ -98,6 +105,7 @@ class InsightService(
     }
 
     fun overview(categoryId: Long): Map<String, Any?> = mapOf(
+        "batch" to batchState(),
         "configured" to (runtime != null),
         "sample" to sample,
         "note" to (repo.setting(noteKey(categoryId)) ?: ""),
@@ -116,13 +124,13 @@ class InsightService(
     }
 
     fun saveNote(categoryId: Long, note: String) {
-        requireCategory(categoryId)
+        requireTarget(categoryId)
         require(note.length <= 4000) { "De toelichting is te lang (meer dan 4.000 tekens)" }
         repo.putSetting(noteKey(categoryId), note.trim())
     }
 
     fun setMonthly(categoryId: Long, on: Boolean) {
-        requireCategory(categoryId)
+        requireTarget(categoryId)
         repo.putSetting(monthlyKey(categoryId), on.toString())
     }
 
@@ -141,7 +149,7 @@ class InsightService(
 
     /** Start een analyse over de laatste hele maand; de app haalt het resultaat op zodra het klaar is. */
     fun start(categoryId: Long, notify: Boolean = false, today: LocalDate = LocalDate.now(zone)): Analysis {
-        requireCategory(categoryId)
+        requireTarget(categoryId)
         val runtime = runtime ?: throw IllegalArgumentException("De AI is nog niet gekoppeld (de Agent Runtime-sleutel ontbreekt).")
         require(analyses.forCategory(categoryId, 5).none { it.status == "RUNNING" }) { "Er loopt al een analyse voor deze categorie" }
         val period = YearMonth.from(today).minusMonths(1)
@@ -152,13 +160,15 @@ class InsightService(
 
     private fun run(id: Long, categoryId: Long, period: YearMonth, notify: Boolean, runtime: AgentRuntime) {
         try {
-            val data = data(categoryId, period)
-            val result = runtime.run("budget:analysis:$id:${java.util.UUID.randomUUID()}", InsightPrompt.instruction(mapper, data), InsightPrompt.schema(mapper))
+            val total = categoryId == TOTAL
+            val instruction = if (total) InsightPrompt.totalInstruction(mapper, totalData(period)) else InsightPrompt.instruction(mapper, data(categoryId, period))
+            val result = runtime.run("budget:analysis:$id:${java.util.UUID.randomUUID()}", instruction, InsightPrompt.schema(mapper))
             analyses.finish(id, result)
-            storeBenchmarks(categoryId, result)
-            val category = repo.categories().firstOrNull { it.id == categoryId }
-            if (notify && category != null) {
-                alerts.send("ANALYSIS", "Analyse van ${category.name} staat klaar", result.path("summary").asText().take(180), "#/categorie/$categoryId?v=analyse")
+            if (!total) storeBenchmarks(categoryId, result)
+            val name = if (total) "het geheel" else repo.categories().firstOrNull { it.id == categoryId }?.name
+            if (notify && name != null) {
+                alerts.send("ANALYSIS", "Analyse van $name staat klaar", result.path("summary").asText().take(180),
+                    if (total) "#/meer/analyse" else "#/categorie/$categoryId?v=analyse")
             }
             ledger.touch()
         } catch (e: Exception) {
@@ -193,29 +203,17 @@ class InsightService(
             val ym = YearMonth.from(t.booked)
             if (ym < first || ym > period) return@forEach
             val key = t.postId!! to ym
-            sums[key] = (sums[key] ?: BigDecimal.ZERO) + if (income) t.amount else t.amount.negate()
+            sums[key] = (sums[key] ?: BigDecimal.ZERO) + if (income) t.net else t.net.negate()
         }
         fun series(post: Long, from: Int) = months.subList(from, from + 12).map { (sums[post to it] ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP) }
         val budgets = repo.budgets()
-        val decisions = analyses.forCategory(categoryId, 24).filter { it.status == "DONE" }
-        fun rejectedIn(a: Analysis, key: String) = a.decisions.path(key).path("state").asText() == "rejected"
-        val rejected = decisions.flatMap { a ->
-            a.content?.path("ideas")?.filter { rejectedIn(a, "idea:${it.path("id").asText()}") }?.map { it.path("title").asText() }.orEmpty() +
-                a.content?.path("postAdvice")?.filter { rejectedIn(a, "idea:post-${it.path("postId").asLong()}") }
-                    ?.map { "Advies voor post ${it.path("postId").asLong()}: ${it.path("title").asText()}" }.orEmpty()
-        }.distinct()
-        val previous = decisions.firstOrNull { it.content?.path("comparison")?.isObject == true }?.content?.path("comparison")
-        val answers = decisions.flatMap { a ->
-            a.content?.path("questions")?.mapNotNull { q ->
-                a.decisions.path("question:${q.path("id").asText()}").path("answer").asText("").takeIf { it.isNotBlank() }
-                    ?.let { mapOf("question" to q.path("text").asText(), "answer" to it, "month" to a.period) }
-            }.orEmpty()
-        }
+        val (rejected, answers, previous) = history(categoryId)
         return mapOf(
             "period" to period.toString(),
             "months" to mapOf("thisYear" to months.subList(12, 24).map(YearMonth::toString), "lastYear" to months.subList(0, 12).map(YearMonth::toString)),
             "category" to mapOf("name" to category.name, "description" to category.description, "kind" to category.kind),
             "household" to household(),
+            "netIncomePerYear" to netIncome(period),
             "note" to (repo.setting(noteKey(categoryId)) ?: ""),
             "posts" to posts.map { p ->
                 mapOf("id" to p.id, "name" to p.name, "description" to p.description,
@@ -232,6 +230,142 @@ class InsightService(
         )
     }
 
+    /** Afgewezen ideeën, antwoorden op vragen en de vorige vergelijking, uit eerdere analyses. */
+    private fun history(categoryId: Long): Triple<List<String>, List<Map<String, String>>, JsonNode?> {
+        val decisions = analyses.forCategory(categoryId, 24).filter { it.status == "DONE" }
+        fun rejectedIn(a: Analysis, key: String) = a.decisions.path(key).path("state").asText() == "rejected"
+        val rejected = decisions.flatMap { a ->
+            a.content?.path("ideas")?.filter { rejectedIn(a, "idea:${it.path("id").asText()}") }?.map { it.path("title").asText() }.orEmpty() +
+                a.content?.path("postAdvice")?.filter { rejectedIn(a, "idea:post-${it.path("postId").asLong()}") }
+                    ?.map { "Advies voor post ${it.path("postId").asLong()}: ${it.path("title").asText()}" }.orEmpty()
+        }.distinct()
+        val answers = decisions.flatMap { a ->
+            a.content?.path("questions")?.mapNotNull { q ->
+                a.decisions.path("question:${q.path("id").asText()}").path("answer").asText("").takeIf { it.isNotBlank() }
+                    ?.let { mapOf("question" to q.path("text").asText(), "answer" to it, "month" to a.period) }
+            }.orEmpty()
+        }
+        val previous = decisions.firstOrNull { it.content?.path("comparison")?.isObject == true }?.content?.path("comparison")
+        return Triple(rejected, answers, previous)
+    }
+
+    /**
+     * Alles over het geheel: per categorie per kalenderjaar en per maand van de laatste twee jaar, de
+     * budgetten per categorie, het inkomen en de giften, en wat de laatste analyse per categorie vond.
+     */
+    fun totalData(period: YearMonth): Map<String, Any?> {
+        val categories = repo.categories().filter { it.kind != "EXCLUDED" }
+        val postCat = repo.posts().associate { it.id to it.categoryId }
+        val included = repo.accounts().filter { it.included }.map { it.id }.toSet()
+        val first = period.minusMonths(23)
+        val months = (0 until 24).map { first.plusMonths(it.toLong()) }
+        val perMonth = HashMap<Pair<Long, YearMonth>, BigDecimal>()
+        val perYear = HashMap<Pair<Long, Int>, BigDecimal>()
+        val gifts = HashMap<Int, BigDecimal>()
+        val txns = repo.transactions().filter { it.accountId in included }
+        txns.forEach { t ->
+            val ym = YearMonth.from(t.booked)
+            if (t.gift.signum() > 0) gifts.merge(ym.year, t.gift, BigDecimal::add)
+            val cat = postCat[t.postId] ?: return@forEach
+            val kind = categories.firstOrNull { it.id == cat }?.kind ?: return@forEach
+            val value = if (kind == "INCOME") t.net else t.net.negate()
+            perYear.merge(cat to ym.year, value, BigDecimal::add)
+            if (ym >= first && ym <= period) perMonth.merge(cat to ym, value, BigDecimal::add)
+        }
+        val years = txns.map { it.booked.year }.distinct().sorted()
+        fun round(v: BigDecimal?) = (v ?: BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP)
+        val budgets = repo.budgets()
+        val (rejected, answers, previous) = history(TOTAL)
+        return mapOf(
+            "period" to period.toString(),
+            "months" to mapOf("thisYear" to months.subList(12, 24).map(YearMonth::toString), "lastYear" to months.subList(0, 12).map(YearMonth::toString)),
+            "firstBooking" to txns.minOfOrNull { it.booked }?.toString(),
+            "household" to household(),
+            "netIncomePerYear" to netIncome(period),
+            "giftsPerYear" to years.associate { it.toString() to round(gifts[it]) },
+            "note" to (repo.setting(noteKey(TOTAL)) ?: ""),
+            "budgets" to budgets.map { mapOf("name" to it.name, "year" to it.year, "active" to it.active) },
+            "categories" to categories.map { c ->
+                val latest = analyses.forCategory(c.id, 10).firstOrNull { it.status == "DONE" }
+                val comparison = latest?.content?.path("comparison")?.takeIf { it.isObject }
+                mapOf(
+                    "id" to c.id, "name" to c.name, "kind" to c.kind, "description" to c.description,
+                    "note" to (repo.setting(noteKey(c.id)) ?: ""),
+                    "perCalendarYear" to years.associate { it.toString() to round(perYear[c.id to it]) },
+                    "thisYear" to months.subList(12, 24).map { round(perMonth[c.id to it]) },
+                    "lastYear" to months.subList(0, 12).map { round(perMonth[c.id to it]) },
+                    "budgetsPerYear" to budgets.associate { b ->
+                        b.name to round(b.lines.filter { postCat[it.postId] == c.id }.fold(BigDecimal.ZERO) { sum, l -> l.months.fold(sum, BigDecimal::add) })
+                    },
+                    "latestAnalysis" to latest?.let { a ->
+                        mapOf("period" to a.period, "summary" to a.content?.path("summary")?.asText(),
+                            "groups" to comparison?.path("groups"),
+                            "comparisonTotal" to comparison?.path("rows")?.takeIf { it.isArray && it.size() > 0 }?.let { rows ->
+                                mapOf("ours" to rows.sumOf { it.path("ours").asDouble() }.toInt(),
+                                    "values" to (0 until 5).map { i -> rows.sumOf { it.path("values").path(i).asDouble() }.toInt() })
+                            })
+                    },
+                )
+            },
+            "rejectedIdeas" to rejected,
+            "answers" to answers,
+            "previousComparison" to previous,
+        )
+    }
+
+    /**
+     * Start een analyse van elke categorie tegelijk en, als die allemaal klaar zijn, een van het geheel.
+     * Categorieën waar al een analyse loopt, slaat hij over.
+     */
+    fun startAll(today: LocalDate = LocalDate.now(zone)): Map<String, Any?> {
+        require(batch?.finished != false) { "Er loopt al een ronde Alles analyseren" }
+        val runtime = runtime ?: throw IllegalArgumentException("De AI is nog niet gekoppeld (de Agent Runtime-sleutel ontbreekt).")
+        val postCat = repo.posts().associate { it.id to it.categoryId }
+        val since = today.minusMonths(13)
+        val used = repo.transactions().filter { !it.booked.isBefore(since) }.mapNotNull { postCat[it.postId] }.toSet()
+        val targets = repo.categories().filter { it.kind == "EXPENSE" && it.id in used }
+            .filter { c -> analyses.forCategory(c.id, 5).none { it.status == "RUNNING" } }
+        val ids = targets.map { start(it.id, today = today).id }
+        val round = Batch(Instant.now(), ids)
+        batch = round
+        coordinator.submit {
+            try {
+                while (ids.any { analyses.find(it)?.status == "RUNNING" }) Thread.sleep(5_000)
+                if (analyses.forCategory(TOTAL, 5).none { it.status == "RUNNING" }) {
+                    val period = YearMonth.from(today).minusMonths(1)
+                    val id = analyses.insert(TOTAL, period.toString(), Instant.now())
+                    round.totalId = id
+                    ledger.touch()
+                    run(id, TOTAL, period, true, runtime)
+                }
+            } catch (e: Exception) {
+                log.warn("Alles analyseren mislukt: {}", e.message)
+            } finally {
+                round.finished = true
+                ledger.touch()
+            }
+        }
+        return batchState() ?: emptyMap()
+    }
+
+    private fun batchState(): Map<String, Any?>? = batch?.let { b ->
+        val statuses = b.ids.map { analyses.find(it)?.status }
+        mapOf("startedAt" to b.startedAt, "categories" to b.ids.size, "done" to statuses.count { it != "RUNNING" },
+            "failed" to statuses.count { it == "FAILED" }, "totalId" to b.totalId, "finished" to b.finished)
+    }
+
+    /** Het netto inkomen van de 12 maanden tot en met [period], zonder giften, in hele euro's. */
+    fun netIncome(period: YearMonth): BigDecimal {
+        val incomeCats = repo.categories().filter { it.kind == "INCOME" }.map { it.id }.toSet()
+        val postCat = repo.posts().associate { it.id to it.categoryId }
+        val included = repo.accounts().filter { it.included }.map { it.id }.toSet()
+        val first = period.minusMonths(11)
+        return repo.transactions().filter { t ->
+            val ym = YearMonth.from(t.booked)
+            t.accountId in included && ym >= first && ym <= period && postCat[t.postId] in incomeCats
+        }.fold(BigDecimal.ZERO) { sum, t -> sum + t.net }.setScale(0, RoundingMode.HALF_UP)
+    }
+
     /** Elke ochtend: categorieën met een maandelijkse analyse krijgen er een over de vorige maand. */
     fun monthly(today: LocalDate = LocalDate.now(zone)) {
         if (runtime == null || runtime is SampleAgentRuntime) return
@@ -240,12 +374,16 @@ class InsightService(
             if (!analyses.hasPeriod(c.id, period)) runCatching { start(c.id, notify = true, today = today) }
                 .onFailure { log.warn("Maandelijkse analyse van {} niet gestart: {}", c.name, it.message) }
         }
+        if (repo.setting(monthlyKey(TOTAL)) == "true" && !analyses.hasPeriod(TOTAL, period)) runCatching { start(TOTAL, notify = true, today = today) }
     }
 
+    private fun requireTarget(id: Long) { if (id != TOTAL) requireCategory(id) }
     private fun requireCategory(id: Long) = repo.categories().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Deze categorie bestaat niet meer")
 
     companion object {
         const val HOUSEHOLD = "household"
+        /** Het "categorienummer" van de analyse van het geheel. */
+        const val TOTAL = 0L
         fun noteKey(id: Long) = "analysis:note:$id"
         fun monthlyKey(id: Long) = "analysis:monthly:$id"
     }

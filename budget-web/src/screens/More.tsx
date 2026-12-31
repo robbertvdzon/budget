@@ -12,6 +12,7 @@ import { CategoryEditor } from './CategoryEditor'
 import { TxnRow } from './TxnRow'
 import { SavingsPage } from './Saving'
 import { PrintPage } from './Print'
+import { AnalysisPage } from './Analysis'
 
 export function More({ page, preview }: { page: string; preview: boolean }) {
   const s = useStore()
@@ -21,6 +22,7 @@ export function More({ page, preview }: { page: string; preview: boolean }) {
     case 'rekeningen': return <Accounts s={s} />
     case 'bezuinigen': return <SavingsPage />
     case 'printen': return <PrintPage />
+    case 'analyse': return <AnalysisPage />
     default: return <Menu s={s} preview={preview} />
   }
 }
@@ -29,6 +31,7 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
   const items = [
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
+    { href: '#/meer/analyse', icon: 'sparkle', title: 'Analyse van het geheel', sub: 'AI kijkt naar alle inkomsten en uitgaven samen' },
     { href: '#/meer/bezuinigen', icon: 'scissors', title: 'Bezuinigen', sub: s.posts.some((p) => p.saveCheck) ? `${plural(s.posts.filter((p) => p.saveCheck).length, 'post', 'posten')} om uit te zoeken` : 'Posten waarop je wilt besparen' },
     { href: '#/meer/printen', icon: 'print', title: 'Printen', sub: 'Overzichten per categorie op papier of als pdf' },
     { href: '#/meer/rekeningen', icon: 'card', title: 'Rekeningen', sub: `${s.accounts.filter((a) => a.included).length} van ${s.accounts.length} tellen mee · creditcardafschrift inlezen` },

@@ -67,7 +67,10 @@ data class Budget(val id: Long, val name: String, val year: Int, val active: Boo
 data class Txn(val id: String, val n: Long, val accountId: String, val booked: LocalDate, val amount: BigDecimal,
     val counterparty: String, val counterpartyIban: String, val description: String, val merchantKey: String,
     val merchantName: String, val detail: String, val hint: String, val manualPostId: Long?, val postId: Long?,
-    val source: String, val ruleId: Long?)
+    val source: String, val ruleId: Long?, val gift: BigDecimal = BigDecimal.ZERO) {
+    /** Het bedrag zonder het deel dat een gift is: wat meetelt voor inkomsten en uitgaven. */
+    val net: BigDecimal get() = amount - gift
+}
 
 /**
  * Een reeks die de app als terugkerend herkende, maar die het niet is: hij verschijnt dan niet meer
@@ -281,7 +284,7 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         Txn(rs.getString("id"), rs.getLong("n"), rs.getString("account_id"), rs.getDate("booked").toLocalDate(), rs.getBigDecimal("amount"),
             rs.getString("counterparty"), rs.getString("counterparty_iban"), rs.getString("description"), rs.getString("merchant_key"),
             rs.getString("merchant_name"), rs.getString("detail"), rs.getString("hint"), rs.longOrNull("manual_post_id"),
-            rs.longOrNull("post_id"), rs.getString("source"), rs.longOrNull("rule_id"))
+            rs.longOrNull("post_id"), rs.getString("source"), rs.longOrNull("rule_id"), rs.getBigDecimal("gift"))
     }
     fun transactions(): List<Txn> = jdbc.query("select * from txn order by booked, n", txnMapper)
     fun transactionCount(): Int = jdbc.queryForObject("select count(*) from txn", Int::class.java) ?: 0
@@ -290,6 +293,7 @@ class LedgerRepository(private val jdbc: JdbcTemplate) {
         "insert into txn (id, account_id, booked, amount, counterparty, counterparty_iban, description, merchant_key, merchant_name, detail, hint, first_seen) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         t.id, t.accountId, Date.valueOf(t.booked), t.amount, t.counterparty, t.counterpartyIban, t.description, t.merchantKey, t.merchantName,
         t.detail, t.hint, Timestamp.from(firstSeen))
+    fun setGift(id: String, gift: BigDecimal) = jdbc.update("update txn set gift = ? where id = ?", gift, id)
     fun updateTxnFacts(t: Txn) = jdbc.update(
         "update txn set account_id = ?, booked = ?, amount = ?, counterparty = ?, counterparty_iban = ?, description = ?, merchant_key = ?, merchant_name = ?, detail = ?, hint = ? where id = ?",
         t.accountId, Date.valueOf(t.booked), t.amount, t.counterparty, t.counterpartyIban, t.description, t.merchantKey, t.merchantName, t.detail, t.hint, t.id)

@@ -45,7 +45,9 @@ export function Overview({ month }: { month: string }) {
   const spentLoose = loose.reduce((sum, c) => sum + net(c), 0) + data.unknownOut.net
   const spentYearlyThisMonth = yearly.reduce((sum, c) => sum + net(c), 0)
   const totalOut = spentBudgeted + spentLoose + spentYearlyThisMonth
-  const totalIn = income.reduce((sum, c) => sum - net(c), 0) - data.unknownIn.net
+  const [withGifts, setWithGifts] = useState(() => localStorage.getItem('budget.withGifts') === 'true')
+  const ownIn = income.reduce((sum, c) => sum - net(c), 0) - data.unknownIn.net
+  const totalIn = ownIn + (withGifts ? data.gifts : 0)
   const left = heroBudget - heroSpent
   const unread = s.notifications.filter((n) => n.id > s.readUpTo).length
   const openThisMonth = [...data.byCat.values()].reduce((sum, b) => sum + b.open, 0) + data.unknownOut.open + data.unknownIn.open
@@ -220,12 +222,38 @@ export function Overview({ month }: { month: string }) {
               <span className="txn-value is-in">{euro(-data.unknownIn.net)}</span>
             </a>
           )}
+          {data.gifts > 0 && (
+            <a className="row row-button" href={`#/betalingen?c=gift&m=${month}`}>
+              <span className="badge" style={{ width: 36, height: 36, fontSize: 18 }} aria-hidden="true">🎁</span>
+              <span className="row-main">
+                <span className="row-title">Giften</span>
+                <span className="row-sub">{withGifts ? 'Tellen mee in de inkomsten' : 'Tellen niet mee: jullie eigen inkomen staat hierboven'}</span>
+              </span>
+              <span className={`txn-value${withGifts ? ' is-in' : ' muted'}`}>{euro(data.gifts)}</span>
+            </a>
+          )}
+          {data.gifts > 0 && (
+            <label className="row switch-row">
+              <span className="row-main"><span className="row-title">Giften meetellen</span></span>
+              <input type="checkbox" className="switch" checked={withGifts} onChange={(event) => {
+                setWithGifts(event.target.checked)
+                localStorage.setItem('budget.withGifts', String(event.target.checked))
+              }} />
+            </label>
+          )}
           <div className="row totals">
             <span>Inkomsten <strong>{euro(totalIn)}</strong></span>
             <span>Uitgaven <strong>{euro(totalOut)}</strong></span>
             <span>{totalIn - totalOut >= 0 ? 'Over' : 'Tekort'} <strong>{euro(Math.abs(totalIn - totalOut))}</strong></span>
           </div>
         </div>
+        <a className="card row row-button an-link" href="#/meer/analyse">
+          <span className="row-main">
+            <span className="row-title">Analyse van het geheel</span>
+            <span className="row-sub">Waar gaat het geld heen, hoe verhouden jullie je tot andere huishoudens, en wat levert het meest op?</span>
+          </span>
+          <Icon name="right" size={18} />
+        </a>
         <p className="muted small center">
           {s.demo ? 'Voorbeeldgegevens. ' : ''}Bijgewerkt {ago(s.lastSync)}. Overboekingen tussen eigen rekeningen en sparen tellen niet mee.
         </p>

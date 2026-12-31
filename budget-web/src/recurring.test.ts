@@ -4,7 +4,7 @@ import type { Category, NotFixed, Post, State, Txn } from './store'
 
 let next = 1
 const pay = (key: string, date: string, euros: number, detail = '', cat = 1): Txn => ({
-  n: next++, acc: 'a', date, ym: date.slice(0, 7), cents: -Math.round(euros * 100), key, name: key, detail, cp: key, desc: detail, post: cat, cat, src: 'R', rule: null,
+  n: next++, acc: 'a', date, ym: date.slice(0, 7), cents: -Math.round(euros * 100), key, name: key, detail, cp: key, desc: detail, post: cat, cat, src: 'R', rule: null, gift: 0,
 })
 /** Een betaling op dezelfde dag van elke [every] maanden, [times] keer vanaf [start]. */
 const series = (key: string, start: string, every: number, times: number, euros: number | ((i: number) => number), detail = '', cat = 1) =>

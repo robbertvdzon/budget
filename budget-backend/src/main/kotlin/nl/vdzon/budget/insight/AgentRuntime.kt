@@ -102,8 +102,11 @@ class SampleAgentRuntime(private val mapper: ObjectMapper) : AgentRuntime {
             "comparison" to posts.filter { it.path("type").asText() != "O" && total(it, "thisYear") > 0 }.sortedByDescending { total(it, "thisYear") }.take(4)
                 .takeIf { it.isNotEmpty() }?.let { top ->
                     mapOf("group" to "Proefgroep (zonder AI)", "source" to "proefcijfers, geen echte bron", "text" to "Zo ziet de vergelijking eruit; de echte analyse zoekt cijfers op bij het CBS en het Nibud.",
+                        "lowIncomeText" to "Proef: hier staat hoe een huishouden met een minimuminkomen rondkomt.",
+                        "groups" to InsightPrompt.GROUP_KEYS.mapIndexed { i, k -> mapOf("key" to k, "label" to k, "netIncomePerYear" to listOf(24000, 36000, 60000, 80000, 120000)[i]) },
                         "rows" to top.mapIndexed { i, p -> mapOf("label" to p.path("name").asText(), "postId" to p.path("id").asLong(),
                             "ours" to total(p, "thisYear") / 12, "typical" to total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2),
+                            "values" to listOf(0.4, 0.6, 0.8, 1.0, 1.3).map { f -> total(p, "thisYear") / 12 * (if (i % 2 == 0) 0.7 else 1.2) * f },
                             "source" to "proef", "estimate" to (i % 2 == 1)) })
                 },
             "postAdvice" to posts.filter { it.path("wantToSave").asBoolean() }.map {

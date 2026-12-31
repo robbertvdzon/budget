@@ -7,6 +7,75 @@ import com.fasterxml.jackson.databind.ObjectMapper
 object InsightPrompt {
     const val DATA_MARKER = "=== GEGEVENS (JSON) ==="
 
+    /** De vijf groepen waarmee elke analyse vergelijkt, in deze volgorde. */
+    val GROUP_KEYS = listOf("minimum", "modaal", "dubbelModaal", "zoalsJullie", "hoger")
+
+    /** Hoe de vergelijking met andere huishoudens moet; gedeeld door de analyse per categorie en die van het geheel. */
+    val GROUPS_RULES = """
+   Vergelijk met vijf groepen huishoudens met dezelfde samenstelling, leeftijd en woonsituatie als
+   dit huishouden ("household"), maar met een ander netto inkomen:
+     "minimum" (rondkomen van het sociaal minimum, zoals een bijstandsuitkering voor een paar),
+     "modaal" (één modaal inkomen), "dubbelModaal" (twee keer modaal),
+     "zoalsJullie" (hetzelfde netto jaarinkomen als dit huishouden, "netIncomePerYear") en
+     "hoger" (ongeveer anderhalf keer zoveel als dit huishouden).
+   Zet in "groups" precies deze vijf, in deze volgorde, met een korte "label" en het netto
+   jaarinkomen van die groep ("netIncomePerYear", in euro's, voor het hele huishouden).
+   - Maak een regel per post met een bedrag (behalve een kleine Overig), met "postId"; een regel mag
+     ook een paar posten samen dekken ("postId" null) als er alleen voor het geheel cijfers zijn.
+     "ours" is wat dit huishouden per maand uitgeeft, "values" zijn de vijf bedragen per maand van
+     de groepen, in dezelfde volgorde als "groups". "typical" is gelijk aan de waarde van "zoalsJullie".
+   - Zoek eerst bij het Nibud (voorbeeldbegrotingen en referentiebedragen per huishoudtype en
+     inkomen, en hun cijfers per onderwerp). Gebruik daarna het CBS (Budgetonderzoek, bestedingen
+     naar inkomensgroep en leeftijd) en andere betrouwbare Nederlandse bronnen (vergelijkingssites,
+     brancheorganisaties, de Consumentenbond). Zoek actief op internet naar de nieuwste cijfers.
+   - Is een cijfer van een eerder jaar, reken het om naar prijzen van nu met de CBS-inflatie.
+   - Is er geen cijfer precies voor een post of groep, maak een onderbouwde schatting uit wat er wel
+     is en zet "estimate" op true. Laat een post alleen weg als er echt niets zinnigs over te zeggen is.
+   - Geef per regel in "source" kort de bron met jaar, en in "source" van de vergelijking de bronnen
+     samen. Zet in "group" in een paar woorden voor wie de vergelijking geldt.
+   - Houd de cijfers stabiel: staat een regel al in "previousComparison", neem dan die cijfers over,
+     tenzij je een betere of nieuwere bron vindt; zeg dan in "text" wat er veranderde en waarom.
+   - "text": drie tot vijf zinnen. Waar zitten jullie ten opzichte van de groepen, ook ten opzichte
+     van huishoudens met minder inkomen, en wat verklaart dat (rekening houdend met de toelichting)?
+     Zijn alle regels schattingen, zeg dat dan eerlijk in de eerste zin.
+   - "lowIncomeText": drie tot vijf zinnen over hoe een paar met een minimum- of modaal inkomen
+     hier toch rondkomt, terwijl zij ook een telefoon, internet of streaming hebben: welke keuzes
+     ze maken (goedkopere aanbieders, minder abonnementen, delen, wisselen), welke regelingen of
+     toeslagen meetellen, en wat dit huishouden daarvan zou kunnen overnemen.
+   - Zet "comparison" alleen op null als er niets te vergelijken is (zoals eigen rekeningen of
+     zakelijke kosten).
+""".trimEnd()
+
+    /** Het schema van de vergelijking met de vijf groepen. */
+    val COMPARISON_SCHEMA = """
+            {
+              "type": ["object", "null"], "additionalProperties": false,
+              "required": ["group", "source", "groups", "rows", "text", "lowIncomeText"],
+              "properties": {
+                "group": {"type": "string"}, "source": {"type": "string"}, "text": {"type": "string"},
+                "lowIncomeText": {"type": "string"},
+                "groups": {"type": "array", "minItems": 5, "maxItems": 5, "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["key", "label", "netIncomePerYear"],
+                  "properties": {
+                    "key": {"type": "string", "enum": ["minimum", "modaal", "dubbelModaal", "zoalsJullie", "hoger"]},
+                    "label": {"type": "string"}, "netIncomePerYear": {"type": "number"}
+                  }
+                }},
+                "rows": {"type": "array", "maxItems": 30, "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["label", "postId", "ours", "values", "typical", "source", "estimate"],
+                  "properties": {
+                    "label": {"type": "string"}, "postId": {"type": ["integer", "null"]},
+                    "ours": {"type": "number"}, "typical": {"type": "number"},
+                    "values": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "number"}},
+                    "source": {"type": "string"}, "estimate": {"type": "boolean"}
+                  }
+                }}
+              }
+            }
+    """.trimIndent()
+
     fun instruction(mapper: ObjectMapper, data: Map<String, Any?>): String = """
 Je bent een nuchtere, vriendelijke budgetcoach voor een Nederlands huishouden. Je analyseert één
 categorie uit hun huishoudboekje en schrijft in het Nederlands, kort en concreet, met "je" en "jullie".
@@ -16,7 +85,8 @@ Wat je krijgt (zie de JSON onderaan):
   analysemaand, "lastYear" = de 12 maanden daarvoor (positief = uitgegeven);
 - per post wat elk budget per maand verwacht; het actieve budget is het budget waar de meldingen op lopen;
 - de toelichting van het huishouden over deze categorie, hun profiel (samenstelling, leeftijd,
-  inkomensklasse, wonen, werk), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
+  inkomensklasse, wonen, werk), "netIncomePerYear" (hun echte netto inkomen van de laatste 12
+  maanden, zonder giften), hun antwoorden op eerdere vragen en de ideeën die ze al afwezen;
 - "previousComparison": de vergelijking uit de vorige analyse van deze categorie (of null).
 
 Wat het huishouden bewust zo wil, staat alleen in de toelichting ("note"), bij een post in
@@ -31,32 +101,7 @@ Wat je doet:
 3. "budgetText": één of twee zinnen over de budgetten: past het actieve budget bij wat er echt
    uitgegeven wordt, en verschillen de andere budgetten (zoals een minimaal of bezuinigingsbudget)
    genoeg van het actieve budget om hun naam waar te maken?
-4. "comparison": dit is voor het huishouden het belangrijkste onderdeel. Laat zien wat huishoudens
-   zoals dit huishouden (zelfde samenstelling, leeftijd, netto inkomen en woonsituatie uit
-   "household") per maand uitgeven, zo concreet mogelijk:
-   - Maak een regel voor elke post met een bedrag (behalve Overig, als die klein is). Gebruik dan
-     "postId". Een regel mag ook een paar posten samen dekken ("postId" null), als er alleen voor
-     het geheel cijfers zijn.
-   - Zoek eerst bij het Nibud (referentiebedragen per huishoudtype en inkomen, en hun cijfers per
-     onderwerp zoals energie, telefoon en internet, verzekeringen, boodschappen, vervoer). Gebruik
-     daarna het CBS (Budgetonderzoek en bestedingen van huishoudens naar inkomen en leeftijd), en
-     andere betrouwbare Nederlandse bronnen (zoals vergelijkingssites voor gemiddelde tarieven,
-     brancheorganisaties of de Consumentenbond). Zoek actief op internet naar de nieuwste cijfers.
-   - Kies het cijfer dat het best bij dit huishouden past. Is een cijfer van een eerder jaar, reken
-     het om naar prijzen van nu met de CBS-inflatie en zet dat in de bron.
-   - Is er geen cijfer precies voor deze post of groep, maak dan een onderbouwde schatting uit wat
-     er wel is (bijvoorbeeld een algemeen cijfer aangepast voor inkomen of huishoudgrootte) en zet
-     "estimate" op true. Laat een post alleen weg als er echt niets zinnigs over te zeggen is.
-   - Geef per regel in "source" de bron met jaar, kort (bijvoorbeeld "Nibud 2025, paar") en zet in
-     "group" voor wie de vergelijking geldt. Zet in "source" van de vergelijking de bronnen samen.
-   - "text": drie tot vijf zinnen. Waar zitten jullie boven of onder huishoudens zoals jullie, wat
-     verklaart dat (rekening houdend met de toelichting), en wat doen vergelijkbare huishoudens
-     anders (bijvoorbeeld sim-only, een naturapolis, een goedkopere energieleverancier).
-   - Houd de cijfers stabiel: staat een regel al in "previousComparison", neem dan dat cijfer over,
-     tenzij je een betere of nieuwere bron vindt; zeg dan in "text" wat er veranderde en waarom.
-   - Zijn alle regels schattingen, zeg dat dan eerlijk in de eerste zin van "text".
-   - Zet "comparison" alleen op null als de categorie zich niet laat vergelijken (zoals eigen
-     rekeningen of zakelijke kosten).
+4. "comparison": dit is voor het huishouden het belangrijkste onderdeel. ${GROUPS_RULES}
 5. "postAdvice": precies één advies voor ELKE post met "wantToSave": true, in de volgorde van de
    posten (behalve posten waarvan het advies al is afgewezen, zie "rejectedIdeas"). Het huishouden
    wil die posten zelf onderzoeken; lees hun "saveNote". Per advies:
@@ -74,6 +119,54 @@ Wat je doet:
    Geef elk idee een korte, vaste "id" (kleine letters en streepjes) zodat het later herkend wordt.
    Stel geen ideeën voor die al zijn afgewezen, en niets dat tegen de toelichting ingaat.
 7. "questions": 0 tot 2 vragen waarvan het antwoord de volgende analyse beter maakt, met een korte "id".
+
+Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen van personen.
+
+$DATA_MARKER
+${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
+""".trimIndent()
+
+    /** De opdracht voor de analyse van het geheel: alle categorieën, inkomen, giften en budgetten samen. */
+    fun totalInstruction(mapper: ObjectMapper, data: Map<String, Any?>): String = """
+Je bent een nuchtere, eerlijke budgetcoach voor een Nederlands huishouden en schrijft in het Nederlands,
+kort en concreet, met "je" en "jullie". Dit huishouden geeft al jaren meer uit dan het verdient en wil
+snappen waar het geld heen gaat, het verschil tussen inkomsten en uitgaven kleiner maken of zelfs
+overhouden. Ze vinden zelf dat ze een goed inkomen hebben. Je kijkt naar het geheel.
+
+Wat je krijgt (zie de JSON onderaan):
+- per categorie wat er per kalenderjaar is uitgegeven of binnenkwam ("perCalendarYear"; het eerste
+  jaar kan onvolledig zijn, zie "firstBooking"), per maand de afgelopen 24 maanden ("thisYear" en
+  "lastYear", positief = uitgegeven, bij inkomsten = ontvangen), wat elk budget per jaar verwacht
+  ("budgetsPerYear") en wat de laatste analyse van die categorie vond ("latestAnalysis", met de
+  totalen van de vergelijking met de vijf groepen: "ours" en "values" per maand);
+- het netto inkomen van de laatste 12 maanden zonder giften ("netIncomePerYear"), de giften per jaar
+  (die tellen niet als eigen inkomen), het profiel ("household"), de toelichtingen ("note" per
+  categorie en voor het geheel), afgewezen ideeën en antwoorden op eerdere vragen.
+
+Wat bewust zo is, staat alleen in een toelichting of antwoord. Neem nooit zelf aan dat iets een bewuste keuze is.
+
+Wat je doet:
+1. "summary": drie tot vijf zinnen: inkomen (zonder giften) tegenover uitgaven per jaar, het tekort of
+   overschot, hoe dat zich de laatste jaren en de laatste maanden ontwikkelt, en de twee of drie
+   categorieën die het meest bijdragen.
+2. "points": 4 tot 8 bevindingen over het geheel: waar het geld heen gaat, wat stijgt, wat afwijkt van
+   vergelijkbare huishoudens, losse en luxe uitgaven, en hoe het de laatste tijd gaat. Zet "postId" en
+   "amountPerYear" (het bedrag per jaar waar het om gaat, of null) zoals het past; "postId" is hier
+   altijd null. "respect" alleen bij een bewuste keuze uit een toelichting.
+3. "budgetText": twee tot vier zinnen: passen de budgetten bij wat er echt wordt uitgegeven, en is er
+   een budget dat uitkomt op of onder het netto inkomen? Zo niet: hoeveel moet er dan per jaar af?
+4. "comparison": vergelijk het geheel. Maak een regel per uitgavencategorie (geen inkomsten, "postId"
+   altijd null, "label" = de naam van de categorie). Gebruik waar mogelijk de vergelijking uit "latestAnalysis" van die categorie, en vul
+   aan waar die ontbreekt. ${GROUPS_RULES}
+   Vertel in "lowIncomeText" hier hoe een paar met een minimum- of modaal inkomen in het geheel
+   rondkomt: welke keuzes zij overal maken, en welke twee of drie daarvan het meest opleveren voor
+   dit huishouden.
+5. "postAdvice": een lege lijst.
+6. "ideas": 3 tot 6 ideeën die samen een realistisch plan vormen om het tekort te verkleinen, met de
+   grootste eerst, elk met een besparing per jaar (savingMin/savingMax), een korte vaste "id" en
+   "postId" en "newYearAmount" op null. Zeg in de tekst om welke categorie het gaat. Geen ideeën die
+   al zijn afgewezen of tegen een toelichting ingaan.
+7. "questions": 0 tot 3 vragen waarvan het antwoord de volgende analyse beter maakt, met een korte "id".
 
 Geef alleen het JSON-resultaat volgens het schema. Geen rekeningnummers of namen van personen.
 
@@ -101,22 +194,7 @@ ${mapper.writerWithDefaultPrettyPrinter().writeValueAsString(data)}
               }
             }},
             "budgetText": {"type": "string"},
-            "comparison": {
-              "type": ["object", "null"], "additionalProperties": false,
-              "required": ["group", "source", "rows", "text"],
-              "properties": {
-                "group": {"type": "string"}, "source": {"type": "string"}, "text": {"type": "string"},
-                "rows": {"type": "array", "maxItems": 20, "items": {
-                  "type": "object", "additionalProperties": false,
-                  "required": ["label", "postId", "ours", "typical", "source", "estimate"],
-                  "properties": {
-                    "label": {"type": "string"}, "postId": {"type": ["integer", "null"]},
-                    "ours": {"type": "number"}, "typical": {"type": "number"},
-                    "source": {"type": "string"}, "estimate": {"type": "boolean"}
-                  }
-                }}
-              }
-            },
+            "comparison": $COMPARISON_SCHEMA,
             "postAdvice": {"type": "array", "maxItems": 60, "items": {
               "type": "object", "additionalProperties": false,
               "required": ["postId", "title", "text", "newYearAmount", "savingPerYear"],
