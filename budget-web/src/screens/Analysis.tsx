@@ -556,15 +556,20 @@ export function GroupCompare({ s, category, comparison, title, posts }: { s: Sta
       <p className="muted small gc-sources">
         {estimate && <>≈ = schatting. </>}Bron: {comparison.source}{sources.length > 0 && <>; per regel: {sources.join(', ')}</>}.
       </p>
-      {comparison.text && <p className="muted an-note-text">{comparison.text}</p>}
+      {comparison.text && <ul className="gc-points">{points(comparison.text).map((t, i) => <li key={i}>{t}</li>)}</ul>}
       {comparison.lowIncomeText && (
         <div className="card an-low">
           <b>Hoe komt een huishouden met minder inkomen rond?</b>
-          <p>{comparison.lowIncomeText}</p>
+          <ul className="gc-points">{points(comparison.lowIncomeText).map((t, i) => <li key={i}>{t}</li>)}</ul>
         </div>
       )}
     </>
   )
+}
+
+/** Een lap tekst als losse zinnen, zodat het als punten leesbaar is. */
+function points(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+(?=[A-Z0-9€"(])/).map((t) => t.trim()).filter(Boolean)
 }
 
 function IdeaCard({ s, idea, decision, onDecide, showPost }: { s: State; idea: Idea; decision: Decision | undefined; showPost?: boolean; onDecide: (value: Decision | null) => Promise<boolean> }) {
