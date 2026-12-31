@@ -450,7 +450,8 @@ const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
  */
 export function budgetForRow(s: State, budget: Budget, row: Row, category: Category | null): number | null {
   const year = (postId: number) => (lineOf(s, budget, postId) ?? []).reduce((a, v) => a + v, 0)
-  const ids = (row.postIds ?? []).filter((id) => s.posts.some((p) => p.id === id))
+  // Bij de analyse van het geheel zijn de regels categorieën: postIds zeggen daar niets (de AI vulde er soms categorienummers in).
+  const ids = category ? (row.postIds ?? []).filter((id) => s.posts.some((p) => p.id === id && p.categoryId === category.id)) : []
   if (ids.length > 0) return ids.reduce((a, id) => a + year(id), 0) / 1200
   if (row.postId != null && s.posts.some((p) => p.id === row.postId)) return year(row.postId) / 1200
   const label = norm(row.label)
