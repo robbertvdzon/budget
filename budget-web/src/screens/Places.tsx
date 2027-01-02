@@ -11,7 +11,7 @@ type Save = (path: string, body?: unknown, method?: string) => Promise<boolean>
 const percentText = (rate: number) => `${rate.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 const dayMonth = (date: string) => new Date(date).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })
 
-/** Alles wat jullie hebben: betaalrekeningen, spaargeld, en beleggingen met pensioen, elk met een totaal. */
+/** Alles wat jullie hebben: betaalrekeningen, spaargeld en beleggingen, elk met een totaal. Pensioen staat los onderaan: daar kun je niet bij. */
 export function PlacesPage({ s }: { s: State }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [error, setError] = useState('')
@@ -37,11 +37,25 @@ export function PlacesPage({ s }: { s: State }) {
     const iban = accountOf(p)?.iban
     return [
       iban && `…${iban.slice(-4)}`,
-      p.kind === 'PENSION' || p.kind === 'INVEST' ? KINDS[p.kind] : '',
       p.rate !== null && `${percentText(p.rate)} rente${yearly ? `, ${whole(yearly)} per jaar` : ''}`,
       p.balanceOn && (p.accountId ? '' : `stand van ${dayMonth(p.balanceOn)}`),
     ].filter(Boolean).join(' · ')
   }
+  const section = (g: (typeof groups)[number]) => (
+    <section key={g.title} className="stack">
+      <h2 className="section-title">{g.title}</h2>
+      <div className="card list">
+        {g.items.map(({ place: p, yearly }) => (
+          <button key={p.accountId ?? p.id} className="row row-button" onClick={() => setPlace(p)}>
+            <span className="row-main"><span className="row-title wrap">{p.name}</span><span className="row-sub">{details(p, yearly)}</span></span>
+            <span className="txn-value">{p.balance === null ? '–' : whole(p.balance)}</span>
+            <Icon name="right" size={18} />
+          </button>
+        ))}
+      </div>
+      <p className="muted small">{g.note}</p>
+    </section>
+  )
   return (
     <div className="page">
       <PageHeader title="Ons geld" backTo="#/meer" />
@@ -50,27 +64,15 @@ export function PlacesPage({ s }: { s: State }) {
         <div className="row"><span className="row-main"><strong>Samen</strong></span><strong className="txn-value">{whole(grandTotal(groups))}</strong></div>
       </div>
 
-      {groups.map((g) => (
-        <section key={g.title} className="stack">
-          <h2 className="section-title">{g.title}</h2>
-          <div className="card list">
-            {g.items.map(({ place: p, yearly }) => (
-              <button key={p.accountId ?? p.id} className="row row-button" onClick={() => setPlace(p)}>
-                <span className="row-main"><span className="row-title wrap">{p.name}</span><span className="row-sub">{details(p, yearly)}</span></span>
-                <span className="txn-value">{p.balance === null ? '–' : whole(p.balance)}</span>
-                <Icon name="right" size={18} />
-              </button>
-            ))}
-          </div>
-          <p className="muted small">{g.parts.length > 0 && `${g.parts.map((x) => `${KINDS[x.kind]} ${whole(x.total)}`).join(', ')}. `}{g.note}</p>
-        </section>
-      ))}
+      {groups.filter((g) => g.kind !== 'PENSION').map(section)}
 
       <div className="card list">
         <button className="row row-button" onClick={() => setPlace('new')}><span className="menu-icon"><Icon name="plus" /></span><span className="row-main"><span className="row-title">Zelf een rekening toevoegen</span><span className="row-sub">Voor een rekening zonder koppeling, zoals beleggingen of pensioen</span></span></button>
         <a className="row row-button" href="#/meer/rekeningen"><span className="menu-icon"><Icon name="card" /></span><span className="row-main"><span className="row-title">Een bank koppelen</span><span className="row-sub">Of toestemming vernieuwen, bij Rekeningen</span></span><Icon name="right" size={18} /></a>
       </div>
       <p className="muted small">Tik op een rekening om hem een eigen naam te geven of te kiezen waar het geld voor is.</p>
+
+      {groups.filter((g) => g.kind === 'PENSION').map(section)}
 
       {place && <PlaceSheet place={place === 'new' ? null : place} account={place === 'new' ? undefined : accountOf(place)} onClose={() => setPlace(null)} save={save} />}
     </div>

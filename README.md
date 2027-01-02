@@ -111,7 +111,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   het meer wordt dan begroot. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
   Ook een afschrijving van iets waarmee je via een bezuinigingsplan gestopt bent, geeft een bericht.
   Een melding over een budget opent de categorie op de maand waar ze over gaat.
-- **Ons geld** (*Meer › Ons geld*): alle rekeningen in groepen (betaalrekeningen, spaargeld, beleggingen en pensioen) met een
+- **Ons geld** (*Meer › Ons geld*): alle rekeningen in groepen (betaalrekeningen, spaargeld en beleggingen; pensioen staat los onderaan en telt niet in het totaal) met een
   totaal per groep. Hier geef je een rekening een eigen naam en kies je waar het geld voor is.
 - **Vooruitblik** (*Meer › Vooruitblik*, `plan/`): de stand per maand voor het komende jaar. Begint bij wat er
   nu op de betaalrekeningen en spaarrekeningen staat en telt het budget erbij op; in de lopende maand alleen wat

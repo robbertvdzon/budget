@@ -8,22 +8,22 @@ export interface Place {
 }
 export const KINDS: Record<Kind, string> = { PAY: 'Betaalrekening', RESERVE: 'Spaargeld', INVEST: 'Beleggingen', PENSION: 'Pensioen', OUT: 'Telt niet mee' }
 
-const GROUPS: { title: string; note: string; kinds: Kind[] }[] = [
-  { title: 'Betaalrekeningen', note: 'Hiermee rekent de Vooruitblik.', kinds: ['PAY'] },
-  { title: 'Spaargeld', note: 'Direct op te nemen, maar niet om van te betalen.', kinds: ['RESERVE'] },
-  { title: 'Beleggingen en pensioen', note: 'De waarde kan dalen; pensioen staat vast. Telt niet mee in de Vooruitblik.', kinds: ['INVEST', 'PENSION'] },
-  { title: 'Telt niet mee', note: 'Zit niet in het totaal.', kinds: ['OUT'] },
+const GROUPS: { title: string; note: string; kind: Kind }[] = [
+  { title: 'Betaalrekeningen', note: 'Hiermee rekent de Vooruitblik.', kind: 'PAY' },
+  { title: 'Spaargeld', note: 'Direct op te nemen, maar niet om van te betalen.', kind: 'RESERVE' },
+  { title: 'Beleggingen', note: 'De waarde kan dalen. Telt niet mee in de Vooruitblik.', kind: 'INVEST' },
+  { title: 'Telt niet mee', note: 'Zit niet in het totaal.', kind: 'OUT' },
+  { title: 'Pensioen', note: 'Staat vast tot jullie pensioen en is niet vrij te besteden. Zit daarom niet in het totaal hierboven.', kind: 'PENSION' },
 ]
-export interface PlaceGroup<T> { title: string; note: string; counts: boolean; items: T[]; total: number; /** Bedrag per soort, als er meer dan één soort in de groep zit. */ parts: { kind: Kind; total: number }[] }
+export interface PlaceGroup<T> { title: string; note: string; kind: Kind; /** Zit in het totaal: geld waar jullie zelf over kunnen beschikken. */ counts: boolean; items: T[]; total: number }
 
 const sum = (places: Place[]) => places.reduce((total, p) => total + Math.round((p.balance ?? 0) * 100), 0) / 100
 
-/** De groepen waar iets in zit, in vaste volgorde. */
+/** De groepen waar iets in zit, in vaste volgorde; pensioen altijd als laatste. */
 export function groupPlaces<T extends { place: Place }>(all: T[]): PlaceGroup<T>[] {
-  return GROUPS.map(({ title, note, kinds }) => {
-    const items = all.filter((x) => kinds.includes(x.place.kind))
-    const parts = kinds.map((kind) => ({ kind, of: items.filter((x) => x.place.kind === kind).map((x) => x.place) })).filter((x) => x.of.length > 0)
-    return { title, note, counts: !kinds.includes('OUT'), items, total: sum(items.map((x) => x.place)), parts: parts.length > 1 ? parts.map(({ kind, of }) => ({ kind, total: sum(of) })) : [] }
+  return GROUPS.map((group) => {
+    const items = all.filter((x) => x.place.kind === group.kind)
+    return { ...group, counts: group.kind !== 'OUT' && group.kind !== 'PENSION', items, total: sum(items.map((x) => x.place)) }
   }).filter((group) => group.items.length > 0)
 }
 
