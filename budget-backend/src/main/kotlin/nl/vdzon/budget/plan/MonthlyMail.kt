@@ -22,6 +22,7 @@ data class WatchedRow(val row: ReportRow, val yearBudget: BigDecimal?, val year:
  * Rekeningnummers staan er bewust niet in.
  */
 object MonthlyMail {
+    const val NO_INVOICES = "De facturen konden niet worden opgehaald"
     private const val MUTED = "color:#5b6471;"
     private const val GOOD = "color:#08771a;"
     private const val BAD = "color:#b42a2b;"
@@ -126,11 +127,6 @@ object MonthlyMail {
         val page = Page(subject, d.test)
         blocks.forEach(page::block)
         f.actions.forEach(page::action)
-        // De rekening waar iets mee moet eerst.
-        val charts = f.outlook.sortedBy { if (it.low.balance < it.limit) 0 else 1 }
-        charts.forEach(page::chart)
-        val missing = if (charts.isNotEmpty() && charts.none { it.role == FlowRole.DAILY }) "Het verloop van de rekening voor dagelijkse betalingen komt erbij zodra die is gekozen, in de app bij Vooruitblik › Instellen." else null
-        missing?.let(page::note)
 
         if (d.watched.isNotEmpty()) {
             page.heading("Waar jullie zelf op kunnen sturen in $name")
@@ -140,6 +136,11 @@ object MonthlyMail {
                 page.bar(w.row, running, link(w.row), year)
             }
         }
+        // De rekening waar iets mee moet eerst.
+        val charts = f.outlook.sortedBy { if (it.low.balance < it.limit) 0 else 1 }
+        charts.forEach(page::chart)
+        val missing = if (charts.isNotEmpty() && charts.none { it.role == FlowRole.DAILY }) "Het verloop van de rekening voor dagelijkse betalingen komt erbij zodra die is gekozen, in de app bij Vooruitblik › Instellen." else null
+        missing?.let(page::note)
         val soon = f.upcoming.filter { YearMonth.parse(it.month) <= YearMonth.from(d.today).plusMonths(3) }.take(4)
         if (soon.isNotEmpty()) {
             page.heading("Komt eraan")
@@ -156,6 +157,16 @@ object MonthlyMail {
             page.heading("Totaal")
             page.bar(total, running, "${d.appUrl}/#/betalingen?m=${r.month}")
         }
+        // Te laat eerst, de oudste bovenaan.
+        val (late, open) = f.invoices.sortedBy { it.dueDate }.partition { it.overdue }
+        fun term(i: ExpectedInvoice) = if (i.overdue) java.time.temporal.ChronoUnit.DAYS.between(i.dueDate, d.today).let { "$it ${if (it == 1L) "dag" else "dagen"} te laat" } else "betalen voor ${day(i.dueDate)}"
+        val bills = listOf("Facturen die te laat zijn" to late, "Facturen die nog open staan" to open).filter { it.second.isNotEmpty() }
+        bills.forEach { (title, list) ->
+            page.heading(title)
+            page.table(listOf("", ""), list.map { listOf("<strong>${esc(it.customer.ifBlank { "Onbekende klant" })}</strong><br><span style=\"font-size:13px;${if (it.overdue) BAD else MUTED}\">${esc(listOf(it.number, term(it)).filter(String::isNotBlank).joinToString(" · "))}</span>", euro(it.amount)) } +
+                (if (list.size > 1) listOf(listOf("<strong>Samen</strong>", "<strong>${euro(list.sumOf { it.amount })}</strong>")) else emptyList()))
+        }
+        if (bills.isNotEmpty()) page.note("Bedragen zonder btw.")
         val extra = notes(d)
         extra.forEach(page::note)
         val html = page.close(d.appUrl, "Betalingen tot en met ${d.lastBooked?.let(::day) ?: "onbekend"}. Tussendoor krijg je alleen een mail als er iets moet gebeuren.")
@@ -164,11 +175,12 @@ object MonthlyMail {
             if (d.test) appendLine("Dit is een testmail.\n")
             blocks.forEach { appendLine("${it.label}: ${it.title}. ${it.text}") }
             f.actions.forEach { appendLine("- ${it.title}. ${it.text}") }
+            if (d.watched.isNotEmpty()) { appendLine("\nWAAR JULLIE ZELF OP KUNNEN STUREN ($name)"); d.watched.forEach { appendLine("- ${plainBar(it.row, running)}") } }
             if (charts.isNotEmpty()) { appendLine("\nVERLOOP"); charts.forEach { appendLine("- ${MailChart.describe(it)}. ${it.note}") } }
             missing?.let(::appendLine)
-            if (d.watched.isNotEmpty()) { appendLine("\nWAAR JULLIE ZELF OP KUNNEN STUREN ($name)"); d.watched.forEach { appendLine("- ${plainBar(it.row, running)}") } }
-            if (spent.isNotEmpty()) { appendLine("\nALLE CATEGORIEËN"); spent.forEach { appendLine("- ${plainBar(it, running)}") }; appendLine(plainBar(total, running)) }
             if (soon.isNotEmpty()) { appendLine("\nKOMT ERAAN"); soon.forEach { appendLine("- ${monthName(YearMonth.parse(it.month))}: ${it.name} ${signed(it.amount)}") } }
+            if (spent.isNotEmpty()) { appendLine("\nALLE CATEGORIEËN"); spent.forEach { appendLine("- ${plainBar(it, running)}") }; appendLine(plainBar(total, running)) }
+            bills.forEach { (title, list) -> appendLine("\n${title.uppercase()} (zonder btw)"); list.forEach { appendLine("- ${it.customer} ${it.number}: ${euro(it.amount)}, ${term(it)}") } }
             extra.forEach { appendLine("\n$it") }
             appendLine("\n${d.appUrl}/#/meer/vooruitblik")
         }
@@ -219,8 +231,8 @@ object MonthlyMail {
     }
 
     private fun notes(d: MailData): List<String> = buildList {
-        val late = d.forecast.invoices.filter { it.overdue }
-        if (late.isNotEmpty()) add("${if (late.size == 1) "Eén factuur is" else "${late.size} facturen zijn"} nog niet betaald en te laat: samen ${euro(late.sumOf { it.amount })} zonder btw.")
+        // Zonder deze regel lijkt het alsof er geen facturen open staan.
+        d.forecast.warnings.firstOrNull { it.startsWith(NO_INVOICES) }?.let { add("$NO_INVOICES, dus hier staat niet wat er nog open is.") }
         if (d.report.open > 0) add("${if (d.report.open == 1) "Eén betaling is" else "${d.report.open} betalingen zijn"} nog niet ingedeeld (${euro(d.report.openAmount)}).")
     }
 

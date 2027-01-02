@@ -143,6 +143,8 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   veel is; het Overzicht toont dezelfde balken. Een tik op een balk opent de betalingen van die categorie in die maand. In de lopende maand gaat groen bij wisselende uitgaven naar de dagen, en
   bij vaste lasten naar wat er de vorige keer op die dag al af was (`plan/Pace.kt` en `expectedBy` in `store.ts` rekenen
   hetzelfde). Het voorbeeld en de testmail kunnen ook over de lopende maand gaan; de echte mail gaat over de vorige.
+  De volgorde is: oordelen en acties, waar jullie op kunnen sturen, het verloop, wat eraan komt, alle categorieën, en onderaan
+  de facturen die te laat zijn of nog open staan.
   Verder het verwachte verloop van de vaste en de dagelijkse rekening voor vier maanden
   (`plan/Outlook.kt`), als png in de mail (`plan/MailChart.kt`). Versturen kan pas met `BUDGET_MAIL_*` in `secrets.env` (zie `secrets.example.env`).
 

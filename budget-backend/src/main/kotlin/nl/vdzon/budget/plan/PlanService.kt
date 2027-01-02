@@ -123,7 +123,7 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
             if (!invoices.configured && !invoices.sample) warnings += "De koppeling met de facturen is nog niet ingesteld; dit inkomen komt uit het budget."
             else runCatching { InvoiceOutlook.expected(invoices.invoices(settings.invoiceOwner, today), repo.transactions(), today) }
                 .onSuccess { expected = it }
-                .onFailure { log.warn("Facturen ophalen mislukt: {}", it.message); warnings += "De facturen konden niet worden opgehaald; dit inkomen komt nu uit het budget." }
+                .onFailure { log.warn("Facturen ophalen mislukt: {}", it.message); warnings += "${MonthlyMail.NO_INVOICES}; dit inkomen komt nu uit het budget." }
         }
         val places = places()
         places.filter { it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE }.forEach { p ->
