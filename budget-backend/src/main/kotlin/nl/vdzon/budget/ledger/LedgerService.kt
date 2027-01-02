@@ -141,7 +141,8 @@ class LedgerService(
         val cardsOutside = accounts.filterNot { it.included }.map { it.id }.toSet()
         val settlements = repo.cardStatements().filter { it.balance.signum() > 0 && Classifier.CARD_ACCOUNT + it.card !in cardsOutside }
             .map { Classifier.Settlement(it.balance, it.date.minusDays(3), it.date.plusDays(45)) }
-        val classifier = Classifier(repo.categories(), repo.posts(), repo.rules(), repo.mixed(), ownIbans, Classifier.payers(transactions), settlements)
+        val classifier = Classifier(repo.categories(), repo.posts(), repo.rules(), repo.mixed(), ownIbans, Classifier.payers(transactions), settlements,
+            Classifier.transfers(transactions, accounts.filter { it.included && !it.id.startsWith(Classifier.CARD_ACCOUNT) }.associate { it.id to it.iban }))
         val changed = transactions.mapNotNull { t ->
             val o = classifier.classify(t)
             if (o.postId != t.postId || o.source != t.source || o.ruleId != t.ruleId)

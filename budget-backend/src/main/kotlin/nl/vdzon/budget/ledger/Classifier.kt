@@ -7,6 +7,7 @@ data class Outcome(val postId: Long?, val source: String, val ruleId: Long?)
  * Bepaalt per betaling de post (en daarmee de categorie). De volgorde is vast en bewust eenvoudig:
  *
  * 1. `MANUAL`   - een eigen keuze voor precies deze betaling;
+ *    daarna `INTERNAL` voor een overboeking zonder naam waarvan de andere kant op een eigen rekening staat (zie [transfers]);
  * 2. `RULE`     - de meest specifieke regel die past;
  * 3. `INTERNAL` - een overboeking naar een eigen rekening;
  * 4. `RULE`     - een regel voor een hele rekening ("alles wat op de zakelijke rekening binnenkomt");
@@ -30,6 +31,8 @@ class Classifier(
     private val payers: Set<String> = emptySet(),
     /** De afrekeningen van creditcardafschriften waarvan de losse aankopen zijn ingelezen. */
     private val settlements: List<Settlement> = emptyList(),
+    /** Betalingen zonder naam die een overboeking tussen eigen rekeningen zijn (zie [transfers]). */
+    private val transfers: Set<String> = emptySet(),
 ) {
     private val postIds = posts.map { it.id }.toSet()
     private val postCategory = posts.associate { it.id to it.categoryId }
@@ -57,6 +60,8 @@ class Classifier(
 
     fun classify(t: Txn): Outcome {
         if (t.manualPostId != null && t.manualPostId in postIds) return Outcome(t.manualPostId, MANUAL, null)
+        // Voor de regels: een regel voor "Onbekend" zegt niets over een overboeking waarvan de andere kant bekend is.
+        if (t.id in transfers) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
         // De aankopen van dit afschrift staan er los in; de afrekening zelf zou ze nog eens tellen.
         if (settlesCard(t)) bySys["INTERN"]?.let { return Outcome(it, INTERNAL, null) }
         val haystack by lazy(LazyThreadSafetyMode.NONE) { searchText(t.merchantName, t.counterparty, t.description) }
@@ -114,6 +119,32 @@ class Classifier(
         /** De bank breekt omschrijvingen op vaste breedte af ("Bet aalverzoek"); daarom tellen spaties en hoofdletters niet. */
         fun squash(value: String): String = value.lowercase().filterNot(Char::isWhitespace)
         fun searchText(merchantName: String, counterparty: String, description: String) = squash("$merchantName $counterparty $description")
+
+        private const val TRANSFER_DAYS = 3L
+
+        /**
+         * Sommige banken noemen bij een overboeking geen naam en geen rekeningnummer. Staat hetzelfde bedrag in dezelfde
+         * dagen met het omgekeerde teken op een andere eigen rekening, dan is het eigen geld. De andere kant mag zelf ook
+         * naamloos zijn, of het nummer van deze rekening noemen; een betaling met een andere tegenpartij telt niet.
+         * [ibans]: de eigen rekeningen die meetellen, met hun nummer. Elke betaling hoort bij hooguit één andere.
+         */
+        fun transfers(transactions: List<Txn>, ibans: Map<String, String>): Set<String> {
+            fun nameless(t: Txn) = t.counterpartyIban.isBlank() && t.merchantKey == Knowledge.UNKNOWN
+            val own = ibans.mapValues { squash(it.value) }
+            val rows = transactions.filter { it.accountId in own && it.amount.signum() != 0 }.groupBy { it.amount.abs().stripTrailingZeros() }
+            val found = mutableSetOf<String>()
+            for (same in rows.values) {
+                if (same.size < 2 || same.none(::nameless)) continue
+                fun names(p: Txn, t: Txn) = own.getValue(t.accountId).let { it.isNotEmpty() && squash(p.counterpartyIban) == it }
+                val pairs = same.filter(::nameless).flatMap { t ->
+                    same.filter { p -> p.accountId != t.accountId && p.amount.signum() != t.amount.signum() && (nameless(p) || names(p, t)) &&
+                        Math.abs(java.time.temporal.ChronoUnit.DAYS.between(p.booked, t.booked)) <= TRANSFER_DAYS }.map { t to it }
+                }.sortedWith(compareBy({ (t, p) -> if (names(p, t)) 0 else 1 }, { (t, p) -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(p.booked, t.booked)) }, { (t, _) -> t.booked }, { (t, _) -> t.id }))
+                val used = mutableSetOf<String>()
+                for ((t, p) in pairs) if (t.id !in used && p.id !in used) { used += t.id; used += p.id; found += t.id; if (nameless(p)) found += p.id }
+            }
+            return found
+        }
 
         /** De tegenpartijen van wie per saldo geld binnenkomt, terwijl er ook naartoe betaald wordt. */
         fun payers(transactions: List<Txn>): Set<String> {

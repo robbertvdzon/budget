@@ -111,4 +111,25 @@ class ClassifierTest {
         // Een retour bij een winkel blijft gewoon bij de uitgaven staan.
         assertEquals(Outcome(id("KLEDING"), Classifier.SUGGEST, null), c.classify(winkel[1]))
     }
+
+    @Test
+    fun `een overboeking zonder naam is eigen geld als de andere kant ook op een eigen rekening staat`() {
+        fun row(id: String, account: String, amount: String, day: Int, iban: String = "", name: String = "Onbekend") =
+            txn(name, amount, iban = iban, account = account).copy(id = id, booked = LocalDate.of(2026, 5, day))
+        val ibans = mapOf("a" to "NL00 A", "b" to "NL00 B", "bank" to "NL00 C")
+        val rows = listOf(
+            row("van-bank", "bank", "-4000.00", 1, "NL00A", "Wij"), row("op-a", "a", "4000", 1),
+            row("a-af", "a", "-4000", 2), row("op-b", "b", "4000.00", 2),
+            row("winkel", "a", "-25", 3), row("salaris", "b", "25", 3, "NL99X", "Baas"),
+            row("te-laat-af", "a", "-60", 3), row("te-laat-bij", "b", "60", 9),
+            row("alleen", "a", "-10", 4), row("zelfde-rekening", "a", "10", 4), row("zakelijk", "buiten", "10", 4),
+        )
+        val found = Classifier.transfers(rows, ibans)
+        assertEquals(setOf("op-a", "a-af", "op-b"), found)
+        // Ook als er een regel voor "Onbekend" is; een eigen keuze blijft staan.
+        val c = Classifier(categories, posts, listOf(Rule(1, id("WINKELEN"), merchantKey = "ONBEKEND")), emptySet(), emptyList(), transfers = found)
+        assertEquals(Outcome(id("INTERN"), Classifier.INTERNAL, null), c.classify(rows[2]))
+        assertEquals(1L, c.classify(rows[4]).ruleId)
+        assertEquals(Classifier.MANUAL, c.classify(rows[2].copy(manualPostId = id("CADEAU"))).source)
+    }
 }
