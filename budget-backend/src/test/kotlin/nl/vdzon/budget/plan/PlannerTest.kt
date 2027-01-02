@@ -117,4 +117,26 @@ class PlannerTest {
         same(3000, r.income); same(3750, r.expenses); same(3600, r.expensesBudget); assertEquals(1, r.open); same(50, r.openAmount)
         same(-750, r.year); same(-100, r.yearBudget)
     }
+
+    @Test
+    fun `de vaste rekening krijgt elke maand genoeg en de rest gaat naar het spaargeld`() {
+        val main = place(PlaceKind.PAY, 9000, "Vast").copy(accountId = "vast")
+        val settings = PlanSettings(minimum = BigDecimal(2500), mainAccount = "vast", mainBuffer = BigDecimal(1000), mainDaily = BigDecimal(50))
+        val places = listOf(main, place(PlaceKind.PAY, 300), place(PlaceKind.RESERVE, 2000, "Spaar", "3"))
+        val f = Planner.forecast(books(), settings, places, listOf(Extra(1, "Auto", BigDecimal(-900), 0, "2027-04", "", 5)), null, today)
+        val m = f.main!!.months
+        // Januari: 3600 gaat er af, waarvan 21 dagen 50. Met de buffer is 4600 nodig; 4400 kan weg.
+        same(1050, m[0].daily); same(2550, m[0].automatic); same(4600, m[0].needed); same(4400, m[0].transfer); same(6400, m[0].savings)
+        // Eind januari staat er 4600 + 3500 - 3600 = 4500; februari kost met het dak 5600 en vraagt dus 2100 terug.
+        same(6600, m[1].needed); same(-2100, m[1].transfer); same(1400, m[1].daily); assertEquals(listOf("Dak"), m[1].large.map { it.name })
+        assertEquals(listOf("Auto"), m[3].large.map { it.name }); same(4500, m[3].automatic + m[3].daily)
+        // Overboeken maakt niemand rijker of armer: het geld blijft op de betaalrekeningen en het spaargeld samen.
+        same(11300 - 1200 - 2000 - 900, f.lowest); same(4700, f.free)
+        assertTrue(f.tips[0].title.contains("4.400") && f.tips[0].title.contains("naar Spaar")) { f.tips.toString() }
+        assertTrue(f.tips[1].title.contains("1 februari") && f.tips[1].title.contains("2.100") && f.tips[1].text.contains("Dak")) { f.tips.toString() }
+        // Te weinig op de rekening is een waarschuwing, naar boven afgerond.
+        val short = Planner.forecast(books(), settings, listOf(main.copy(balance = BigDecimal(4550)), place(PlaceKind.RESERVE, 9000, "Spaar")), emptyList(), null, today)
+        same(-100, short.main!!.months[0].transfer); assertEquals("WARN", short.tips.first().level)
+        assertEquals(null, Planner.forecast(books(), PlanSettings(), places, emptyList(), null, today).main)
+    }
 }

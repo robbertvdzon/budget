@@ -26,7 +26,8 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
     fun settings(): PlanSettings = repo.settings().let { s ->
         val default = PlanSettings()
         PlanSettings(s["plan.budgetId"]?.toLongOrNull() ?: 0, s["plan.minimum"]?.toBigDecimalOrNull() ?: default.minimum,
-            s["plan.invoiceOwner"].orEmpty(), s["plan.invoicePostId"]?.toLongOrNull() ?: 0)
+            s["plan.invoiceOwner"].orEmpty(), s["plan.invoicePostId"]?.toLongOrNull() ?: 0,
+            s["plan.mainAccount"].orEmpty(), s["plan.mainBuffer"]?.toBigDecimalOrNull() ?: default.mainBuffer, s["plan.mainDaily"]?.toBigDecimalOrNull() ?: default.mainDaily)
     }
 
     fun saveSettings(input: PlanSettings) {
@@ -35,6 +36,11 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
         require(input.minimum < LIMIT) { "Dat bedrag is te groot" }
         require(input.invoiceOwner.isBlank() || input.invoiceOwner in people()) { "Onbekende administratie" }
         require(input.invoicePostId == 0L || books().kindOf(input.invoicePostId) == Knowledge.INCOME) { "Kies een post bij de inkomsten" }
+        listOf(input.mainBuffer, input.mainDaily).forEach { require(it.signum() >= 0 && it < LIMIT) { "Dat bedrag klopt niet" } }
+        require(input.mainAccount.isBlank() || places().any { it.accountId == input.mainAccount && it.kind == PlaceKind.PAY }) { "Kies een betaalrekening" }
+        repo.putSetting("plan.mainAccount", input.mainAccount)
+        repo.putSetting("plan.mainBuffer", money(input.mainBuffer)!!.toPlainString())
+        repo.putSetting("plan.mainDaily", money(input.mainDaily)!!.toPlainString())
         repo.putSetting("plan.budgetId", input.budgetId.toString())
         repo.putSetting("plan.minimum", money(input.minimum)!!.toPlainString())
         repo.putSetting("plan.invoiceOwner", input.invoiceOwner)

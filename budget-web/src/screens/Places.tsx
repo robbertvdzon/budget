@@ -97,7 +97,7 @@ function PlaceSheet({ place, account, onClose, save }: { place: Place | null; ac
       <label className="field">
         <span>Waar is het geld voor?</span>
         <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
-        <span className="field-help">Alleen betaalrekeningen tellen mee voor het laagste punt.</span>
+        <span className="field-help">Beleggingen en pensioen tellen niet mee in de Vooruitblik.</span>
       </label>
       {withRate && (
         <>

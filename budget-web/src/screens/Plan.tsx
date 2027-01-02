@@ -7,7 +7,9 @@ import { Icon, PageHeader, Sheet } from '../ui'
 import { BalanceChart, moneyIn, moneyOut } from './BalanceChart'
 
 interface Extra { id: number; name: string; amount: number; every: number; start: string; end: string; day: number }
-interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number }
+interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number; mainAccount: string; mainBuffer: number; mainDaily: number }
+interface MainMonth { month: string; automatic: number; daily: number; large: { name: string; amount: number }[]; needed: number; transfer: number; savings: number }
+interface MainPlan { name: string; savingsName: string; balance: number; buffer: number; months: MainMonth[] }
 interface Month { month: string; income: number; expenses: number; extras: number; invoicesEstimated: boolean; pay: number; total: number }
 export interface Plan {
   forecast: {
@@ -15,6 +17,8 @@ export interface Plan {
     tips: { level: string; title: string; text: string }[]
     invoices: { number: string; customer: string; amount: number; overdue: boolean; expectedOn: string | null }[]
     warnings: string[]
+    /** Alleen als er een rekening voor automatische betalingen gekozen is; dan telt spaargeld mee voor het laagste punt. */
+    main: MainPlan | null
   }
   settings: Settings
   people: string[]
@@ -48,6 +52,9 @@ export function PlanPage({ s }: { s: State }) {
   }
   if (!plan) return <div className="page"><PageHeader title="Vooruitblik" backTo="#/meer" /><p className={error ? 'error' : 'muted'}>{error || 'Even geduld…'}</p></div>
   const f = plan.forecast
+  const main = f.main
+  // Met een maandplan verhuist geld naar het spaargeld; dan zegt alleen de stand van beide samen iets.
+  const shown = main ? f.months.map((m) => ({ ...m, pay: m.total })) : f.months
   return (
     <div className="page">
       <PageHeader title="Vooruitblik" backTo="#/meer">
@@ -58,7 +65,7 @@ export function PlanPage({ s }: { s: State }) {
       <div className="card list">
         <div className="row"><span className="row-main"><span className="row-title wrap">Nu op de betaalrekeningen</span>{f.reserve > 0 && <span className="row-sub full">Daarnaast {whole(f.reserve)} aan spaargeld</span>}</span><span className="txn-value">{whole(f.pay)}</span></div>
         <div className="row"><span className="row-main"><span className="row-title wrap">Laagste punt komend jaar</span><span className="row-sub">{f.lowestMonth ? `Eind ${monthName(f.lowestMonth)}` : 'Dat is de stand van nu'}</span></span><span className="txn-value">{whole(f.lowest)}</span></div>
-        <div className="row"><span className="row-main"><span className="row-title wrap">{f.free < 0 ? 'Tekort' : 'Te missen'}</span><span className="row-sub full">Op het laagste punt moet er {whole(f.minimum)} staan</span></span><strong className={`txn-value${f.free < 0 ? ' error' : ''}`}>{whole(Math.abs(f.free))}</strong></div>
+        <div className="row"><span className="row-main"><span className="row-title wrap">{f.free < 0 ? 'Tekort' : 'Te missen'}</span><span className="row-sub full">Op het laagste punt moet er {whole(f.minimum)} staan{main && ', betaalrekeningen en spaargeld samen'}</span></span><strong className={`txn-value${f.free < 0 ? ' error' : ''}`}>{whole(Math.abs(f.free))}</strong></div>
       </div>
 
       {f.tips.length > 0 && (
@@ -76,21 +83,23 @@ export function PlanPage({ s }: { s: State }) {
       )}
       {f.warnings.length > 0 && <div className="card stack">{f.warnings.map((w) => <p key={w} className="small">{w}</p>)}</div>}
 
+      {main && <MainAccount main={main} />}
+
       <h2 className="section-title">Stand aan het eind van de maand</h2>
-      <BalanceChart months={f.months} minimum={f.minimum} />
+      <BalanceChart months={shown} minimum={f.minimum} />
       <details className="card stack bc-table">
         <summary>Alle bedragen per maand</summary>
         <div className="an-table-wrap">
         <table className="an-table">
-          <thead><tr><th>Maand</th><th>Erbij</th><th>Eraf</th><th>Stand</th>{f.reserve > 0 && <th>Met spaargeld</th>}</tr></thead>
+          <thead><tr><th>Maand</th><th>Erbij</th><th>Eraf</th><th>Stand</th>{!main && f.reserve > 0 && <th>Met spaargeld</th>}</tr></thead>
           <tbody>
-            {f.months.map((m) => (
+            {shown.map((m) => (
               <tr key={m.month}>
                 <td style={{ whiteSpace: 'nowrap' }}>{monthShort(m.month)}{m.month.endsWith('-01') ? ` ’${m.month.slice(2, 4)}` : ''}{m.invoicesEstimated ? ' *' : ''}</td>
                 <td>{whole(moneyIn(m))}</td>
                 <td>{whole(moneyOut(m))}</td>
                 <td className={m.pay < 0 ? 'error' : ''}>{whole(m.pay)}</td>
-                {f.reserve > 0 && <td>{whole(m.total)}</td>}
+                {!main && f.reserve > 0 && <td>{whole(m.total)}</td>}
               </tr>
             ))}
           </tbody>
@@ -98,7 +107,7 @@ export function PlanPage({ s }: { s: State }) {
         </div>
       </details>
       <p className="muted small">
-        De stand op alle betaalrekeningen samen, als je niets overboekt. Deze maand telt alleen wat nog moet komen.
+        {main ? 'De stand op alle betaalrekeningen en het spaargeld samen.' : 'De stand op alle betaalrekeningen samen, als je niets overboekt.'} Deze maand telt alleen wat nog moet komen.
         {f.months.some((m) => m.invoicesEstimated) && ' * Nog geen factuur: het inkomen uit opdrachten is een schatting uit het budget.'}
       </p>
 
@@ -136,6 +145,31 @@ export function PlanPage({ s }: { s: State }) {
       {extra && <ExtraSheet extra={extra === 'new' ? null : extra} onClose={() => setExtra(null)} save={save} />}
       {settings && <SettingsSheet s={s} plan={plan} onClose={() => setSettings(false)} save={save} />}
     </div>
+  )
+}
+
+/** Wat er elke maand op de rekening voor automatische betalingen moet staan, en wat er dus heen of weg moet. */
+function MainAccount({ main }: { main: MainPlan }) {
+  return (
+    <>
+      <h2 className="section-title">Elke maand op {main.name}</h2>
+      <div className="card list">
+        {main.months.map((m, i) => (
+          <div key={m.month} className="row">
+            <span className="row-main">
+              <span className="row-title wrap">{i === 0 ? 'Nu' : `1 ${monthName(m.month)}`}</span>
+              <span className="row-sub full">Nodig: {whole(m.needed)}</span>
+              {m.large.length > 0 && <span className="row-sub full">Grote betaling: {m.large.map((l) => `${l.name} ${whole(l.amount)}`).join(', ')}</span>}
+            </span>
+            <span className="txn-value" style={{ textAlign: 'right' }}>{m.transfer === 0 ? 'Niets' : whole(Math.abs(m.transfer))}<br /><span className="muted small" style={{ fontWeight: 400 }}>{m.transfer === 0 ? 'over te maken' : m.transfer > 0 ? 'naar spaargeld' : 'van spaargeld'}</span></span>
+          </div>
+        ))}
+      </div>
+      <p className="muted small">
+        Nodig is alles wat er die maand af gaat{main.months.some((m) => m.daily > 0) && ', ook het dagelijkse geld'}, plus {whole(main.buffer)} buffer. Inkomen van de maand zelf telt pas de maand erna.
+        Het spaargeld staat op {main.savingsName} en gaat volgens dit plan van {whole(main.months[0]!.savings)} nu naar {whole(main.months.at(-1)!.savings)} in {monthName(main.months.at(-1)!.month)}.
+      </p>
+    </>
   )
 }
 
@@ -208,8 +242,11 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
   const [minimum, setMinimum] = useState(plainEuro(plan.settings.minimum))
   const [owner, setOwner] = useState(plan.settings.invoiceOwner)
   const [post, setPost] = useState(plan.settings.invoicePostId)
+  const [account, setAccount] = useState(plan.settings.mainAccount)
+  const [buffer, setBuffer] = useState(plainEuro(plan.settings.mainBuffer))
+  const [daily, setDaily] = useState(plainEuro(plan.settings.mainDaily))
   const income = new Map(s.categories.filter((c) => c.kind === 'INCOME').map((c) => [c.id, c.name]))
-  const valid = parseEuro(minimum) !== null
+  const valid = [minimum, ...(account ? [buffer, daily] : [])].every((v) => parseEuro(v) !== null)
   return (
     <Sheet title="Vooruitblik instellen" onClose={onClose}>
       <label className="field">
@@ -220,7 +257,21 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
         </select>
         <span className="field-help">Geldt ook voor de maandmail. Je actieve budget verandert er niet door.</span>
       </label>
-      <Money label="Minimaal op het laagste punt" value={minimum} onChange={setMinimum} help="Alle betaalrekeningen samen, in de maand van het komende jaar dat er het minst staat. Spaargeld telt niet mee." />
+      <Money label="Minimaal op het laagste punt" value={minimum} onChange={setMinimum} help={`Alle betaalrekeningen samen, in de maand van het komende jaar dat er het minst staat. ${account ? 'Spaargeld telt mee.' : 'Spaargeld telt niet mee.'}`} />
+      <label className="field">
+        <span>Automatische betalingen gaan van</span>
+        <select value={account} onChange={(e) => setAccount(e.target.value)}>
+          <option value="">Geen vaste rekening</option>
+          {plan.places.filter(({ place: p }) => p.accountId && p.kind === 'PAY').map(({ place: p }) => <option key={p.accountId} value={p.accountId!}>{p.name}</option>)}
+        </select>
+        <span className="field-help">De app rekent uit wat daar elke maand op moet staan; de rest kan naar het spaargeld.</span>
+      </label>
+      {account && (
+        <div className="field-row">
+          <Money label="Buffer op die rekening" value={buffer} onChange={setBuffer} />
+          <Money label="Per dag naar dagelijks betalen" value={daily} onChange={setDaily} />
+        </div>
+      )}
       <label className="field">
         <span>Facturen van</span>
         <select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">Geen facturen gebruiken</option>{plan.people.map((p) => <option key={p} value={p}>{p}</option>)}</select>
@@ -236,7 +287,8 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
           <span className="field-help">Zijn er nog geen facturen voor een maand, dan telt het bedrag uit het budget.</span>
         </label>
       )}
-      <Buttons valid={valid && (!owner || post !== 0)} onSave={() => save('/plan/settings', { budgetId, minimum: parseEuro(minimum), invoiceOwner: owner, invoicePostId: owner ? post : 0 })} />
+      <Buttons valid={valid && (!owner || post !== 0)} onSave={() => save('/plan/settings', { budgetId, minimum: parseEuro(minimum), invoiceOwner: owner, invoicePostId: owner ? post : 0,
+        mainAccount: account, mainBuffer: account ? parseEuro(buffer) : plan.settings.mainBuffer, mainDaily: account ? parseEuro(daily) : plan.settings.mainDaily })} />
     </Sheet>
   )
 }

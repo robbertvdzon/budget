@@ -18,7 +18,26 @@ data class PlanSettings(
     val minimum: BigDecimal = BigDecimal(15_000),
     /** Van welke administratie de facturen komen, en voor welke post ze in de plaats komen; leeg/0 = niet gebruiken. */
     val invoiceOwner: String = "", val invoicePostId: Long = 0,
+    /** De rekening waar alle automatische betalingen vanaf gaan; leeg = geen maandplan. */
+    val mainAccount: String = "",
+    /** Wat er op die rekening extra blijft staan, boven op wat er die maand af gaat. */
+    val mainBuffer: BigDecimal = BigDecimal(2_000),
+    /** Wat er elke dag vanaf die rekening naar de rekening voor dagelijkse betalingen gaat. */
+    val mainDaily: BigDecimal = BigDecimal.ZERO,
 )
+
+/** Een grote betaling die niet elke maand komt. */
+data class LargePayment(val name: String, val amount: BigDecimal)
+data class MainMonth(val month: String,
+    /** Wat er in de maand af gaat: wat naar de dagelijkse rekening gaat, en al het andere. */
+    val automatic: BigDecimal, val daily: BigDecimal, val large: List<LargePayment>,
+    /** Wat er aan het begin moet staan: alles wat er af gaat plus de buffer. Het inkomen komt pas in de loop van de maand. */
+    val needed: BigDecimal,
+    /** Over te maken aan het begin van de maand: naar het spaargeld, of (negatief) ervandaan. */
+    val transfer: BigDecimal,
+    /** Het spaargeld na die overboeking. */
+    val savings: BigDecimal)
+data class MainPlan(val name: String, val savingsName: String, val balance: BigDecimal, val buffer: BigDecimal, val months: List<MainMonth>)
 
 data class ForecastMonth(val month: String, val income: BigDecimal, val expenses: BigDecimal, val extras: BigDecimal,
     /** Het deel van [income] dat van de facturen komt, en of dat echte facturen zijn of een schatting uit het budget. */
@@ -34,7 +53,9 @@ data class Forecast(val budget: String, val months: List<ForecastMonth>, val pay
     /** De laagste stand op de betaalrekeningen in de komende twaalf maanden; zonder maand is dat de stand van nu. */
     val lowest: BigDecimal, val lowestMonth: String?,
     /** Wat er op het laagste punt boven [minimum] zit (negatief = tekort). */
-    val free: BigDecimal, val tips: List<Tip>, val invoices: List<ExpectedInvoice>, val warnings: List<String>)
+    val free: BigDecimal, val tips: List<Tip>, val invoices: List<ExpectedInvoice>, val warnings: List<String>,
+    /** Met een maandplan gaat wat niet nodig is naar het spaargeld; dan gaan [lowest] en [minimum] over beide samen. */
+    val main: MainPlan? = null)
 
 data class ReportRow(val name: String, val icon: String, val income: Boolean, val budget: BigDecimal, val actual: BigDecimal)
 data class MonthReport(val month: YearMonth, val budget: String, val rows: List<ReportRow>, val incomeBudget: BigDecimal, val income: BigDecimal,
@@ -113,14 +134,84 @@ object Planner {
             cumulative += net
             ForecastMonth(month.toString(), income, expenses, extra, fromInvoices, invoicePost != null && !useSent, net, pay + cumulative, pay + saved + cumulative)
         }
-        val low = months.minBy { it.pay }.takeIf { it.pay < pay }
-        val lowest = low?.pay ?: pay
+        val main = mainPlan(books, settings, places, extras, months, today)
+        fun level(m: ForecastMonth) = if (main == null) m.pay else m.total
+        val start = if (main == null) pay else pay + saved
+        val low = months.minBy(::level).takeIf { level(it) < start }
+        val lowest = low?.let(::level) ?: start
         val free = lowest - settings.minimum
         return Forecast(books.budgetFor(now.year, settings.budgetId)?.name.orEmpty(), months, pay, saved, settings.minimum, lowest, low?.month,
-            free, tips(settings, places, months, pay, free, today), invoices.orEmpty(), warnings)
+            free, (if (main == null) balanceTips(settings, places, months, pay, free, today) else mainTips(settings, main, months, free, start)) + rateTips(places, today),
+            invoices.orEmpty(), warnings, main)
     }
 
-    private fun tips(settings: PlanSettings, places: List<Place>, months: List<ForecastMonth>, pay: BigDecimal, free: BigDecimal, today: LocalDate): List<Tip> {
+    private val LARGE = BigDecimal(500)
+
+    /**
+     * Hoeveel er elke maand op de rekening voor automatische betalingen moet staan. Het hele budget loopt via die
+     * rekening: rechtstreeks, of via de dagelijkse overboeking. Wat er meer staat gaat naar het spaargeld, en een tekort komt daarvandaan.
+     */
+    private fun mainPlan(books: Books, settings: PlanSettings, places: List<Place>, extras: List<Extra>, months: List<ForecastMonth>, today: LocalDate): MainPlan? {
+        val account = places.firstOrNull { it.accountId != null && it.accountId == settings.mainAccount && it.kind == PlaceKind.PAY } ?: return null
+        val reserves = places.filter { it.kind == PlaceKind.RESERVE }
+        val target = reserves.maxByOrNull { it.rateFor(it.amount, today) ?: ZERO }
+        var balance = account.amount
+        var savings = reserves.map { it.amount }.total()
+        val list = months.mapIndexed { offset, m ->
+            val month = YearMonth.parse(m.month)
+            val extraOut = m.extras.min(ZERO).negate()
+            val out = m.expenses + extraOut
+            val days = if (offset == 0) month.lengthOfMonth() - today.dayOfMonth else month.lengthOfMonth()
+            val daily = (settings.mainDaily * BigDecimal(days)).min(out)
+            val needed = out + settings.mainBuffer
+            val over = balance - needed
+            // Naar het spaargeld naar beneden afgerond en ervandaan naar boven, zodat er altijd genoeg blijft staan.
+            val transfer = over.divide(hundred, 0, RoundingMode.FLOOR) * hundred
+            balance += m.net - transfer
+            savings += transfer
+            MainMonth(m.month, out - daily, daily, large(books, settings, extras, month, offset == 0, today), needed, transfer, savings)
+        }
+        return MainPlan(account.name, target?.name ?: "de spaarrekening", account.amount, settings.mainBuffer, list)
+    }
+
+    /** Posten die in [month] veel meer kosten dan gemiddeld, en eenmalige dingen buiten het budget. */
+    private fun large(books: Books, settings: PlanSettings, extras: List<Extra>, month: YearMonth, current: Boolean, today: LocalDate): List<LargePayment> {
+        val budget = books.budgetFor(month.year, settings.budgetId)
+        val average = budget?.lines.orEmpty().associate { it.postId to it.months.total().divide(BigDecimal(12), 2, RoundingMode.HALF_UP) }
+        val paid = if (!current) emptyMap() else books.transactions.filter { YearMonth.from(it.booked) == month && it.postId != null }
+            .groupBy { it.postId }.mapValues { (_, list) -> -list.map { it.net }.total() }
+        val fromBudget = budget?.let { books.planned(it, month) }.orEmpty().filter { (id, amount) ->
+            books.kindOf(id) == Knowledge.EXPENSE && amount >= LARGE && amount > average.getValue(id) * BigDecimal("1.5")
+        }.mapNotNull { (id, amount) ->
+            val post = books.post.getValue(id)
+            val name = if (post.type == Post.OTHER) books.categories.firstOrNull { it.id == post.categoryId }?.name ?: post.name else post.name
+            LargePayment(name, left(amount, paid[id] ?: ZERO)).takeIf { it.amount >= LARGE }
+        }
+        val outside = extras.filter { it.every != 1 && it.amount <= -LARGE && it.inMonth(month) && (!current || it.day > today.dayOfMonth) }.map { LargePayment(it.name, -it.amount) }
+        return (fromBudget + outside).sortedByDescending { it.amount }
+    }
+
+    private fun mainTips(settings: PlanSettings, main: MainPlan, months: List<ForecastMonth>, free: BigDecimal, start: BigDecimal): List<Tip> {
+        val tips = mutableListOf<Tip>()
+        val now = main.months.first()
+        val why = "Deze maand gaat er nog ongeveer ${euro(now.automatic + now.daily)} af. Met ${euro(main.buffer)} buffer moet er ${euro(now.needed)} staan; er staat ${euro(main.balance)}."
+        if (now.transfer.signum() < 0) tips += Tip("WARN", "Zet ${euro(-now.transfer)} op ${main.name}", "$why Haal het van ${main.savingsName}.")
+        else if (now.transfer >= LARGE) tips += Tip("INFO", "Maak ${euro(now.transfer)} over van ${main.name} naar ${main.savingsName}", why)
+        main.months.getOrNull(1)?.takeIf { it.transfer.signum() < 0 }?.let { next ->
+            val large = next.large.takeIf { it.isNotEmpty() }?.joinToString(", ", " Grote betaling: ", ".") { "${it.name} ${euro(it.amount)}" }.orEmpty()
+            tips += Tip("INFO", "Haal voor 1 ${monthName(YearMonth.parse(next.month))} ${euro(-next.transfer)} van ${main.savingsName}",
+                "Dan moet er ${euro(next.needed)} op ${main.name} staan.$large")
+        }
+        if (free.signum() < 0) {
+            val first = months.firstOrNull { it.total < settings.minimum }
+            tips += Tip(if (first in months.take(3) || start < settings.minimum) "WARN" else "INFO", "Jullie komen ${euro(-free)} tekort",
+                (if (first != null) "Eind ${monthName(YearMonth.parse(first.month))} is er op de betaalrekeningen en het spaargeld samen" else "Nu is er op de betaalrekeningen en het spaargeld samen") +
+                    " minder dan jullie minimum van ${euro(settings.minimum)}.")
+        }
+        return tips
+    }
+
+    private fun balanceTips(settings: PlanSettings, places: List<Place>, months: List<ForecastMonth>, pay: BigDecimal, free: BigDecimal, today: LocalDate): List<Tip> {
         val tips = mutableListOf<Tip>()
         val reserves = places.filter { it.kind == PlaceKind.RESERVE }
         if (free.signum() < 0) {
@@ -151,6 +242,11 @@ object Planner {
                     })
             }
         }
+        return tips
+    }
+
+    private fun rateTips(places: List<Place>, today: LocalDate): List<Tip> {
+        val tips = mutableListOf<Tip>()
         places.filter { it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE }.forEach { p ->
             val until = p.rateUntil ?: return@forEach
             if (until < today && p.rateAfter == null) tips += Tip("WARN", "Nieuwe rente invullen voor ${p.name}", "De ingevulde rente gold tot ${day(until)}.")

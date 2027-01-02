@@ -114,6 +114,12 @@ class PlanApiTest {
         assertEquals(12000.0, plan.path("forecast").path("minimum").asDouble(), 0.001)
         assertEquals(listOf("F-1"), plan.path("forecast").path("invoices").map { it.path("number").asText() })
         assertEquals(400, post("/plan/settings", mapOf("invoiceOwner" to "vreemd@example.com")).first)
+        assertEquals(400, post("/plan/settings", mapOf("mainAccount" to "bestaat-niet")).first)
+        val payId = plan.path("places").map { it.path("place") }.first { it.path("accountId").isTextual && it.path("kind").asText() == "PAY" }.path("accountId").asText()
+        val (_, withMain) = post("/plan/settings", mapOf("mainAccount" to payId, "mainBuffer" to 500, "mainDaily" to 25))
+        assertEquals(12, withMain.path("forecast").path("main").path("months").size())
+        assertEquals(500.0, withMain.path("settings").path("mainBuffer").asDouble(), 0.001)
+        post("/plan/settings", mapOf("minimum" to 12000, "invoiceOwner" to "ander@budget.local", "invoicePostId" to job))
     }
 
     @Test

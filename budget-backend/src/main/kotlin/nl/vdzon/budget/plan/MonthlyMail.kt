@@ -87,11 +87,12 @@ object MonthlyMail {
             if (f.months.take(6).any { it.invoicesEstimated }) note("* Nog geen factuur: het inkomen uit opdrachten is een schatting uit het budget.")
         }
         val lowestAt = f.lowestMonth?.let { "eind ${monthName(YearMonth.parse(it))} ${it.take(4)}" } ?: "nu"
+        val measured = if (f.main == null) "betaalrekeningen" else "betaalrekeningen en het spaargeld samen"
         section("Het laagste punt") {
             table(listOf("", ""), listOf(
-                listOf("Laagste stand op de betaalrekeningen ($lowestAt)", euro(f.lowest)), listOf("Jullie minimum", euro(f.minimum)),
+                listOf("Laagste stand op de $measured ($lowestAt)", euro(f.lowest)), listOf("Jullie minimum", euro(f.minimum)),
                 listOf("<strong>${if (f.free.signum() < 0) "Tekort" else "Te missen"}</strong>", "<strong style=\"${if (f.free.signum() < 0) BAD else GOOD}\">${euro(f.free.abs())}</strong>")))
-            note("Dit gaat over het komende jaar en alle betaalrekeningen samen." + if (f.reserve.signum() > 0) " Het spaargeld (${euro(f.reserve)}) telt hier niet in mee." else "")
+            note("Dit gaat over het komende jaar en alle betaalrekeningen samen." + if (f.main != null) " Het spaargeld (${euro(f.reserve)}) telt mee, want wat niet nodig is gaat daarheen." else if (f.reserve.signum() > 0) " Het spaargeld (${euro(f.reserve)}) telt hier niet in mee." else "")
         }
         if (f.invoices.isNotEmpty()) section("Openstaande facturen") {
             table(listOf("", "Verwacht", "Bedrag"), f.invoices.take(10).map {
