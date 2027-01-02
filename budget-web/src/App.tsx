@@ -15,6 +15,8 @@ import { Review } from './screens/Review'
 import { Transactions } from './screens/Transactions'
 import { TxnSheet } from './screens/TxnSheet'
 
+const WANTED = 'budget.wanted'
+
 type Phase = { name: 'starting' } | { name: 'login'; clientId: string; error?: string } | { name: 'app'; preview: boolean } | { name: 'down'; message: string }
 
 /** Na de omweg via de server (zie Login) staat het sessietoken één keer in het adres. */
@@ -36,11 +38,18 @@ export function App() {
 
   const start = async () => {
     const fromAddress = tokenFromAddress()
-    if (fromAddress.token) session.set(fromAddress.token)
+    if (fromAddress.token) {
+      session.set(fromAddress.token)
+      // Inloggen ging via een omweg: alsnog naar de pagina uit de link (bijvoorbeeld in de maandmail).
+      const wanted = sessionStorage.getItem(WANTED)
+      sessionStorage.removeItem(WANTED)
+      if (wanted?.startsWith('#/')) go(wanted, true)
+    }
     try {
       const config = await api<{ googleClientId: string; preview: boolean }>('/auth/config')
       session.onUnauthorized(() => setPhase({ name: 'login', clientId: config.googleClientId }))
       if (!config.preview && !session.token) {
+        if (window.location.hash.length > 2) sessionStorage.setItem(WANTED, window.location.hash)
         setPhase({ name: 'login', clientId: config.googleClientId, error: fromAddress.failed ? 'Inloggen mislukt. Heeft dit Google-account toegang?' : undefined })
         return
       }

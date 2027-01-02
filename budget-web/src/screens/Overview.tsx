@@ -47,7 +47,8 @@ export function Overview({ month }: { month: string }) {
   const left = heroBudget - heroSpent
   const unread = s.notifications.filter((n) => n.id > s.readUpTo).length
   const openThisMonth = [...data.byCat.values()].reduce((sum, b) => sum + b.open, 0) + data.unknownOut.open + data.unknownIn.open
-  const link = (c: Category) => `#/categorie/${c.id}?m=${month}`
+  /** Meteen naar de losse betalingen: waar ging het aan op? */
+  const link = (c: Category) => `#/categorie/${c.id}?v=betalingen&m=${month}`
 
   return (
     <div className="page">
@@ -191,7 +192,7 @@ export function Overview({ month }: { month: string }) {
         <section>
           <h2 className="section-title">Totaal</h2>
           <div className="card list">
-            <PaceRow icon={<span className="badge" style={{ width: 36, height: 36, fontSize: 18 }} aria-hidden="true">🧮</span>} name="Alles samen"
+            <PaceRow icon={<span className="badge" style={{ width: 36, height: 36, fontSize: 18 }} aria-hidden="true">🧮</span>} name="Alles samen" href={`#/betalingen?m=${month}`}
               pace={{ spent: totalOut, budget: totalBudget, expected: sum(monthly, expected), running: isCurrent }} />
           </div>
         </section>

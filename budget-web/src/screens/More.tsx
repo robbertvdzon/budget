@@ -7,7 +7,7 @@ import {
 } from '../store'
 import { ago, count, euroExact, monthName, parseEuro, plural } from '../format'
 import { disablePush, enablePush, pushStatus, testPush, type PushStatus } from '../push'
-import { CategoryBadge, CategoryPicker, Empty, Icon, PageHeader, Sheet } from '../ui'
+import { CategoryBadge, CategoryPicker, Empty, go, Icon, PageHeader, Sheet } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { TxnRow } from './TxnRow'
 import { SavingsPage } from './Saving'
@@ -51,7 +51,10 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
   return (
     <div className="page">
       {/* Op een breed scherm staan de onderdelen al in het menu; dan blijft hier alleen de bank en het account over. */}
-      <header className="page-header"><h1><span className="phone-only">Meer</span><span className="wide-only">Bank en account</span></h1></header>
+      <header className="page-header">
+        <button className="icon-button phone-only" onClick={() => go('#/')} aria-label="Naar het overzicht"><Icon name="left" /></button>
+        <h1><span className="phone-only">Meer</span><span className="wide-only">Bank en account</span></h1>
+      </header>
       <div className="card list phone-only">
         {items.map((item) => (
           <a key={item.href} className="row row-button" href={item.href}>

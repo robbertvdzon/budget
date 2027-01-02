@@ -20,12 +20,20 @@ const routeListeners = new Set<() => void>()
 const places = new Map<string, number>()
 const loadedAt = Date.now()
 let steps = 0
+/** Is dit de stap waarmee iemand de app binnenkwam? Dan gaat "terug" van de browser de app uit. */
+let entry = true
+let replacing = false
 /** Het kenmerk van de stap waar de browser nu op staat; een nieuwe stap krijgt er hier een. */
 function currentStep(): { id: string; fresh: boolean } {
-  const known = (window.history.state as { step?: string } | null)?.step
-  if (known) return { id: known, fresh: false }
+  const known = window.history.state as { step?: string; entry?: boolean } | null
+  if (known?.step) {
+    entry = !!known.entry
+    return { id: known.step, fresh: false }
+  }
   const id = `${loadedAt}.${++steps}`
-  window.history.replaceState({ step: id }, '')
+  // Een vervangen stap staat op dezelfde plek in de geschiedenis als de vorige.
+  entry = steps === 1 || (replacing && entry)
+  window.history.replaceState({ step: id, entry }, '')
   return { id, fresh: true }
 }
 // De browser zet de plek zelf terug voordat de pagina getekend is; dat doen we daarom hier.
@@ -42,6 +50,7 @@ window.addEventListener('hashchange', () => {
   route = parseRoute()
   const samePage = before === route.path.join('/')
   const { id, fresh } = currentStep()
+  replacing = false
   landing = (fresh ? undefined : places.get(id)) ?? (samePage ? null : 0)
   step = id
   routeListeners.forEach((listener) => listener())
@@ -53,12 +62,14 @@ export function useRoute(): Route {
   }, () => route)
 }
 export function go(hash: string, replace = false) {
+  // Zonder verandering komt er geen hashchange, en blijft dit anders staan voor de volgende stap.
+  replacing = replace && new URL(hash, window.location.href).hash !== window.location.hash
   if (replace) window.location.replace(hash)
   else window.location.hash = hash
 }
 export function back(fallback: string) {
-  if (window.history.length > 1) window.history.back()
-  else go(fallback)
+  if (entry) go(fallback, true)
+  else window.history.back()
 }
 
 // ---------------------------------------------------------------- het venster van één betaling

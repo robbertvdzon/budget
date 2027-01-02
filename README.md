@@ -138,7 +138,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   wie je kiest uit de mensen die mogen inloggen, op een mailadres naar keuze. Er staat een voorbeeld in beeld, en je stuurt er jezelf een
   testmail mee. Bovenaan staat of de maand beter of slechter ging dan het budget, hoe het jaarplan ervoor staat en of
   er iets moet gebeuren. Elke categorie heeft een balk: groen tot waar je mag zijn, een streep waar je bent, rood wat te
-  veel is; het Overzicht toont dezelfde balken. In de lopende maand gaat groen bij wisselende uitgaven naar de dagen, en
+  veel is; het Overzicht toont dezelfde balken. Een tik op een balk opent de betalingen van die categorie in die maand. In de lopende maand gaat groen bij wisselende uitgaven naar de dagen, en
   bij vaste lasten naar wat er de vorige keer op die dag al af was (`plan/Pace.kt` en `expectedBy` in `store.ts` rekenen
   hetzelfde). Het voorbeeld en de testmail kunnen ook over de lopende maand gaan; de echte mail gaat over de vorige.
   Verder het verwachte verloop van de vaste en de dagelijkse rekening voor vier maanden

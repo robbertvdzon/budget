@@ -88,7 +88,8 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
           <Icon name="edit" size={16} /><span className="wide-only"> Wijzig</span>
         </button>
       </PageHeader>
-      {(category.description || expense) && (
+      {/* Bij de betalingen staat de lijst zelf bovenaan; dat scheelt scrollen op een telefoon. */}
+      {tab !== 'betalingen' && (category.description || expense) && (
         <p className="muted category-about">
           {expense && <span className={`nature${fixed ? ' is-fixed' : ''}`}>{fixed ? 'Vaste lasten' : 'Wisselend'}</span>}
           {category.description}
@@ -96,7 +97,7 @@ export function CategoryPage({ id, route }: { id: number; route: Route }) {
       )}
 
       {income && <GiftSwitch s={s} categoryId={category.id} />}
-      {budgetable ? (
+      {tab === 'betalingen' ? null : budgetable ? (
         <div className="kpis" style={{ '--kpis': 1 + budgets.length } as React.CSSProperties}>
           <div className="card kpi">
             <span className="kpi-label">{income ? 'Ontvangen' : 'Werkelijk'}</span>

@@ -88,7 +88,7 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         val watched = ids.mapNotNull { id -> books.categories.firstOrNull { it.id == id } }.map { c ->
             val row = report.rows.firstOrNull { it.name == c.name && !it.income }
             val rows = year?.map { list -> list.firstOrNull { it.name == c.name && !it.income } }
-            WatchedRow(row ?: ReportRow(c.name, c.icon, false, BigDecimal.ZERO, BigDecimal.ZERO), rows?.sumOf { it?.budget ?: BigDecimal.ZERO }, rows?.sumOf { it?.actual ?: BigDecimal.ZERO })
+            WatchedRow(row ?: ReportRow(c.name, c.icon, false, BigDecimal.ZERO, BigDecimal.ZERO, categoryId = c.id), rows?.sumOf { it?.budget ?: BigDecimal.ZERO }, rows?.sumOf { it?.actual ?: BigDecimal.ZERO })
         }
         return MonthlyMail.render(MailData(report, plan.forecast(books), plan.lastBooked(), plan.today(), secrets.appUrl, watched, test))
     }

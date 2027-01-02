@@ -56,7 +56,7 @@ data class Forecast(val budget: String, val months: List<ForecastMonth>, val pay
 data class ReportRow(val name: String, val icon: String, val income: Boolean, val budget: BigDecimal, val actual: BigDecimal,
     /** Wat er tot en met vandaag uitgegeven mag zijn; na afloop van de maand het hele budget. */
     val expected: BigDecimal = budget,
-    val fixed: Boolean = false)
+    val fixed: Boolean = false, val categoryId: Long = 0)
 data class MonthReport(val month: YearMonth, val budget: String, val rows: List<ReportRow>, val incomeBudget: BigDecimal, val income: BigDecimal,
     val expensesBudget: BigDecimal, val expenses: BigDecimal,
     /** Betalingen zonder categorie: aantal en het bedrag dat eraf ging. Dat bedrag zit ook in [expenses]. */
@@ -232,7 +232,7 @@ object Planner {
             val actual = rows.filter { books.post[it.postId]?.categoryId == c.id }.map { it.net }.total()
             val budget = planned.filterKeys { books.post[it]?.categoryId == c.id }.values.total()
             ReportRow(c.name, c.icon, income, budget, if (income) actual else -actual,
-                if (income || today == null) budget else Pace.expected(books, settings.budgetId, month, today, c.id, planned), !income && Pace.fixed(books, month.year, settings.budgetId, c.id))
+                if (income || today == null) budget else Pace.expected(books, settings.budgetId, month, today, c.id, planned), !income && Pace.fixed(books, month.year, settings.budgetId, c.id), c.id)
         }.filter { it.budget.signum() != 0 || it.actual.signum() != 0 }
         val open = rows.filter { it.postId == null }
         val openOut = open.filter { it.net.signum() < 0 }.map { -it.net }.total()

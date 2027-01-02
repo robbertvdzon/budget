@@ -159,6 +159,7 @@ class FlowTest {
         assertTrue(mail.subject.startsWith("Maart tot nu toe slechter dan budget") || mail.subject.startsWith("Actie")) { mail.subject }
         assertTrue(mail.html.contains("€\u00a050 te veel") && mail.html.contains("€\u00a090 van €\u00a0620 · tot vandaag €\u00a040")) { mail.html }
         assertTrue(mail.html.contains("€\u00a050 meer uitgegeven dan normaal tot vandaag") && mail.html.contains("normaal nu €\u00a03.100 afgeschreven"))
+        assertTrue(mail.html.contains("https://app/#/categorie/3?v=betalingen&amp;m=2027-03") && mail.html.contains("https://app/#/betalingen?m=2027-03"))
         System.getenv("MAIL_SAMPLE")?.let { java.io.File("$it.nu.html").writeText(mail.standalone()) }
     }
 

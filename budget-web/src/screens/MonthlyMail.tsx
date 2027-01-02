@@ -118,7 +118,7 @@ export function MailPage({ s }: { s: State }) {
         <p className="muted small">Een testmail gaat alleen naar jou, op het adres dat hierboven staat.</p>
       </div>
       {error && <p className="error">{error}</p>}
-      {mail ? <iframe className="mail-preview" title={mail.subject} sandbox="allow-same-origin" srcDoc={mail.html} /> : !error && <p className="muted">Het voorbeeld wordt gemaakt…</p>}
+      {mail ? <iframe className="mail-preview" title={mail.subject} sandbox="allow-same-origin allow-top-navigation-by-user-activation" srcDoc={mail.html} /> : !error && <p className="muted">Het voorbeeld wordt gemaakt…</p>}
       {editing && (
         <AddressSheet person={editing} address={status.addresses[editing] ?? editing} working={working} onClose={() => setEditing(null)}
           onSave={(address) => run(async () => {

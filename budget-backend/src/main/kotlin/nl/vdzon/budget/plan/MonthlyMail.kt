@@ -8,7 +8,7 @@ import java.util.Base64
 /** De html verwijst met `cid:<naam>` naar [images]; zo zitten de grafieken in de mail zelf en wordt er niets van buiten geladen. */
 class MailContent(val subject: String, val html: String, val text: String, val images: Map<String, ByteArray> = emptyMap()) {
     /** Voor het voorbeeld in de app: een browser kent geen `cid:`. */
-    fun standalone(): String = images.entries.fold(html) { page, (name, png) -> page.replace("\"cid:$name\"", "\"data:image/png;base64,${Base64.getEncoder().encodeToString(png)}\"") }
+    fun standalone(): String = images.entries.fold(html.replaceFirst("<head>", "<head><base target=\"_top\">")) { page, (name, png) -> page.replace("\"cid:$name\"", "\"data:image/png;base64,${Base64.getEncoder().encodeToString(png)}\"") }
 }
 data class MailData(val report: MonthReport, val forecast: Forecast, val lastBooked: LocalDate?, val today: LocalDate, val appUrl: String,
     /** De categorieën waar jullie zelf de meeste invloed op hebben, met wat er sinds januari bij hoort. */
@@ -82,7 +82,7 @@ object MonthlyMail {
             html.append("<p style=\"margin:0 0 4px;font-size:13px;$MUTED\">${box(GREEN)} ${if (running) "zo ver mag je zijn" else "budget"} &nbsp; <strong style=\"color:#171a1f;\">|</strong> hier ${if (running) "staan" else "kwamen"} jullie${if (running) "" else " uit"} &nbsp; ${box(RED)} te veel</p>")
         }
         /** Een balk van tabelcellen: mailprogramma's kunnen niets over elkaar heen leggen. */
-        fun bar(r: ReportRow, running: Boolean, extra: String = "") {
+        fun bar(r: ReportRow, running: Boolean, link: String, extra: String = "") {
             val over = over(r).signum() > 0
             val scale = r.budget.max(r.actual).max(BigDecimal.ONE)
             fun at(v: BigDecimal) = (v.max(BigDecimal.ZERO).min(scale).toDouble() / scale.toDouble() * 99)
@@ -93,10 +93,11 @@ object MonthlyMail {
             // Een klein verschil bij vaste lasten is geen overschrijding en krijgt dus geen rood.
             val cells = if (here > green) part(0.0, green, GREEN) + part(green, here, if (over) RED else GREEN) + mark + part(here, 99.0, TRACK)
                 else part(0.0, here, GREEN) + mark + part(here, green, GREEN) + part(green, 99.0, TRACK)
-            html.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:10px 0 0;\"><tr><td style=\"padding:0 8px 2px 0;font-size:15px;\"><strong>${esc("${r.icon} ${r.name}".trim())}</strong></td>" +
+            // De hele balk is een link naar de betalingen die erbij horen.
+            html.append("<a href=\"${esc(link)}\" style=\"display:block;color:#171a1f;text-decoration:none;\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:10px 0 0;\"><tr><td style=\"padding:0 8px 2px 0;font-size:15px;\"><strong>${esc("${r.icon} ${r.name}".trim())}</strong></td>" +
                 "<td align=\"right\" style=\"padding:0 0 2px;font-size:14px;white-space:nowrap;${if (over) BAD else GOOD}\">${esc(state(r, running))}</td></tr></table>" +
                 "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;table-layout:fixed;\"><tr>$cells</tr></table>" +
-                "<p style=\"margin:2px 0 0;font-size:13px;line-height:1.4;$MUTED\">${esc(detail(r, running))}${if (extra.isEmpty()) "" else "<br>${esc(extra)}"}</p>")
+                "<p style=\"margin:2px 0 0;font-size:13px;line-height:1.4;$MUTED\">${esc(detail(r, running))} · <span style=\"color:#1f6fd0;\">bekijk betalingen</span>${if (extra.isEmpty()) "" else "<br>${esc(extra)}"}</p></a>")
         }
         fun close(appUrl: String, foot: String): String {
             html.append("<p style=\"margin:24px 0 0;\"><a href=\"${esc(appUrl)}/#/meer/vooruitblik\" style=\"display:inline-block;padding:12px 18px;background:#1f6fd0;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:bold;\">Bekijk in de app</a></p>")
@@ -117,6 +118,7 @@ object MonthlyMail {
         val name = "${monthName(r.month)}${if (r.month.year == d.today.year) "" else " ${r.month.year}"}${if (r.month == YearMonth.from(d.today)) " tot nu toe" else ""}"
         // De lopende maand wordt vergeleken met hoe ver je nu hoort te zijn, niet met het hele budget.
         val running = r.month == YearMonth.from(d.today)
+        fun link(row: ReportRow) = "${d.appUrl}/#/categorie/${row.categoryId}?v=betalingen&m=${r.month}"
         val blocks = listOf(monthBlock(r, running), yearBlock(f, d.today), actionBlock(f))
         val subject = if (f.actions.isNotEmpty()) "Actie: ${f.actions.first().title.replaceFirstChar(Char::lowercase)}" + (if (f.actions.size > 1) " (en nog ${f.actions.size - 1})" else "") + " · $name"
             else "${name.replaceFirstChar(Char::uppercase)} ${blocks[0].title.replaceFirstChar(Char::lowercase).replace("het ", "")}, " +
@@ -135,7 +137,7 @@ object MonthlyMail {
             page.legend(running)
             d.watched.forEach { w ->
                 val year = if (w.year == null || w.yearBudget == null) "" else (w.year - w.yearBudget).let { "Sinds januari ${if (it.abs() < BigDecimal.ONE) "precies op budget" else "${euro(it.abs())} ${sign(it)} dan budget"}" }
-                page.bar(w.row, running, year)
+                page.bar(w.row, running, link(w.row), year)
             }
         }
         val soon = f.upcoming.filter { YearMonth.parse(it.month) <= YearMonth.from(d.today).plusMonths(3) }.take(4)
@@ -149,10 +151,10 @@ object MonthlyMail {
         if (spent.isNotEmpty()) {
             page.heading("Alle categorieën")
             if (d.watched.isEmpty()) page.legend(running)
-            spent.forEach { page.bar(it, running) }
-            if (r.openAmount.signum() > 0) page.bar(ReportRow("Nog niet ingedeeld", "", false, BigDecimal.ZERO, r.openAmount), running)
+            spent.forEach { page.bar(it, running, link(it)) }
+            if (r.openAmount.signum() > 0) page.bar(ReportRow("Nog niet ingedeeld", "", false, BigDecimal.ZERO, r.openAmount), running, "${d.appUrl}/#/betalingen?c=open&m=${r.month}")
             page.heading("Totaal")
-            page.bar(total, running)
+            page.bar(total, running, "${d.appUrl}/#/betalingen?m=${r.month}")
         }
         val extra = notes(d)
         extra.forEach(page::note)
