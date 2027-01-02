@@ -128,6 +128,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const page = section === 'meer' ? route.path[1] ?? '' : ''
   const underMore = section === 'meer'
   const more = [
+    { href: '#/meer/geld', icon: 'wallet', label: 'Ons geld', page: 'geld' },
     { href: '#/meer/vooruitblik', icon: 'calendar', label: 'Vooruitblik', page: 'vooruitblik' },
     { href: '#/meer/beleggingen', icon: 'chart', label: 'Beleggingen', page: 'beleggingen' },
     { href: '#/meer/maandmail', icon: 'mail', label: 'Maandmail', page: 'maandmail' },

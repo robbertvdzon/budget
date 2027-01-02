@@ -13,6 +13,7 @@ import { TxnRow } from './TxnRow'
 import { SavingsPage } from './Saving'
 import { PrintPage } from './Print'
 import { AnalysisPage } from './Analysis'
+import { PlacesPage } from './Places'
 import { PlanPage } from './Plan'
 import { MailPage } from './MonthlyMail'
 import { InvestmentsPage, ReportUpload } from './Investments'
@@ -20,6 +21,7 @@ import { InvestmentsPage, ReportUpload } from './Investments'
 export function More({ page, preview }: { page: string; preview: boolean }) {
   const s = useStore()
   switch (page) {
+    case 'geld': return <PlacesPage s={s} />
     case 'vooruitblik': return <PlanPage s={s} />
     case 'beleggingen': return <InvestmentsPage />
     case 'maandmail': return <MailPage />
@@ -35,6 +37,7 @@ export function More({ page, preview }: { page: string; preview: boolean }) {
 
 function Menu({ s, preview }: { s: State; preview: boolean }) {
   const items = [
+    { href: '#/meer/geld', icon: 'wallet', title: 'Ons geld', sub: 'Wat er op alle rekeningen en beleggingen staat' },
     { href: '#/meer/vooruitblik', icon: 'calendar', title: 'Vooruitblik', sub: 'Hoe je geld er het komende jaar voor staat' },
     { href: '#/meer/beleggingen', icon: 'chart', title: 'Beleggingen en pensioen', sub: 'Waarde, inleg en rendement per kwartaal' },
     { href: '#/meer/maandmail', icon: 'mail', title: 'Maandmail', sub: 'Elke maand een overzicht per mail' },

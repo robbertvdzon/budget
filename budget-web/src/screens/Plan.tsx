@@ -1,21 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { addMonths, euro, monthName, monthShort, parseEuro, parseSignedEuro, plainEuro, today } from '../format'
+import type { Place } from '../places'
 import { showToast, type State } from '../store'
 import { Icon, PageHeader, Sheet } from '../ui'
 import { BalanceChart, moneyIn, moneyOut } from './BalanceChart'
 
-type Kind = 'PAY' | 'RESERVE' | 'INVEST' | 'PENSION' | 'OUT'
-interface Place {
-  id: number; accountId: string | null; name: string; kind: Kind; balance: number | null; balanceOn: string | null
-  rate: number | null; rateLimit: number | null; rateUntil: string | null; rateAfter: number | null
-  /** Gevuld als de stand uit de kwartaalrapporten komt. */
-  reportAccount: string | null
-}
 interface Extra { id: number; name: string; amount: number; every: number; start: string; end: string; day: number }
 interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number }
 interface Month { month: string; income: number; expenses: number; extras: number; invoicesEstimated: boolean; pay: number; total: number }
-interface Plan {
+export interface Plan {
   forecast: {
     budget: string; months: Month[]; pay: number; reserve: number; minimum: number; lowest: number; lowestMonth: string | null; free: number
     tips: { level: string; title: string; text: string }[]
@@ -29,19 +23,15 @@ interface Plan {
   invoiceLink: 'ON' | 'SAMPLE' | 'OFF'
 }
 
-const KINDS: Record<Kind, string> = { PAY: 'Betaalrekening', RESERVE: 'Spaargeld', INVEST: 'Beleggingen', PENSION: 'Pensioen', OUT: 'Telt niet mee' }
 const EVERY: Record<number, string> = { 0: 'Eén keer', 1: 'Elke maand', 3: 'Elk kwartaal', 6: 'Elk halfjaar', 12: 'Elk jaar' }
 // De vooruitblik komt in euro's van de server; de rest van de app rekent in centen.
-const whole = (amount: number) => euro(amount * 100)
-const percentText = (rate: number) => `${rate.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
-const dayMonth = (date: string) => new Date(date).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })
-const text = (value: number | null) => (value === null ? '' : plainEuro(value))
+export const whole = (amount: number) => euro(amount * 100)
+export const text = (value: number | null) => (value === null ? '' : plainEuro(value))
 
 /** Hoe het geld er het komende jaar voor staat: de stand per maand, het laagste punt en wat er te doen is. */
 export function PlanPage({ s }: { s: State }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [error, setError] = useState('')
-  const [place, setPlace] = useState<Place | 'new' | null>(null)
   const [extra, setExtra] = useState<Extra | 'new' | null>(null)
   const [settings, setSettings] = useState(false)
   useEffect(() => {
@@ -50,7 +40,6 @@ export function PlanPage({ s }: { s: State }) {
   const save = async (path: string, body?: unknown, method?: string) => {
     try {
       setPlan(await api<Plan>(path, body, method))
-      setPlace(null)
       setExtra(null)
       setSettings(false)
     } catch (e) {
@@ -113,19 +102,8 @@ export function PlanPage({ s }: { s: State }) {
         {f.months.some((m) => m.invoicesEstimated) && ' * Nog geen factuur: het inkomen uit opdrachten is een schatting uit het budget.'}
       </p>
 
-      <h2 className="section-title">Waar het geld staat</h2>
       <div className="card list">
-        {plan.places.map(({ place: p, yearly }) => (
-          <button key={p.accountId ?? p.id} className="row row-button" onClick={() => setPlace(p)}>
-            <span className="row-main">
-              <span className="row-title wrap">{p.name}</span>
-              <span className="row-sub">{KINDS[p.kind]}{p.rate !== null && ` · ${percentText(p.rate)} rente`}{yearly !== null && yearly > 0 && `, ${whole(yearly)} per jaar`}{p.reportAccount && p.balanceOn && ` · stand van ${dayMonth(p.balanceOn)}`}</span>
-            </span>
-            <span className="txn-value">{p.balance === null ? '–' : whole(p.balance)}</span>
-            <Icon name="right" size={18} />
-          </button>
-        ))}
-        <button className="row row-button" onClick={() => setPlace('new')}><span className="menu-icon"><Icon name="plus" /></span><span className="row-main"><span className="row-title">Zelf een rekening toevoegen</span><span className="row-sub">Voor een rekening zonder koppeling, zoals beleggingen of pensioen</span></span></button>
+        <a className="row row-button" href="#/meer/geld"><span className="menu-icon"><Icon name="wallet" /></span><span className="row-main"><span className="row-title">Ons geld</span><span className="row-sub">Wat er op elke rekening staat, en welke als betaalrekening meetelt</span></span><Icon name="right" size={18} /></a>
       </div>
 
       <h2 className="section-title">Niet in het budget</h2>
@@ -155,16 +133,15 @@ export function PlanPage({ s }: { s: State }) {
         </>
       )}
 
-      {place && <PlaceSheet place={place === 'new' ? null : place} onClose={() => setPlace(null)} save={save} />}
       {extra && <ExtraSheet extra={extra === 'new' ? null : extra} onClose={() => setExtra(null)} save={save} />}
       {settings && <SettingsSheet s={s} plan={plan} onClose={() => setSettings(false)} save={save} />}
     </div>
   )
 }
 
-type Save = (path: string, body?: unknown, method?: string) => Promise<void>
+export type Save = (path: string, body?: unknown, method?: string) => Promise<void>
 
-function Money({ label, value, onChange, sign = '€', help }: { label: string; value: string; onChange: (value: string) => void; sign?: string; help?: string }) {
+export function Money({ label, value, onChange, sign = '€', help }: { label: string; value: string; onChange: (value: string) => void; sign?: string; help?: string }) {
   return (
     <label className="field">
       <span>{label}</span>
@@ -174,7 +151,7 @@ function Money({ label, value, onChange, sign = '€', help }: { label: string; 
   )
 }
 
-function Buttons({ valid, onSave, onDelete }: { valid: boolean; onSave: () => Promise<void>; onDelete?: () => Promise<void> }): ReactNode {
+export function Buttons({ valid, onSave, onDelete }: { valid: boolean; onSave: () => Promise<void>; onDelete?: () => Promise<void> }): ReactNode {
   const [working, setWorking] = useState(false)
   const run = async (action: () => Promise<void>) => {
     setWorking(true)
@@ -190,49 +167,7 @@ function Buttons({ valid, onSave, onDelete }: { valid: boolean; onSave: () => Pr
 }
 
 /** Leeg mag; iets wat geen bedrag is niet. */
-const fine = (value: string) => value.trim() === '' || parseEuro(value) !== null
-
-function PlaceSheet({ place, onClose, save }: { place: Place | null; onClose: () => void; save: Save }) {
-  const linked = !!place?.accountId
-  const [name, setName] = useState(place?.name ?? '')
-  const [kind, setKind] = useState<Kind>(place?.kind ?? 'INVEST')
-  const [balance, setBalance] = useState(text(place?.balance ?? null))
-  const [rate, setRate] = useState(text(place?.rate ?? null))
-  const [limit, setLimit] = useState(text(place?.rateLimit ?? null))
-  const [until, setUntil] = useState(place?.rateUntil ?? '')
-  const [after, setAfter] = useState(text(place?.rateAfter ?? null))
-  const withRate = kind === 'PAY' || kind === 'RESERVE'
-  const valid = (linked || (name.trim() !== '' && parseEuro(balance) !== null)) && [rate, limit, after].every(fine)
-  return (
-    <Sheet title={place?.name ?? 'Rekening toevoegen'} onClose={onClose}>
-      {!linked && <label className="field"><span>Naam</span><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Beleggingsrekening" /></label>}
-      {!linked && <Money label="Wat staat er nu?" value={balance} onChange={setBalance} help={place?.balanceOn ? `${place.reportAccount ? 'Stand van' : 'Laatst ingevuld op'} ${new Date(place.balanceOn).toLocaleDateString('nl-NL')}.${place.reportAccount ? ' Een nieuwer kwartaalrapport past dit vanzelf aan.' : ''}` : undefined} />}
-      {place?.reportAccount && <p className="small"><a className="link" href="#/meer/beleggingen">Waarde, inleg en rendement per kwartaal</a><br /><span className="muted">Verwijder je deze rekening, dan gaan de ingelezen rapporten ook weg.</span></p>}
-      <label className="field">
-        <span>Waar is het geld voor?</span>
-        <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
-        <span className="field-help">Alleen betaalrekeningen tellen mee voor het laagste punt.</span>
-      </label>
-      {withRate && (
-        <>
-          <div className="field-row">
-            <Money label="Rente nu" sign="%" value={rate} onChange={setRate} />
-            <Money label="Tot dit bedrag" value={limit} onChange={setLimit} />
-          </div>
-          <div className="field-row">
-            <label className="field"><span>Geldt tot en met</span><input type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></label>
-            <Money label="Rente daarna" sign="%" value={after} onChange={setAfter} />
-          </div>
-          <p className="field-help">“Rente daarna” geldt ook voor het geld boven het maximum. Geen maximum of einddatum? Laat die vakken leeg.</p>
-        </>
-      )}
-      <Buttons valid={valid}
-        onSave={() => save('/plan/places', { id: place?.id ?? 0, accountId: place?.accountId ?? null, name, kind, balance: linked ? null : parseEuro(balance),
-          rate: withRate ? parseEuro(rate) : null, rateLimit: withRate ? parseEuro(limit) : null, rateUntil: withRate && until ? until : null, rateAfter: withRate ? parseEuro(after) : null })}
-        onDelete={place && !linked ? () => save(`/plan/places/${place.id}`, undefined, 'DELETE') : undefined} />
-    </Sheet>
-  )
-}
+export const fine = (value: string) => value.trim() === '' || parseEuro(value) !== null
 
 function ExtraSheet({ extra, onClose, save }: { extra: Extra | null; onClose: () => void; save: Save }) {
   const [name, setName] = useState(extra?.name ?? '')
