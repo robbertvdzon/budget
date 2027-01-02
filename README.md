@@ -114,8 +114,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Vooruitblik** (*Meer › Vooruitblik*, `plan/`): de stand per maand voor het komende jaar. Begint bij wat er
   nu op de betaalrekeningen en spaarrekeningen staat en telt het budget erbij op; in de lopende maand alleen wat
   nog moet komen. Wat niet in het budget staat (pensioeninleg, minder salaris in de zomer) vul je apart in.
-  Kies je een rekening voor de automatische betalingen, dan staat er wat daar nu op moet staan om tot en met december niets
-  bij te storten (met een buffer op het krapste moment) en wat er in één keer naar het spaargeld kan; het minimum telt dan spaargeld mee.
+  Kies je een vaste rekening, dan telt het minimum ook het spaargeld mee.
   Je stelt één bedrag in: wat er op het *laagste punt* van dat jaar nog op de betaalrekeningen samen moet staan
   (standaard € 15.000). Spaargeld, beleggingen en pensioen tellen daar niet in mee. De app zegt hoeveel je kunt
   missen of hoeveel erbij moet. De grafiek toont de stand als lijn, met inkomsten en uitgaven als staven. Rentes vul je zelf in.
