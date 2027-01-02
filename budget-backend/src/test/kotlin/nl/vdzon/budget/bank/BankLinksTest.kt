@@ -35,7 +35,7 @@ class BankLinksTest {
             path == "/auth" -> { auth = jacksonObjectMapper().valueToTree(body); jacksonObjectMapper().readTree("""{"url":"https://tilisy.enablebanking.com/x"}""") }
             else -> error(path)
         }
-        override fun transactions(uid: String, from: LocalDate, to: LocalDate) = rows()
+        override fun transactions(uid: String, from: LocalDate, today: LocalDate) = rows()
         override fun balances(uid: String): JsonNode = jacksonObjectMapper().readTree(
             """[{"balance_type":"ITAV","balance_amount":{"amount":"10.00","currency":"EUR"}},{"balance_type":"CLBD","balance_amount":{"amount":"123.45","currency":"EUR"}}]""")
     }
@@ -106,6 +106,35 @@ class BankLinksTest {
         val result = links(rows).fetch()
         assertEquals(1, result.failed.size)
         assertEquals(0, jdbc.queryForObject("select count(*) from bank_raw", Int::class.java))
+    }
+
+    @Test
+    fun `een betaling van het weekend die de bank pas later boekt, staat meteen op de echte dag`() {
+        val text = "BEA, Betaalpas Bakker,PAS261 NR:981S38, ${today.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy"))}/14:06 STAD"
+        val rows = listOf(booking(today.plusDays(2), "2.25", true, "W1", text, "Bakker"), booking(today.plusDays(2), "7.00", true, "W2", "Overboeking", "Iemand"),
+            booking(today.plusDays(30), "9.00", true, "W3", "Te ver weg", "Later"))
+        val links = links(rows)
+        repeat(2) { assertEquals(2, links.fetch().bookings) }
+        val snapshot = DirectBankGateway(links, mapper, { emptyList() }, null).snapshot(null)
+        assertEquals(listOf(today, today), snapshot.transactions.map { it.date })
+        assertTrue(snapshot.transactions.none { it.pending })
+        assertEquals(LocalDate.parse("2027-01-01"), paidOn(mapper.readTree("{}"), LocalDate.parse("2027-01-04"), "SEPA iDEAL Kenmerk: 01-01-2027 14:05 123", LocalDate.parse("2027-01-06")))
+        assertEquals(LocalDate.parse("2027-01-04"), paidOn(mapper.readTree("{}"), LocalDate.parse("2027-01-04"), "Overboeking", LocalDate.parse("2027-01-06")))
+    }
+
+    @Test
+    fun `wat in behandeling is staat erbij tot de bank het boekt`() {
+        fun pending(amount: String, name: String) = (booking(today, amount, true, null, "", name) as com.fasterxml.jackson.databind.node.ObjectNode)
+            .apply { put("status", "PDNG"); remove("booking_date") }
+        var rows = listOf<JsonNode>(pending("51.03", "Supermarkt"), pending("3.00", "Koffie"), booking(today, "3.00", true, "K1", "", "Koffie"))
+        val links = BankLinks(jdbc, tx, mapper, FakeBank({ rows }, mapper), null)
+        val gateway = DirectBankGateway(links, mapper, { emptyList() }, null)
+        repeat(2) { links.fetch() }
+        assertEquals(listOf("Koffie" to false, "Supermarkt" to true), gateway.snapshot(null).transactions.map { it.counterparty to it.pending }.sortedBy { it.first })
+        assertEquals(1, links.raw().size, "robberts-assistent krijgt alleen geboekte betalingen")
+        rows = listOf(booking(today, "51.03", true, "S1", "", "Supermarkt"), rows.last())
+        links.fetch()
+        assertEquals(listOf("Koffie" to false, "Supermarkt" to false), gateway.snapshot(null).transactions.map { it.counterparty to it.pending }.sortedBy { it.first })
     }
 
     private fun session(vararg accounts: String) = mapper.readTree(

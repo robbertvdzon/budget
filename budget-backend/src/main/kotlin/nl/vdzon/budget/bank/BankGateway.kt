@@ -20,7 +20,7 @@ data class BankAccountRow(val id: String, val iban: String, val name: String, va
 /** Een boeking zoals robberts-assistent die van de bank heeft opgehaald, met zijn eigen indeling als voorstel. */
 data class BankTxnRow(val id: String, val accountId: String, val date: LocalDate, val amount: BigDecimal,
     val counterparty: String, val counterpartyIban: String, val description: String,
-    val assistantCategory: String = "", val assistantSource: String = "")
+    val assistantCategory: String = "", val assistantSource: String = "", val pending: Boolean = false)
 
 data class BankSnapshot(val accounts: List<BankAccountRow>, val ownIbans: List<String>, val lastSync: Instant?,
     val transactions: List<BankTxnRow>)
@@ -95,12 +95,13 @@ class DirectBankGateway(private val links: BankLinks, private val mapper: Object
     override fun snapshot(from: LocalDate?): BankSnapshot {
         val linked = links.links()
         val hints = assistant?.let { a -> runCatching { a.hints(from) }.onFailure { log.info("Geen voorstel van robberts-assistent: {}", it.message) }.getOrNull() }.orEmpty()
-        val rows = links.raw(from = from).map { raw ->
+        val rows = links.raw(from = from, pending = true).map { raw ->
             // De id is bij het ophalen al vastgelegd; hier alleen de gegevens opnieuw uit de JSON lezen.
-            val b = parseBooking(raw.accountId, mapper.readTree(raw.payload), mutableMapOf())
+            val json = mapper.readTree(raw.payload)
+            val b = if (raw.pending) parsePending(raw.accountId, json, mutableMapOf(), raw.bookingDate) else parseBooking(raw.accountId, json, mutableMapOf())
             val hint = hints[raw.id]
-            BankTxnRow(raw.id, raw.accountId, b.date, b.amount, b.counterparty, b.counterpartyIban, b.description,
-                hint?.first.orEmpty(), hint?.second.orEmpty())
+            BankTxnRow(raw.id, raw.accountId, raw.paidOn ?: b.date, b.amount, b.counterparty, b.counterpartyIban, b.description,
+                hint?.first.orEmpty(), hint?.second.orEmpty(), raw.pending)
         }
         return BankSnapshot(
             accounts = linked.map { l -> links.balanceOf(l).let { BankAccountRow(l.accountId, l.iban, l.name, it?.first, it?.second) } },

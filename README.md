@@ -11,6 +11,8 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 - **Bankgegevens** haalt de app zelf op via Enable Banking (alleen lezen, vier keer per dag; `bank/`):
   bij ABN AMRO, Revolut en Trade Republic (`Bank` in `EnableBanking.kt`). Koppelen en toestemming
   vernieuwen gaat per bank onder *Meer › Rekeningen*; bij de bank kies je welke rekeningen je deelt.
+  Wat nog in behandeling is staat er met een label bij en telt al mee; zodra de bank het boekt, vervangt de boeking die regel.
+  ABN AMRO boekt een betaling van een weekend of feestdag pas op de volgende werkdag; de app toont de dag van de betaling zelf.
   De app rekent in euro's: een boeking in een andere valuta slaat hij over en meldt hij op dat scherm.
   [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent) haalt zijn boekingen hier op
   (`/api/v1/internal/bank/*`) en krijgt alleen de rekeningen van ABN AMRO.

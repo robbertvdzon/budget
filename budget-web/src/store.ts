@@ -30,6 +30,8 @@ export interface Txn {
   rule: number | null
   /** Het deel van een bijschrijving dat een gift is, in centen; `cents` is het bedrag zonder dat deel. */
   gift: number
+  /** De bank heeft deze betaling nog niet definitief geboekt. */
+  pending?: boolean
 }
 export interface Category {
   id: number
@@ -210,7 +212,7 @@ export interface NotFixed {
   label: string
 }
 
-type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null, number?]
+type Row = [number, string, string, number, string, string, string, string, string, number | null, Source, number | null, number?, number?]
 interface Meta {
   accounts: Account[]
   categories: Category[]
@@ -244,7 +246,7 @@ interface LedgerResponse extends Meta {
 function parse(row: Row): Txn {
   return {
     n: row[0], acc: row[1], date: row[2], ym: row[2].slice(0, 7), cents: row[3], key: row[4], name: row[5], detail: row[6],
-    cp: row[7], desc: row[8], post: row[9], cat: null, src: row[10], rule: row[11], gift: row[12] ?? 0,
+    cp: row[7], desc: row[8], post: row[9], cat: null, src: row[10], rule: row[11], gift: row[12] ?? 0, pending: row[13] === 1,
   }
 }
 

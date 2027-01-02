@@ -38,6 +38,7 @@ export function TxnSheet({ n }: { n: number }) {
         <div className={`txn-amount${t.cents + t.gift > 0 ? ' is-in' : ''}`}>{amount(t.cents + t.gift)}</div>
         <div className="muted">{day(t.date)} · {account?.label || account?.name || 'rekening'}</div>
         {t.detail && <div className="txn-detail">{t.detail}</div>}
+        {t.pending && <div className="muted small"><span className="pending">In behandeling</span>: de bank heeft deze betaling nog niet definitief geboekt. Het bedrag kan nog iets veranderen.</div>}
       </div>
 
       <button className="row row-button" onClick={() => setPicking(true)}>

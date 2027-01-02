@@ -665,4 +665,25 @@ class BudgetApiTest {
         assertEquals("DONE", latest.path("status").asText()) { latest.toString() }
         assertTrue(latest.path("content").path("items").any { item -> item.path("postIds").any { it.asLong() == postId } })
     }
+
+    @Autowired lateinit var manager: org.springframework.transaction.PlatformTransactionManager
+
+    @Test @Order(Int.MAX_VALUE)
+    fun `een eigen indeling blijft staan als de bank een betaling in behandeling boekt`() {
+        fun row(id: String, pending: Boolean) = nl.vdzon.budget.bank.BankTxnRow(id, "demo-samen", LocalDate.now(), java.math.BigDecimal("-51.03"), "Proefwinkel", "", "", pending = pending)
+        var rows = listOf(row("open-1", true))
+        val gateway = object : nl.vdzon.budget.bank.BankGateway {
+            override val demo = true
+            override fun snapshot(from: LocalDate?) = nl.vdzon.budget.bank.BankSnapshot(emptyList(), emptyList(), null, rows)
+        }
+        val ledger = nl.vdzon.budget.ledger.LedgerService(repo, gateway, alerts, manager)
+        ledger.sync()
+        assertTrue(repo.transactions().single { it.id == "open-1" }.pending)
+        val post = repo.posts().first().id
+        repo.setManual("open-1", post)
+        rows = listOf(row("geboekt-1", false))
+        ledger.sync()
+        assertTrue(repo.transactions().none { it.id == "open-1" })
+        assertEquals(post, repo.transactions().single { it.id == "geboekt-1" }.let { assertTrue(!it.pending); it.postId })
+    }
 }

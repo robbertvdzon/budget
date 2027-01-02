@@ -20,7 +20,9 @@ data class BankLink(val accountId: String, val uid: String, val iban: String, va
     val validUntil: Instant, val balances: String?, val bank: Bank = Bank.ABN_AMRO)
 
 /** Een opgeslagen boeking: de JSON van de bank en de id die wij eraan gaven. */
-data class RawBooking(val id: String, val accountId: String, val bookingDate: LocalDate, val payload: String)
+data class RawBooking(val id: String, val accountId: String, val bookingDate: LocalDate, val payload: String,
+    /** De dag waarop echt is betaald; leeg bij boekingen van voor 2 januari 2027. */
+    val paidOn: LocalDate? = null, val pending: Boolean = false)
 
 /** Wat er bij het ophalen gebeurde, per rekening; [skipped] zijn boekingen in een andere valuta dan de euro. */
 data class FetchResult(val accounts: Int, val bookings: Int, val failed: List<String>, val skipped: List<String> = emptyList())
@@ -35,6 +37,12 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
     private val log = LoggerFactory.getLogger(javaClass)
     private val zone = ZoneId.of("Europe/Amsterdam")
     private val lock = Any()
+
+    private companion object {
+        /** Zoveel dagen na vandaag mag een boekdatum liggen: een lang weekend met feestdagen. */
+        const val AHEAD = 7L
+        val PENDING = setOf("PDNG", "HOLD")
+    }
 
     fun links(): List<BankLink> = jdbc.query("select account_id, uid, iban, name, session_id, valid_until, balances, bank from bank_link order by bank, iban, account_id") { rs, _ ->
         BankLink(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
@@ -92,31 +100,60 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
             if (link.validUntil <= Instant.now()) { failed += "${link.iban}: toestemming verlopen"; return@forEach }
             runCatching {
                 val occurrences = mutableMapOf<String, Int>()
+                val openOccurrences = mutableMapOf<String, Int>()
+                val open = LinkedHashMap<String, Pair<ParsedBooking, JsonNode>>()
+                val statuses = sortedMapOf<String, Int>()
                 val seen = LinkedHashMap<String, Pair<ParsedBooking, JsonNode>>()
                 var foreign = 0
                 bank.transactions(link.uid, from, today).forEach { json ->
-                    if (json.path("status").asText("BOOK") != "BOOK") return@forEach
+                    val status = json.path("status").asText("").ifBlank { "BOOK" }
+                    statuses.merge(status, 1, Int::plus)
+                    if (status in PENDING) {
+                        // Lukt het lezen niet, dan wachten we gewoon tot de bank haar boekt.
+                        if (json.path("transaction_amount").path("currency").asText() == "EUR")
+                            runCatching { parsePending(link.accountId, json, openOccurrences, today) }.getOrNull()
+                                ?.takeIf { it.date >= from && it.date <= today.plusDays(AHEAD) }?.let { open[it.id] = it to json }
+                        return@forEach
+                    }
+                    if (status != "BOOK") return@forEach
                     // Het huishoudboekje rekent alleen in euro's; zo'n boeking slaan we over, maar we zeggen het wel.
                     if (json.path("transaction_amount").path("currency").asText() != "EUR") { foreign++; return@forEach }
                     val booking = parseBooking(link.accountId, json, occurrences)
-                    // De bank kan boekingen buiten de gevraagde periode meesturen; die laten we liggen.
-                    if (booking.date < from || booking.date > today) return@forEach
+                    // De bank kan boekingen buiten de gevraagde periode meesturen; die laten we liggen. Een datum kort
+                    // na vandaag hoort er wel bij: zo boekt ABN AMRO betalingen van een weekend of feestdag.
+                    if (booking.date < from || booking.date > today.plusDays(AHEAD)) return@forEach
                     seen[booking.id] = booking to json
                 }
                 guard(link, seen.values.map { it.first })
                 val balances = runCatching { mapper.writeValueAsString(bank.balances(link.uid)) }.getOrNull()
                 val now = Timestamp.from(Instant.now())
+                // Sommige banken geven een betaling even dubbel: al geboekt en nog in behandeling.
+                val left = seen.values.map { (b, json) -> Triple(b.amount, b.counterparty.lowercase(), paidOn(json, b.date, b.description, today)) }.toMutableList()
+                open.values.removeIf { (p, json) ->
+                    val on = paidOn(json, p.date, p.description, today)
+                    left.firstOrNull { it.first == p.amount && it.second == p.counterparty.lowercase() && it.third >= on && it.third <= on.plusDays(6) }
+                        ?.let { left.remove(it) } ?: false
+                }
                 tx.executeWithoutResult {
+                    val known = jdbc.query("select id, paid_on from bank_raw where account_id = ? and pending", { rs, _ -> rs.getString(1) to rs.getDate(2) }, link.accountId).toMap()
+                    jdbc.update("delete from bank_raw where account_id = ? and pending", link.accountId)
+                    open.values.forEachIndexed { i, (p, json) ->
+                        val on = known[p.id] ?: Date.valueOf(paidOn(json, p.date, p.description, today))
+                        jdbc.update("insert into bank_raw (id, account_id, booking_date, seq, payload, fetched_at, paid_on, pending) values (?, ?, ?, ?, ?, ?, ?, true)",
+                            p.id, link.accountId, Date.valueOf(p.date), seen.size + i, mapper.writeValueAsString(json), now, on)
+                    }
                     seen.values.forEachIndexed { i, (booking, json) ->
                         val payload = mapper.writeValueAsString(json)
                         if (jdbc.update("update bank_raw set payload = ?, booking_date = ?, seq = ?, fetched_at = ? where id = ?",
                                 payload, Date.valueOf(booking.date), i, now, booking.id) == 0)
-                            jdbc.update("insert into bank_raw (id, account_id, booking_date, seq, payload, fetched_at) values (?, ?, ?, ?, ?, ?)",
-                                booking.id, link.accountId, Date.valueOf(booking.date), i, payload, now)
+                            jdbc.update("insert into bank_raw (id, account_id, booking_date, seq, payload, fetched_at, paid_on) values (?, ?, ?, ?, ?, ?, ?)",
+                                booking.id, link.accountId, Date.valueOf(booking.date), i, payload, now,
+                                Date.valueOf(paidOn(json, booking.date, booking.description, today)))
                     }
                     if (balances != null) jdbc.update("update bank_link set balances = ? where account_id = ?", balances, link.accountId)
                 }
                 count += seen.size
+                log.info("{}: {} ({} met een datum na vandaag, {} in behandeling bewaard)", link.bank.label, statuses, seen.values.count { it.first.date > today }, open.size)
                 if (foreign > 0) skipped += "${link.bank.label} ${link.iban}: $foreign ${if (foreign == 1) "boeking" else "boekingen"} niet in euro's overgeslagen"
             }.onFailure {
                 log.warn("Ophalen bij de bank mislukt voor een rekening: {}", it.message)
@@ -140,22 +177,25 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
         val settled = bookings.filter { it.date <= latest.minusDays(3) }
         if (settled.isEmpty()) return
         val known = jdbc.queryForList("select id from txn where account_id = ? and booked >= ?", String::class.java,
-            link.accountId, Date.valueOf(settled.minOf { it.date })).toSet()
+            link.accountId, Date.valueOf(settled.minOf { it.date }.minusDays(7))).toSet()
         val unknown = settled.count { it.id !in known }
         check(unknown <= maxOf(2, settled.size / 50)) {
             "$unknown van ${settled.size} oudere boekingen hebben een onbekende id; niets opgeslagen om dubbele boekingen te voorkomen"
         }
     }
 
-    fun raw(accountId: String? = null, from: LocalDate? = null, to: LocalDate? = null): List<RawBooking> {
+    /** De bewaarde boekingen; wat nog in behandeling is alleen met [pending]. */
+    fun raw(accountId: String? = null, from: LocalDate? = null, to: LocalDate? = null, pending: Boolean = false): List<RawBooking> {
         val where = mutableListOf<String>()
+        if (!pending) where += "not pending"
         val args = mutableListOf<Any>()
         accountId?.let { where += "account_id = ?"; args += it }
         from?.let { where += "booking_date >= ?"; args += Date.valueOf(it) }
         to?.let { where += "booking_date <= ?"; args += Date.valueOf(it) }
-        val sql = "select id, account_id, booking_date, payload from bank_raw" +
+        val sql = "select id, account_id, booking_date, payload, paid_on, pending from bank_raw" +
             (if (where.isEmpty()) "" else " where " + where.joinToString(" and ")) + " order by booking_date, seq, id"
-        return jdbc.query(sql, { rs, _ -> RawBooking(rs.getString(1), rs.getString(2), rs.getDate(3).toLocalDate(), rs.getString(4)) }, *args.toTypedArray())
+        return jdbc.query(sql, { rs, _ -> RawBooking(rs.getString(1), rs.getString(2), rs.getDate(3).toLocalDate(), rs.getString(4),
+            rs.getDate(5)?.toLocalDate(), rs.getBoolean(6)) }, *args.toTypedArray())
     }
 
     fun balanceOf(link: BankLink): Pair<BigDecimal, Instant>? =

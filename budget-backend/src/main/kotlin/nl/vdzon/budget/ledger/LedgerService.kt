@@ -99,6 +99,7 @@ class LedgerService(
             val snapshot = gateway.snapshot(repo.latestBooked()?.minusDays(100))
             val now = Instant.now()
             var added = 0
+            var gone = emptyList<Txn>()
             val changed = tx.execute {
                 snapshot.accounts.forEach { repo.upsertAccount(it.id, it.iban, it.name, it.balance, it.balanceAt) }
                 repo.putSetting("ownIbans", snapshot.ownIbans.joinToString(","))
@@ -108,7 +109,7 @@ class LedgerService(
                     val m = Merchants.of(row.counterparty, row.description)
                     val fresh = Txn(row.id, 0, row.accountId, row.date, row.amount.setScale(2, RoundingMode.HALF_UP), row.counterparty.take(300),
                         row.counterpartyIban.take(40), row.description.take(1000), m.key, m.name, m.detail,
-                        Knowledge.hintOf(row.assistantCategory, row.assistantSource), null, null, Classifier.NONE, null)
+                        Knowledge.hintOf(row.assistantCategory, row.assistantSource), null, null, Classifier.NONE, null, pending = row.pending)
                         // Zonder voorstel van robberts-assistent blijft het eerdere voorstel staan.
                         .let { f -> if (row.assistantCategory.isBlank()) existing[row.id]?.let { f.copy(hint = it.hint) } ?: f else f }
                     val old = existing[row.id]
@@ -116,11 +117,21 @@ class LedgerService(
                     else if (old.copy(n = 0, manualPostId = null, postId = null, source = Classifier.NONE, ruleId = null) != fresh) repo.updateTxnFacts(fresh)
                     if (known.add(m.key) && Knowledge.mixedByDefault(m.key)) repo.setMixed(m.key, true)
                 }
+                // Wat in behandeling was en nu weg is, is geboekt (onder een andere id) of geannuleerd. Een eigen
+                // indeling gaat mee naar de nieuwe boeking met hetzelfde bedrag op dezelfde rekening.
+                val ids = snapshot.transactions.map { it.id }.toSet()
+                gone = existing.values.filter { it.pending && it.id !in ids }
+                val fresh = snapshot.transactions.filter { it.id !in existing && !it.pending }.toMutableList()
+                gone.forEach { old ->
+                    val booked = fresh.firstOrNull { it.accountId == old.accountId && it.amount.compareTo(old.amount) == 0 && it.date >= old.booked.minusDays(1) }
+                    if (booked != null) { fresh.remove(booked); old.manualPostId?.let { repo.setManual(booked.id, it) } }
+                    repo.deleteTxn(old.id)
+                }
                 repo.putSetting("lastSync", now.toString())
                 snapshot.lastSync?.let { repo.putSetting("bankLastSync", it.toString()) }
                 reclassify()
             }!!
-            if (added > 0 || changed.isNotEmpty()) bump()
+            if (added > 0 || gone.isNotEmpty() || changed.isNotEmpty()) bump()
             SyncSummary(added, repo.transactionCount())
         }
         log.info("Transacties opgehaald: {} nieuw, {} totaal", summary.added, summary.total)
@@ -274,7 +285,7 @@ class LedgerService(
     /** Eén betaling als compacte rij; de volgorde van de velden staat ook in de webapp (`store.ts`). */
     private fun row(t: Txn): List<Any?> = listOf(t.n, shortId(t.accountId), t.booked.toString(),
         t.net.movePointRight(2).toLong(), t.merchantKey, t.merchantName, t.detail, t.counterparty, t.description,
-        t.postId, sourceCode(t.source), t.ruleId, t.gift.movePointRight(2).toLong())
+        t.postId, sourceCode(t.source), t.ruleId, t.gift.movePointRight(2).toLong(), if (t.pending) 1 else 0)
 
     private fun sourceCode(source: String) = when (source) {
         Classifier.MANUAL -> "M"; Classifier.RULE -> "R"; Classifier.INTERNAL -> "I"; Classifier.SUGGEST -> "S"; else -> "N"

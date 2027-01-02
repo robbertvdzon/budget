@@ -92,16 +92,27 @@ open class EnableBanking(private val appId: String, privateKeyBase64: String, pr
 
     open fun session(code: String): JsonNode = request("/sessions", mapOf("code" to code))
 
-    /** Alle geboekte transacties van één rekening tussen [from] en [to], alle pagina's. */
-    open fun transactions(uid: String, from: LocalDate, to: LocalDate): List<JsonNode> {
+    /**
+     * Alle transacties van één rekening vanaf [from], alle pagina's: ook wat nog in behandeling is, en wat
+     * de bank pas op de volgende werkdag boekt. Eén vraag voor alles samen, want de bank telt elke vraag.
+     */
+    open fun transactions(uid: String, from: LocalDate, today: LocalDate): List<JsonNode> {
         UUID.fromString(uid)
+        return try { pages(uid, "date_from=$from") } catch (e: BankUnavailableException) {
+            // Wil een bank dit niet zo, dan in elk geval de geboekte betalingen tot en met vandaag.
+            if (e.status !in setOf(400, 422)) throw e
+            pages(uid, "date_from=$from&date_to=$today&transaction_status=BOOK")
+        }
+    }
+
+    private fun pages(uid: String, filter: String): List<JsonNode> {
         val rows = mutableListOf<JsonNode>()
         val seen = mutableSetOf<String>()
         var continuation = ""
         val deadline = System.nanoTime() + Duration.ofMinutes(5).toNanos()
         do {
             check(System.nanoTime() < deadline) { "Ophalen bij de bank duurt te lang" }
-            val query = "date_from=$from&date_to=$to&transaction_status=BOOK" +
+            val query = filter +
                 if (continuation.isBlank()) "" else "&continuation_key=" + URLEncoder.encode(continuation, Charsets.UTF_8)
             val page = request("/accounts/$uid/transactions?$query")
             rows.addAll(page.path("transactions").toList())

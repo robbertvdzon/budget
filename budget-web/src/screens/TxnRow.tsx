@@ -13,6 +13,7 @@ export function TxnRow({ s, t, showCategory = true }: { s: State; t: Txn; showCa
         <span className="row-title">{t.name}</span>
         <span className="row-sub">
           {day(t.date)}
+          {t.pending && <> · <span className="pending">in behandeling</span></>}
           {t.detail && ` · ${t.detail}`}
           {t.gift > 0 && ` · 🎁 ${euro(t.gift)} gift`}
         </span>

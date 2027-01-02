@@ -146,6 +146,7 @@ export function CategoryPayments({ s, category, month, merchant, onFilter }: {
                   <span className="pay-date">{day(t.date)}</span>
                   <span className="pay-text">
                     <span className="row-title">{t.name}</span>
+                    {t.pending && <span className="row-sub pending">in behandeling</span>}
                     {t.detail && <span className="row-sub">{t.detail}</span>}
                   </span>
                   <span className={`txn-value${t.cents > 0 ? ' is-in' : ''}`}>{amount(t.cents)}</span>

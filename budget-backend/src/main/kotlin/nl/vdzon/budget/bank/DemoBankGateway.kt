@@ -132,7 +132,9 @@ class DemoBankGateway(private val today: () -> LocalDate = { LocalDate.now() }) 
         }
         val wanted = rows.filter { from == null || !it.date.isBefore(from) }.sortedWith(compareBy<BankTxnRow> { it.date }.thenBy { it.id })
         val now = Instant.now()
-        return BankSnapshot(listOf(prive, samen, spaar).map { it.copy(balanceAt = now) }, listOf(prive.iban, samen.iban, spaar.iban), now, wanted)
+        return BankSnapshot(listOf(prive, samen, spaar).map { it.copy(balanceAt = now) }, listOf(prive.iban, samen.iban, spaar.iban), now,
+            // De laatste pinbetaling is in de voorbeeldgegevens nog in behandeling.
+            wanted.indexOfLast { it.description.startsWith("BEA") }.let { last -> wanted.mapIndexed { i, r -> if (i == last) r.copy(pending = true) else r } })
     }
 
     private fun sha(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

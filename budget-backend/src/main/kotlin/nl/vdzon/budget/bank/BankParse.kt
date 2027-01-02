@@ -66,6 +66,37 @@ fun parseBooking(accountId: String, json: JsonNode, occurrences: MutableMap<Stri
     return ParsedBooking(id, accountId, date, amount, counterparty.ifBlank { bankCardMerchant(description) }, iban, description)
 }
 
+private val cardMoment = Regex("\\b(\\d{2})\\.(\\d{2})\\.(\\d{2})/\\d{2}[:.]\\d{2}\\b")
+private val onlineMoment = Regex("\\b(\\d{2})-(\\d{2})-(\\d{4})\\s+\\d{2}:\\d{2}\\b")
+
+private fun JsonNode.day(field: String): LocalDate? = path(field).asText("").takeIf { it.length >= 10 }
+    ?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+
+/**
+ * De dag waarop echt is betaald. De bank boekt een betaling van zaterdag pas op maandag, soms dus met een
+ * datum die nog moet komen. Staat de echte dag nergens, dan is het de boekdatum, maar nooit na [today].
+ */
+fun paidOn(json: JsonNode, booked: LocalDate, description: String, today: LocalDate): LocalDate {
+    val latest = minOf(booked, today)
+    fun date(m: MatchResult?) = m?.destructured?.let { (d, mo, y) ->
+        runCatching { LocalDate.of(y.toInt().let { if (it < 100) 2000 + it else it }, mo.toInt(), d.toInt()) }.getOrNull() }
+    return listOf(json.day("transaction_date"), date(cardMoment.find(description)), date(onlineMoment.find(description)))
+        .firstOrNull { it != null && it <= latest && it >= booked.minusDays(6) } ?: latest
+}
+
+/**
+ * Een betaling die nog in behandeling is. Zo'n betaling heeft vaak nog geen boekdatum of kenmerk; de id geldt
+ * alleen zolang ze in behandeling is. Zodra de bank haar boekt, komt ze onder haar eigen id terug.
+ */
+fun parsePending(accountId: String, json: JsonNode, occurrences: MutableMap<String, Int>, today: LocalDate): ParsedBooking {
+    val date = json.day("booking_date") ?: json.day("transaction_date") ?: json.day("value_date") ?: today
+    val dated = (json.deepCopy<JsonNode>() as com.fasterxml.jackson.databind.node.ObjectNode).put("booking_date", date.toString())
+    val b = parseBooking(accountId, dated, mutableMapOf())
+    val reference = json.path("entry_reference").asText("")
+    val print = reference.ifBlank { listOf(json.path("booking_date").asText(""), json.path("transaction_date").asText(""), b.amount.toPlainString(), b.counterparty, b.description).joinToString("\u0000") }
+    return b.copy(id = bankHash("$accountId:open:$print:${occurrences.merge(print, 1, Int::plus)}"))
+}
+
 /** Geboekt saldo heeft de voorkeur: dat sluit aan op de geboekte transacties die we tonen. */
 fun bankBalance(balances: JsonNode): Pair<BigDecimal, Instant>? {
     val order = listOf("CLBD", "ITBD", "XPCD", "CLAV", "ITAV")

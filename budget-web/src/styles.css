@@ -217,6 +217,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .badge-none { color: var(--text-3); font-weight: 700; border: 1.5px dashed var(--text-3); background: none; }
 .menu-icon { flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); display: inline-flex; align-items: center; justify-content: center; }
 .txn-value { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pending { font-style: italic; color: var(--warn-text); }
 .txn-cat.is-open { color: var(--warn-text); font-weight: 600; }
 .totals { justify-content: space-between; flex-wrap: wrap; font-size: 14px; color: var(--text-2); min-height: 48px; }
 .totals strong { color: var(--text); font-variant-numeric: tabular-nums; }
