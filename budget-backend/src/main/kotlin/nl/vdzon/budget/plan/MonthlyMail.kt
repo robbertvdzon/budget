@@ -86,11 +86,12 @@ object MonthlyMail {
             note("Stand aan het eind van de maand, als er niets wordt overgeboekt. In ${monthName(YearMonth.parse(f.months.first().month))} telt alleen wat nog moet komen.")
             if (f.months.take(6).any { it.invoicesEstimated }) note("* Nog geen factuur: het inkomen uit opdrachten is een schatting uit het budget.")
         }
-        section("De buffer") {
+        val lowestAt = f.lowestMonth?.let { "eind ${monthName(YearMonth.parse(it))} ${it.take(4)}" } ?: "nu"
+        section("Het laagste punt") {
             table(listOf("", ""), listOf(
-                listOf("Nu direct beschikbaar", euro(f.pay + f.reserve)), listOf("Nodig voor het komende jaar", euro(f.needed)),
-                listOf("<strong>${if (f.free.signum() < 0) "Tekort" else "Over boven de buffer"}</strong>", "<strong style=\"${if (f.free.signum() < 0) BAD else GOOD}\">${euro(f.free.abs())}</strong>")))
-            note("Het laagste punt is ${monthName(YearMonth.parse(f.lowestMonth))} ${f.lowestMonth.take(4)} met ${euro(f.lowest)}. Daarin houden we altijd ${euro(f.minimum)} achter de hand.")
+                listOf("Laagste stand op de betaalrekeningen ($lowestAt)", euro(f.lowest)), listOf("Jullie minimum", euro(f.minimum)),
+                listOf("<strong>${if (f.free.signum() < 0) "Tekort" else "Te missen"}</strong>", "<strong style=\"${if (f.free.signum() < 0) BAD else GOOD}\">${euro(f.free.abs())}</strong>")))
+            note("Dit gaat over het komende jaar en alle betaalrekeningen samen." + if (f.reserve.signum() > 0) " Het spaargeld (${euro(f.reserve)}) telt hier niet in mee." else "")
         }
         if (f.invoices.isNotEmpty()) section("Openstaande facturen") {
             table(listOf("", "Verwacht", "Bedrag"), f.invoices.take(10).map {
@@ -116,7 +117,7 @@ object MonthlyMail {
             appendLine("\nBinnengekomen: ${euro(r.income)} (budget ${euro(r.incomeBudget)})\nUitgegeven: ${euro(r.expenses)} (budget ${euro(r.expensesBudget)})")
             if (worst.isNotEmpty()) { appendLine("\nOVER HET BUDGET"); worst.forEach { appendLine("- ${it.name}: ${euro(it.actual)} van ${euro(it.budget)}") } }
             appendLine("\nEIND VAN DE MAAND OP DE BETAALREKENING"); f.months.take(6).forEach { appendLine("- ${monthName(YearMonth.parse(it.month))}: ${euro(it.pay)}, met spaargeld ${euro(it.total)}") }
-            appendLine("\nBuffer: ${euro(f.pay + f.reserve)} beschikbaar, ${euro(f.needed)} nodig.")
+            appendLine("\nLaagste stand komend jaar ($lowestAt): ${euro(f.lowest)}. Minimum: ${euro(f.minimum)}.")
             f.warnings.forEach { appendLine("Let op: $it") }
             appendLine("\n${d.appUrl}/#/meer/vooruitblik")
         }

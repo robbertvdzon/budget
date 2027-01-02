@@ -14,10 +14,8 @@ import java.time.YearMonth
 data class PlanSettings(
     /** Met welk budget de vooruitblik rekent; 0 = het actieve budget. */
     val budgetId: Long = 0,
-    /** Wat er altijd als reserve moet overblijven. */
-    val reserve: BigDecimal = BigDecimal(10_000),
-    /** Wat er minstens op de betaalrekeningen samen moet staan. */
-    val minPay: BigDecimal = BigDecimal(2_500),
+    /** Wat er op het laagste punt van het komende jaar nog op de betaalrekeningen samen moet staan. */
+    val minimum: BigDecimal = BigDecimal(15_000),
     /** Van welke administratie de facturen komen, en voor welke post ze in de plaats komen; leeg/0 = niet gebruiken. */
     val invoiceOwner: String = "", val invoicePostId: Long = 0,
 )
@@ -33,10 +31,10 @@ data class ForecastMonth(val month: String, val income: BigDecimal, val expenses
 data class Tip(val level: String, val title: String, val text: String)
 
 data class Forecast(val budget: String, val months: List<ForecastMonth>, val pay: BigDecimal, val reserve: BigDecimal, val minimum: BigDecimal,
-    /** De laagste stand samen in de komende twaalf maanden. */
-    val lowest: BigDecimal, val lowestMonth: String,
-    /** Wat er nu nodig is om nooit onder [minimum] te komen, en wat er nu boven zit (negatief = tekort). */
-    val needed: BigDecimal, val free: BigDecimal, val tips: List<Tip>, val invoices: List<ExpectedInvoice>, val warnings: List<String>)
+    /** De laagste stand op de betaalrekeningen in de komende twaalf maanden; zonder maand is dat de stand van nu. */
+    val lowest: BigDecimal, val lowestMonth: String?,
+    /** Wat er op het laagste punt boven [minimum] zit (negatief = tekort). */
+    val free: BigDecimal, val tips: List<Tip>, val invoices: List<ExpectedInvoice>, val warnings: List<String>)
 
 data class ReportRow(val name: String, val icon: String, val income: Boolean, val budget: BigDecimal, val actual: BigDecimal)
 data class MonthReport(val month: YearMonth, val budget: String, val rows: List<ReportRow>, val incomeBudget: BigDecimal, val income: BigDecimal,
@@ -115,47 +113,44 @@ object Planner {
             cumulative += net
             ForecastMonth(month.toString(), income, expenses, extra, fromInvoices, invoicePost != null && !useSent, net, pay + cumulative, pay + saved + cumulative)
         }
-        val liquid = pay + saved
-        val lowest = months.minBy { it.total }
-        val dip = (liquid - lowest.total).max(ZERO)
-        val needed = settings.reserve + dip
-        return Forecast(books.budgetFor(now.year, settings.budgetId)?.name.orEmpty(), months, pay, saved, settings.reserve, lowest.total, lowest.month,
-            needed, liquid - needed, tips(settings, places, months, pay, liquid - needed, today), invoices.orEmpty(), warnings)
+        val low = months.minBy { it.pay }.takeIf { it.pay < pay }
+        val lowest = low?.pay ?: pay
+        val free = lowest - settings.minimum
+        return Forecast(books.budgetFor(now.year, settings.budgetId)?.name.orEmpty(), months, pay, saved, settings.minimum, lowest, low?.month,
+            free, tips(settings, places, months, pay, free, today), invoices.orEmpty(), warnings)
     }
 
     private fun tips(settings: PlanSettings, places: List<Place>, months: List<ForecastMonth>, pay: BigDecimal, free: BigDecimal, today: LocalDate): List<Tip> {
         val tips = mutableListOf<Tip>()
         val reserves = places.filter { it.kind == PlaceKind.RESERVE }
-        val soon = months.take(3)
-        val low = soon.minOf { it.pay }
-        if (low < settings.minPay) {
-            val first = soon.first { it.pay < settings.minPay }
-            val short = (settings.minPay - low).divide(hundred, 0, RoundingMode.UP) * hundred
+        if (free.signum() < 0) {
+            val first = months.firstOrNull { it.pay < settings.minimum }
+            val short = (-free).divide(hundred, 0, RoundingMode.UP) * hundred
             // Haal het weg waar het de minste rente kost.
             val from = reserves.filter { it.amount >= short }.minByOrNull { it.rateFor(it.amount, today) ?: ZERO }
             val saved = reserves.map { it.amount }.total()
-            tips += Tip("WARN", "Boek ${euro(short)} naar de betaalrekening",
-                "Anders staat daar eind ${monthName(YearMonth.parse(first.month))} nog maar ${euro(first.pay)}. " + when {
+            tips += Tip(if (months.take(3).contains(first) || pay < settings.minimum) "WARN" else "INFO", "Er moet ${euro(short)} bij op de betaalrekeningen",
+                (if (first != null) "Eind ${monthName(YearMonth.parse(first.month))} zakt de stand onder jullie minimum van ${euro(settings.minimum)}. "
+                else "De stand is nu lager dan jullie minimum van ${euro(settings.minimum)}. ") + when {
                     from != null -> "Het kan van ${from.name}."
                     saved >= short -> "Het kan uit jullie spaargeld samen; op één plek staat niet genoeg."
-                    else -> "Let op: in de spaarbuffer staat maar ${euro(saved)}."
+                    else -> "Let op: aan spaargeld is er maar ${euro(saved)}."
                 })
         } else {
-            val spare = (minOf(low, pay) - settings.minPay).divide(hundred, 0, RoundingMode.DOWN) * hundred
+            val spare = free.divide(hundred, 0, RoundingMode.DOWN) * hundred
             if (spare >= BigDecimal(1000)) {
                 val best = reserves.mapNotNull { p -> p.rateFor(p.amount, today)?.let { p to it } }.filter { it.second.signum() > 0 }.maxByOrNull { it.second }
-                tips += Tip("INFO", "Er staat ${euro(spare)} te veel op de betaalrekeningen",
-                    if (best == null) "Dat heb je de komende drie maanden daar niet nodig. Op een spaarrekening levert het rente op."
+                val why = "Ook op het laagste punt blijft er dan nog ${euro(settings.minimum)} over. "
+                tips += Tip("INFO", "Je kunt ${euro(spare)} missen van de betaalrekeningen",
+                    why + if (best == null) "Op een spaarrekening levert het rente op."
                     else {
                         val (place, rate) = best
                         val move = place.room(today)?.min(spare) ?: spare
-                        "Dat heb je de komende drie maanden daar niet nodig. Op ${place.name} krijg je nu ${percent(rate)}" +
+                        "Op ${place.name} krijg je nu ${percent(rate)}" +
                             (if (move < spare) " over de eerste ${euro(move)} die je erbij zet." else ": ongeveer ${euro(move * rate / hundred)} per jaar.")
                     })
             }
         }
-        if (free.signum() < 0) tips += Tip("WARN", "De buffer is ${euro(-free)} te klein",
-            "In het komende jaar zakt jullie geld samen onder de ${euro(settings.reserve)} die je achter de hand wilt houden.")
         places.filter { it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE }.forEach { p ->
             val until = p.rateUntil ?: return@forEach
             if (until < today && p.rateAfter == null) tips += Tip("WARN", "Nieuwe rente invullen voor ${p.name}", "De ingevulde rente gold tot ${day(until)}.")

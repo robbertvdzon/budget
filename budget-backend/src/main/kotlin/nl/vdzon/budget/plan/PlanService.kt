@@ -25,19 +25,18 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
 
     fun settings(): PlanSettings = repo.settings().let { s ->
         val default = PlanSettings()
-        PlanSettings(s["plan.budgetId"]?.toLongOrNull() ?: 0, s["plan.reserve"]?.toBigDecimalOrNull() ?: default.reserve,
-            s["plan.minPay"]?.toBigDecimalOrNull() ?: default.minPay, s["plan.invoiceOwner"].orEmpty(), s["plan.invoicePostId"]?.toLongOrNull() ?: 0)
+        PlanSettings(s["plan.budgetId"]?.toLongOrNull() ?: 0, s["plan.minimum"]?.toBigDecimalOrNull() ?: default.minimum,
+            s["plan.invoiceOwner"].orEmpty(), s["plan.invoicePostId"]?.toLongOrNull() ?: 0)
     }
 
     fun saveSettings(input: PlanSettings) {
         require(input.budgetId == 0L || repo.budgets().any { it.id == input.budgetId }) { "Dit budget bestaat niet meer" }
-        require(input.reserve.signum() >= 0 && input.minPay.signum() >= 0) { "Een bedrag kan niet negatief zijn" }
-        require(input.reserve < LIMIT && input.minPay < LIMIT) { "Dat bedrag is te groot" }
+        require(input.minimum.signum() >= 0) { "Een bedrag kan niet negatief zijn" }
+        require(input.minimum < LIMIT) { "Dat bedrag is te groot" }
         require(input.invoiceOwner.isBlank() || input.invoiceOwner in people()) { "Onbekende administratie" }
         require(input.invoicePostId == 0L || books().kindOf(input.invoicePostId) == Knowledge.INCOME) { "Kies een post bij de inkomsten" }
         repo.putSetting("plan.budgetId", input.budgetId.toString())
-        repo.putSetting("plan.reserve", money(input.reserve)!!.toPlainString())
-        repo.putSetting("plan.minPay", money(input.minPay)!!.toPlainString())
+        repo.putSetting("plan.minimum", money(input.minimum)!!.toPlainString())
         repo.putSetting("plan.invoiceOwner", input.invoiceOwner)
         repo.putSetting("plan.invoicePostId", input.invoicePostId.toString())
     }

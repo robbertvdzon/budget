@@ -69,8 +69,9 @@ class PlanApiTest {
         val data = get("/ledger")
         val income = data.path("categories").first { it.path("sys").asText() == "INKOMEN" }.path("id").asLong()
         val job = data.path("posts").first { it.path("categoryId").asLong() == income }.path("id").asLong()
-        val (status, plan) = post("/plan/settings", mapOf("reserve" to 10000, "minPay" to 2500, "invoiceOwner" to "ander@budget.local", "invoicePostId" to job))
+        val (status, plan) = post("/plan/settings", mapOf("minimum" to 12000, "invoiceOwner" to "ander@budget.local", "invoicePostId" to job))
         assertEquals(200, status)
+        assertEquals(12000.0, plan.path("forecast").path("minimum").asDouble(), 0.001)
         assertEquals(listOf("F-1"), plan.path("forecast").path("invoices").map { it.path("number").asText() })
         assertEquals(400, post("/plan/settings", mapOf("invoiceOwner" to "vreemd@example.com")).first)
     }

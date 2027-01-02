@@ -12,9 +12,9 @@ import java.time.YearMonth
 enum class PlaceKind {
     /** Hier gaan de betalingen vanaf en komt het inkomen binnen. */
     PAY,
-    /** Spaargeld dat je direct kunt gebruiken: de buffer. */
+    /** Spaargeld dat je direct kunt gebruiken; telt niet mee voor het minimum op de betaalrekeningen. */
     RESERVE,
-    /** Beleggingen: vermogen, maar geen buffer. */
+    /** Beleggingen: vermogen, maar niet direct te gebruiken. */
     INVEST,
     /** Pensioen: staat vast. */
     PENSION,

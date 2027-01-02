@@ -1209,3 +1209,31 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 
 /* Maandmail: het voorbeeld is de mail zelf, altijd op een lichte achtergrond. */
 .mail-preview { width: 100%; height: 75vh; min-height: 480px; border: 1px solid var(--line); border-radius: var(--radius); background: #f4f6f8; }
+
+/* ---- vooruitblik: stand als lijn, inkomsten en uitgaven als staven ---- */
+.bc { --bc-line: #257de0; --bc-in: #00b894; --bc-out: #f47230; padding: 14px 16px 10px; }
+@media (prefers-color-scheme: dark) { .bc { --bc-line: #338ced; --bc-in: #00a888; --bc-out: #e76624; } }
+.bc-now { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 10px; font-size: 14px; color: var(--text-2); }
+@media (max-width: 520px) { .bc-now { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 20px; } .bc-month { grid-column: 1 / -1; } }
+.bc-now b { color: var(--text); font-variant-numeric: tabular-nums; }
+.bc-month { flex-basis: 100%; font-weight: 700; color: var(--text); }
+.bc-month::first-letter { text-transform: uppercase; }
+.bc-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.bc-key.is-line { width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--bc-line); }
+.bc-key.is-min { width: 16px; height: 0; border-radius: 0; border-top: 2px dashed var(--text-2); vertical-align: middle; }
+.bc-key.is-in { background: var(--bc-in); }
+.bc-key.is-out { background: var(--bc-out); }
+.bc-svg { display: block; touch-action: pan-y; border-radius: 8px; }
+.bc-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bc-svg:focus:not(:focus-visible) { outline: none; }
+.bc-band { fill: var(--surface-2); }
+.bc-grid { stroke: var(--line); }
+.bc-zero { stroke: var(--text-3); }
+.bc-text { font-size: 12px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.bc-text.is-shown { fill: var(--text); font-weight: 700; }
+.bc-in { fill: var(--bc-in); }
+.bc-out { fill: var(--bc-out); }
+.bc-min { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.bc-line { fill: none; stroke: var(--bc-line); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.bc-dot { fill: var(--bc-line); stroke: var(--surface); stroke-width: 2; }
+.bc-table summary { cursor: pointer; font-weight: 650; color: var(--accent-strong); min-height: 32px; display: flex; align-items: center; }

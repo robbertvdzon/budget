@@ -3,6 +3,7 @@ import { api } from '../api'
 import { addMonths, euro, monthName, monthShort, parseEuro, parseSignedEuro, plainEuro, today } from '../format'
 import { showToast, type State } from '../store'
 import { Icon, PageHeader, Sheet } from '../ui'
+import { BalanceChart, moneyIn, moneyOut } from './BalanceChart'
 
 type Kind = 'PAY' | 'RESERVE' | 'INVEST' | 'PENSION' | 'OUT'
 interface Place {
@@ -10,11 +11,11 @@ interface Place {
   rate: number | null; rateLimit: number | null; rateUntil: string | null; rateAfter: number | null
 }
 interface Extra { id: number; name: string; amount: number; every: number; start: string; end: string; day: number }
-interface Settings { budgetId: number; reserve: number; minPay: number; invoiceOwner: string; invoicePostId: number }
+interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number }
 interface Month { month: string; income: number; expenses: number; extras: number; invoicesEstimated: boolean; pay: number; total: number }
 interface Plan {
   forecast: {
-    budget: string; months: Month[]; pay: number; reserve: number; minimum: number; lowest: number; lowestMonth: string; needed: number; free: number
+    budget: string; months: Month[]; pay: number; reserve: number; minimum: number; lowest: number; lowestMonth: string | null; free: number
     tips: { level: string; title: string; text: string }[]
     invoices: { number: string; customer: string; amount: number; overdue: boolean; expectedOn: string | null }[]
     warnings: string[]
@@ -26,14 +27,14 @@ interface Plan {
   invoiceLink: 'ON' | 'SAMPLE' | 'OFF'
 }
 
-const KINDS: Record<Kind, string> = { PAY: 'Betaalrekening', RESERVE: 'Spaargeld (buffer)', INVEST: 'Beleggingen', PENSION: 'Pensioen', OUT: 'Telt niet mee' }
+const KINDS: Record<Kind, string> = { PAY: 'Betaalrekening', RESERVE: 'Spaargeld', INVEST: 'Beleggingen', PENSION: 'Pensioen', OUT: 'Telt niet mee' }
 const EVERY: Record<number, string> = { 0: 'Eén keer', 1: 'Elke maand', 3: 'Elk kwartaal', 6: 'Elk halfjaar', 12: 'Elk jaar' }
 // De vooruitblik komt in euro's van de server; de rest van de app rekent in centen.
 const whole = (amount: number) => euro(amount * 100)
 const percentText = (rate: number) => `${rate.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 const text = (value: number | null) => (value === null ? '' : plainEuro(value))
 
-/** Hoe het geld er het komende jaar voor staat: de stand per maand, de buffer en wat er te doen is. */
+/** Hoe het geld er het komende jaar voor staat: de stand per maand, het laagste punt en wat er te doen is. */
 export function PlanPage({ s }: { s: State }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [error, setError] = useState('')
@@ -63,9 +64,9 @@ export function PlanPage({ s }: { s: State }) {
       <p className="muted">Het komende jaar volgens {f.budget || 'het budget'}, vanaf wat er nu op de rekeningen staat.</p>
 
       <div className="card list">
-        <div className="row"><span className="row-main"><span className="row-title wrap">Nu direct beschikbaar</span><span className="row-sub">Betaalrekeningen {whole(f.pay)} en spaargeld {whole(f.reserve)}</span></span><span className="txn-value">{whole(f.pay + f.reserve)}</span></div>
-        <div className="row"><span className="row-main"><span className="row-title wrap">Nodig als buffer</span><span className="row-sub full">Genoeg om ook op het laagste punt ({monthName(f.lowestMonth)}) nog {whole(f.minimum)} over te houden</span></span><span className="txn-value">{whole(f.needed)}</span></div>
-        <div className="row"><span className="row-main"><span className="row-title wrap">{f.free < 0 ? 'Tekort' : 'Over boven de buffer'}</span></span><strong className={`txn-value${f.free < 0 ? ' error' : ''}`}>{whole(Math.abs(f.free))}</strong></div>
+        <div className="row"><span className="row-main"><span className="row-title wrap">Nu op de betaalrekeningen</span>{f.reserve > 0 && <span className="row-sub full">Daarnaast {whole(f.reserve)} aan spaargeld</span>}</span><span className="txn-value">{whole(f.pay)}</span></div>
+        <div className="row"><span className="row-main"><span className="row-title wrap">Laagste punt komend jaar</span><span className="row-sub">{f.lowestMonth ? `Eind ${monthName(f.lowestMonth)}` : 'Dat is de stand van nu'}</span></span><span className="txn-value">{whole(f.lowest)}</span></div>
+        <div className="row"><span className="row-main"><span className="row-title wrap">{f.free < 0 ? 'Tekort' : 'Te missen'}</span><span className="row-sub full">Op het laagste punt moet er {whole(f.minimum)} staan</span></span><strong className={`txn-value${f.free < 0 ? ' error' : ''}`}>{whole(Math.abs(f.free))}</strong></div>
       </div>
 
       {f.tips.length > 0 && (
@@ -84,24 +85,28 @@ export function PlanPage({ s }: { s: State }) {
       {f.warnings.length > 0 && <div className="card stack">{f.warnings.map((w) => <p key={w} className="small">{w}</p>)}</div>}
 
       <h2 className="section-title">Stand aan het eind van de maand</h2>
-      <div className="card an-table-wrap">
+      <BalanceChart months={f.months} minimum={f.minimum} />
+      <details className="card stack bc-table">
+        <summary>Alle bedragen per maand</summary>
+        <div className="an-table-wrap">
         <table className="an-table">
-          <thead><tr><th>Maand</th><th>Erbij</th><th>Eraf</th><th>Betaalrek.</th><th>Samen</th></tr></thead>
+          <thead><tr><th>Maand</th><th>Erbij</th><th>Eraf</th><th>Stand</th>{f.reserve > 0 && <th>Met spaargeld</th>}</tr></thead>
           <tbody>
             {f.months.map((m) => (
               <tr key={m.month}>
                 <td style={{ whiteSpace: 'nowrap' }}>{monthShort(m.month)}{m.month.endsWith('-01') ? ` ’${m.month.slice(2, 4)}` : ''}{m.invoicesEstimated ? ' *' : ''}</td>
-                <td>{whole(m.income + Math.max(m.extras, 0))}</td>
-                <td>{whole(m.expenses - Math.min(m.extras, 0))}</td>
+                <td>{whole(moneyIn(m))}</td>
+                <td>{whole(moneyOut(m))}</td>
                 <td className={m.pay < 0 ? 'error' : ''}>{whole(m.pay)}</td>
-                <td>{whole(m.total)}</td>
+                {f.reserve > 0 && <td>{whole(m.total)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+        </div>
+      </details>
       <p className="muted small">
-        Als je niets overboekt. “Samen” is met het spaargeld erbij. Deze maand telt alleen wat nog moet komen.
+        De stand op alle betaalrekeningen samen, als je niets overboekt. Deze maand telt alleen wat nog moet komen.
         {f.months.some((m) => m.invoicesEstimated) && ' * Nog geen factuur: het inkomen uit opdrachten is een schatting uit het budget.'}
       </p>
 
@@ -202,7 +207,7 @@ function PlaceSheet({ place, onClose, save }: { place: Place | null; onClose: ()
       <label className="field">
         <span>Waar is het geld voor?</span>
         <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>
-        <span className="field-help">Alleen betaalrekeningen en spaargeld tellen mee voor de buffer.</span>
+        <span className="field-help">Alleen betaalrekeningen tellen mee voor het laagste punt.</span>
       </label>
       {withRate && (
         <>
@@ -261,12 +266,11 @@ function ExtraSheet({ extra, onClose, save }: { extra: Extra | null; onClose: ()
 
 function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClose: () => void; save: Save }) {
   const [budgetId, setBudgetId] = useState(plan.settings.budgetId)
-  const [reserve, setReserve] = useState(plainEuro(plan.settings.reserve))
-  const [minPay, setMinPay] = useState(plainEuro(plan.settings.minPay))
+  const [minimum, setMinimum] = useState(plainEuro(plan.settings.minimum))
   const [owner, setOwner] = useState(plan.settings.invoiceOwner)
   const [post, setPost] = useState(plan.settings.invoicePostId)
   const income = new Map(s.categories.filter((c) => c.kind === 'INCOME').map((c) => [c.id, c.name]))
-  const valid = parseEuro(reserve) !== null && parseEuro(minPay) !== null
+  const valid = parseEuro(minimum) !== null
   return (
     <Sheet title="Vooruitblik instellen" onClose={onClose}>
       <label className="field">
@@ -277,8 +281,7 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
         </select>
         <span className="field-help">Geldt ook voor de maandmail. Je actieve budget verandert er niet door.</span>
       </label>
-      <Money label="Altijd achter de hand houden" value={reserve} onChange={setReserve} />
-      <Money label="Minstens op de betaalrekeningen" value={minPay} onChange={setMinPay} help="Komt het eronder, dan zegt de app hoeveel je moet overboeken." />
+      <Money label="Minimaal op het laagste punt" value={minimum} onChange={setMinimum} help="Alle betaalrekeningen samen, in de maand van het komende jaar dat er het minst staat. Spaargeld telt niet mee." />
       <label className="field">
         <span>Facturen van</span>
         <select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">Geen facturen gebruiken</option>{plan.people.map((p) => <option key={p} value={p}>{p}</option>)}</select>
@@ -294,7 +297,7 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
           <span className="field-help">Zijn er nog geen facturen voor een maand, dan telt het bedrag uit het budget.</span>
         </label>
       )}
-      <Buttons valid={valid && (!owner || post !== 0)} onSave={() => save('/plan/settings', { budgetId, reserve: parseEuro(reserve), minPay: parseEuro(minPay), invoiceOwner: owner, invoicePostId: owner ? post : 0 })} />
+      <Buttons valid={valid && (!owner || post !== 0)} onSave={() => save('/plan/settings', { budgetId, minimum: parseEuro(minimum), invoiceOwner: owner, invoicePostId: owner ? post : 0 })} />
     </Sheet>
   )
 }

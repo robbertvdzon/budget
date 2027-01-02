@@ -46,10 +46,13 @@ class PlannerTest {
     }
 
     @Test
-    fun `de buffer is het diepste punt plus wat je achter de hand houdt en beleggingen tellen niet mee`() {
-        val f = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 5000), place(PlaceKind.RESERVE, 20000), place(PlaceKind.INVEST, 90000), place(PlaceKind.PENSION, 90000)), emptyList(), null, today)
+    fun `het laagste punt gaat over de betaalrekeningen samen en spaargeld en beleggingen tellen niet mee`() {
+        val f = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 15000), place(PlaceKind.PAY, 5000), place(PlaceKind.RESERVE, 20000), place(PlaceKind.INVEST, 90000)), emptyList(), null, today)
         // Elke maand 100 tekort en in februari 2000 extra: 3200 in een jaar.
-        same(21800, f.lowest); same(13200, f.needed); same(11800, f.free)
+        same(16800, f.lowest); assertEquals("2027-12", f.lowestMonth); same(15000, f.minimum); same(1800, f.free)
+        // Komt er alleen maar geld bij, dan is de stand van nu het laagste punt.
+        val up = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 14000)), listOf(Extra(1, "Erbij", BigDecimal(5000), 1, "2027-01", "", 20)), null, today)
+        same(14000, up.lowest); assertEquals(null, up.lowestMonth); same(-1000, up.free); assertEquals("WARN", up.tips.first().level)
     }
 
     @Test
@@ -75,12 +78,16 @@ class PlannerTest {
     @Test
     fun `tekort op de betaalrekening vraagt om een overboeking en te veel levert een spaartip op`() {
         val saving = place(PlaceKind.RESERVE, 19500, "Spaar", "4", 20000, LocalDate.of(2027, 2, 15), "2.75")
-        val low = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 3000), saving), emptyList(), null, today).tips
-        // Maart eindigt op 3000 - 2300 = 700; tot 2500 is dat 1800.
-        assertTrue(low.first().title.contains("1.800") && low.first().text.contains("Spaar")) { low.toString() }
+        val settings = PlanSettings(minimum = BigDecimal(2500))
+        val low = Planner.forecast(books(), settings, listOf(place(PlaceKind.PAY, 3000), saving), emptyList(), null, today).tips
+        // December eindigt op 3000 - 3200 = -200; tot 2500 is dat 2700. Februari zakt er al onder.
+        assertTrue(low.first().level == "WARN" && low.first().title.contains("2.700") && low.first().text.contains("Eind februari") && low.first().text.contains("Spaar")) { low.toString() }
         assertTrue(low.any { it.title.contains("verandert na 15 februari 2027") })
-        val high = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 10000), saving), emptyList(), null, today).tips
-        assertTrue(high.any { it.title.contains("5.200 te veel") && it.text.contains("eerste €\u00a0500") }) { high.toString() }
+        val high = Planner.forecast(books(), settings, listOf(place(PlaceKind.PAY, 10000), saving), emptyList(), null, today).tips
+        assertTrue(high.any { it.title.contains("4.300 missen") && it.text.contains("eerste €\u00a0500") }) { high.toString() }
+        // Pas later in het jaar te weinig: wel melden, nog geen haast.
+        val later = Planner.forecast(books(), settings, listOf(place(PlaceKind.PAY, 5000)), emptyList(), null, today).tips.first()
+        assertTrue(later.level == "INFO" && later.title.contains("700 bij")) { later.toString() }
     }
 
     @Test
