@@ -129,13 +129,16 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   schema" vergelijkt inkomsten en uitgaven sinds januari met het budget, dus verschuiven tussen rekeningen telt niet.
 - **Acties**: elk uur overdag kijkt de app of er iets moet gebeuren (te weinig op een rekening, een overboeking die
   stopt, een oude stand, een toestemming die verloopt). Elke actie geeft één mail en pushbericht, en na een week
-  opnieuw als hij er nog is. De maandmail zet de conclusie in het onderwerp en laat zelfgekozen uitgaven zien.
+  opnieuw als hij er nog is. Wat pas over meer dan een maand speelt,
+  staat alleen in de maandmail.
 - **Facturen** in de vooruitblik komen alleen-lezen uit de facturatie-app. Een openstaande factuur telt zonder
   btw mee rond de dag waarop die klant meestal betaalt; na zestig dagen te laat telt hij niet meer. Zonder
   factuur geldt het bedrag uit het budget, als schatting.
 - **Maandmail** (*Meer › Maandmail*): op de 3e van de maand, of uiterlijk de 10e als het eerder niet lukte, naar
   wie je kiest uit de mensen die mogen inloggen, op een mailadres naar keuze. Er staat een voorbeeld in beeld, en je stuurt er jezelf een
-  testmail mee. Versturen kan pas met `BUDGET_MAIL_*` in `secrets.env` (zie `secrets.example.env`).
+  testmail mee. Bovenaan staat of de maand beter of slechter ging dan het budget, hoe het jaarplan ervoor staat en of
+  er iets moet gebeuren. Daaronder het verwachte verloop van de vaste en de dagelijkse rekening voor vier maanden
+  (`plan/Outlook.kt`), als png in de mail (`plan/MailChart.kt`). Versturen kan pas met `BUDGET_MAIL_*` in `secrets.env` (zie `secrets.example.env`).
 
 ## Opbouw
 

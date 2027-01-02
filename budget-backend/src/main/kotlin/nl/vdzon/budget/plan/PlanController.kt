@@ -59,8 +59,8 @@ class PlanController(private val auth: AuthService, private val plan: PlanServic
         auth.requireIdentity(h); mail.saveAddress(input); return private(mail.status())
     }
     @GetMapping("/mail/preview")
-    fun preview(@RequestHeader("Authorization", required = false) h: String?, @RequestParam(required = false) month: String?): ResponseEntity<MailContent> {
-        auth.requireIdentity(h); return private(mail.content(month(month)))
+    fun preview(@RequestHeader("Authorization", required = false) h: String?, @RequestParam(required = false) month: String?): ResponseEntity<Map<String, String>> {
+        auth.requireIdentity(h); return private(mail.content(month(month)).let { mapOf("subject" to it.subject, "html" to it.standalone()) })
     }
 
     /** Een testmail gaat altijd naar wie hem aanvraagt. */

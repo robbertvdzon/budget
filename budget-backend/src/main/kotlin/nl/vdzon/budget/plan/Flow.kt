@@ -27,7 +27,9 @@ data class Schedule(
 data class Upcoming(val month: String, val name: String, val amount: BigDecimal)
 
 /** Iets wat iemand moet doen. Met [key] weet de app of hierover al een mail is verstuurd. */
-data class Action(val key: String, val title: String, val text: String)
+data class Action(val key: String, val title: String, val text: String,
+    /** Kan het niet wachten tot de maandmail? Alleen dan komt er tussendoor een melding. */
+    val soon: Boolean = true)
 
 data class Flow(val accounts: List<FlowAccount>, val actions: List<Action>)
 
@@ -44,8 +46,14 @@ object FlowPlanner {
     val TOLERANCE: BigDecimal = BigDecimal(500)
     private const val LOOK_AHEAD = 30L
     private fun Iterable<BigDecimal>.total() = fold(ZERO, BigDecimal::add)
-    private fun up(amount: BigDecimal) = amount.divide(hundred, 0, RoundingMode.UP) * hundred
-    private fun short(date: LocalDate) = "${date.dayOfMonth} ${monthName(YearMonth.from(date))}"
+    internal fun up(amount: BigDecimal) = amount.divide(hundred, 0, RoundingMode.UP) * hundred
+    internal fun short(date: LocalDate) = "${date.dayOfMonth} ${monthName(YearMonth.from(date))}"
+
+    /** Herkent overboekingen tussen eigen rekeningen; niet elke bank noemt het nummer van de andere kant. */
+    internal fun internal(books: Books): (Txn) -> Boolean {
+        val included = books.accounts.filter { it.included }.map { Classifier.squash(it.iban) }.filter { it.isNotEmpty() }.toSet()
+        return { t -> t.source == Classifier.INTERNAL || Classifier.squash(t.counterpartyIban) in included }
+    }
 
     fun flow(books: Books, settings: PlanSettings, places: List<Place>, today: LocalDate): Flow? {
         fun pay(id: String) = places.firstOrNull { id.isNotBlank() && it.accountId == id && it.kind == PlaceKind.PAY }
@@ -55,14 +63,13 @@ object FlowPlanner {
         val saved = reserves.map { it.amount }.total()
         val savings = reserves.maxByOrNull { it.amount }?.name ?: "de spaarrekening"
         val own = books.accounts.associate { it.id to Classifier.squash(it.iban) }
-        val included = books.accounts.filter { it.included }.mapNotNull { own[it.id] }.filter { it.isNotEmpty() }.toSet()
-        fun internal(t: Txn) = Classifier.squash(t.counterpartyIban) in included
+        val internal = internal(books)
         val actions = mutableListOf<Action>()
         val accounts = mutableListOf<FlowAccount>()
 
         // De vaste rekening.
         val onMain = books.transactions.filter { it.accountId == main.accountId }
-        val low = lowest(onMain, books.transactions, ::internal, main.amount, settings.mainMax, today)
+        val low = lowest(onMain, books.transactions, internal, main.amount, settings.mainMax, today)
         val sinceLastMove = onMain.filter { t -> t.amount.signum() < 0 && Classifier.squash(t.counterpartyIban) in reserves.mapNotNull { own[it.accountId] }.filter { it.isNotEmpty() } }
             .maxOfOrNull { it.booked }?.takeIf { it > today.minusDays(60) }
         // De stand aan het eind van elk van de afgelopen dagen: terugrekenen vanaf nu.
@@ -119,21 +126,7 @@ object FlowPlanner {
      * de vraag of er genoeg staat als het wegblijft.
      */
     internal fun lowest(rows: List<Txn>, all: List<Txn>, internal: (Txn) -> Boolean, balance: BigDecimal, max: BigDecimal, today: LocalDate): Pair<LocalDate, BigDecimal> {
-        fun like(a: Txn, b: Txn) = a.merchantKey == b.merchantKey && a.amount.signum() == b.amount.signum() &&
-            (a.amount - b.amount).abs() <= a.amount.abs() * BigDecimal("0.2")
-        fun near(t: Txn, on: LocalDate) = t.booked >= on.minusDays(6) && t.booked <= on.plusDays(6)
-        val recent = rows.filter { it.booked > today.minusMonths(1).minusDays(6) && !internal(it) }
-        // Waar je vaak komt (de supermarkt) is geen vaste betaling.
-        val often = recent.filter { it.booked <= today }.groupBy { it.merchantKey to it.amount.signum() }.filterValues { it.size > 8 }.keys
-        val seen = mutableSetOf<String>()
-        val expected = recent.sortedBy { it.booked }.mapNotNull { t ->
-            val next = t.booked.plusMonths(1)
-            if ((t.merchantKey to t.amount.signum()) in often || next > today.plusDays(LOOK_AHEAD)) return@mapNotNull null
-            if (all.none { like(t, it) && near(it, t.booked.minusMonths(1)) }) return@mapNotNull null
-            val arrived = rows.firstOrNull { it.id !in seen && like(t, it) && near(it, next) }
-            if (arrived != null) { seen += arrived.id; return@mapNotNull null }
-            if (next > today) next to t.amount else if (t.amount.signum() < 0) today.plusDays(1) to t.amount else null
-        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val expected = recurring(rows, all, internal, today).filter { it.second <= today.plusDays(LOOK_AHEAD) }.map { (t, on) -> on to t.amount }.sortedWith(compareBy({ it.first }, { it.second }))
         var running = balance
         var low = today to balance
         expected.forEach { (on, amount) ->
@@ -142,6 +135,25 @@ object FlowPlanner {
             if (max.signum() > 0 && running > max) running = max
         }
         return low
+    }
+
+    /** Wat elke maand terugkomt, met de eerstvolgende dag waarop het te verwachten is. */
+    internal fun recurring(rows: List<Txn>, all: List<Txn>, internal: (Txn) -> Boolean, today: LocalDate): List<Pair<Txn, LocalDate>> {
+        fun like(a: Txn, b: Txn) = a.merchantKey == b.merchantKey && a.amount.signum() == b.amount.signum() &&
+            (a.amount - b.amount).abs() <= a.amount.abs() * BigDecimal("0.2")
+        fun near(t: Txn, on: LocalDate) = t.booked >= on.minusDays(6) && t.booked <= on.plusDays(6)
+        val recent = rows.filter { it.booked > today.minusMonths(1).minusDays(6) && !internal(it) }
+        // Waar je vaak komt (de supermarkt) is geen vaste betaling.
+        val often = recent.filter { it.booked <= today }.groupBy { it.merchantKey to it.amount.signum() }.filterValues { it.size > 8 }.keys
+        val seen = mutableSetOf<String>()
+        return recent.sortedBy { it.booked }.mapNotNull { t ->
+            val next = t.booked.plusMonths(1)
+            if ((t.merchantKey to t.amount.signum()) in often) return@mapNotNull null
+            if (all.none { like(t, it) && near(it, t.booked.minusMonths(1)) }) return@mapNotNull null
+            val arrived = rows.firstOrNull { it.id !in seen && like(t, it) && near(it, next) }
+            if (arrived != null) { seen += arrived.id; return@mapNotNull null }
+            if (next > today) t to next else if (t.amount.signum() < 0) t to today.plusDays(1) else null
+        }
     }
 
     fun schedule(books: Books, settings: PlanSettings, months: List<ForecastMonth>, total: BigDecimal, today: LocalDate): Schedule? {

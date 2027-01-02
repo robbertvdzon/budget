@@ -5,6 +5,7 @@ import nl.vdzon.budget.config.AppSecrets
 import nl.vdzon.budget.ledger.Knowledge
 import nl.vdzon.budget.ledger.LedgerRepository
 import org.slf4j.LoggerFactory
+import org.springframework.core.io.ByteArrayResource
 import org.springframework.mail.MailException
 import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.mail.javamail.MimeMessageHelper
@@ -101,7 +102,8 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
     private fun deliver(to: String, mail: MailContent) {
         try {
             val message = sender.createMimeMessage()
-            MimeMessageHelper(message, true, "UTF-8").apply { setFrom(secrets.mailFrom, "Budget"); setTo(to); setSubject(mail.subject); setText(mail.text, mail.html) }
+            MimeMessageHelper(message, true, "UTF-8").apply { setFrom(secrets.mailFrom, "Budget"); setTo(to); setSubject(mail.subject); setText(mail.text, mail.html)
+                mail.images.forEach { (name, png) -> addInline(name, ByteArrayResource(png), "image/png") } }
             sender.send(message)
         } catch (e: MailException) {
             // De melding van de server kan het adres of de inlognaam bevatten; die hoort niet in beeld.
@@ -138,7 +140,7 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
     /** Elke actie één keer, en na een week opnieuw als hij er nog is. De telefoon en elk mailadres worden los bijgehouden. */
     @Synchronized
     fun sendUrgent(today: LocalDate = plan.today()) {
-        val actions = plan.forecast().actions
+        val actions = plan.forecast().actions.filter { it.soon }
         fun tell(channel: String, send: (List<Action>) -> Unit) {
             val key = "action.$channel"
             val sent = repo.setting(key).orEmpty().lines().filter { it.length > 11 }.associate { it.drop(11) to LocalDate.parse(it.take(10)) }

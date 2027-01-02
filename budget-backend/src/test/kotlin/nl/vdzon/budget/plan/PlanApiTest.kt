@@ -199,7 +199,7 @@ class PlanApiTest {
         val next = LocalDate.now().withDayOfMonth(1).plusMonths(1).toString().take(7)
         post("/plan/extras", mapOf("name" to "<img src=x>", "amount" to -600, "every" to 0, "start" to next))
         val html = get("/mail/preview").path("html").asText()
-        assertTrue(html.contains("&lt;img src=x&gt;") && !html.contains("<img"))
+        assertTrue(html.contains("&lt;img src=x&gt;") && !html.contains("<img src=x"))
     }
 
     companion object {

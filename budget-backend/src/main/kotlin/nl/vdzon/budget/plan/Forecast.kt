@@ -1,5 +1,6 @@
 package nl.vdzon.budget.plan
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import nl.vdzon.budget.ledger.Account
 import nl.vdzon.budget.ledger.Budget
 import nl.vdzon.budget.ledger.Category
@@ -48,7 +49,9 @@ data class Forecast(val budget: String, val months: List<ForecastMonth>, val pay
     /** Met een geldplan gaat wat niet nodig is naar het spaargeld; dan gaan [lowest] en [minimum] over beide samen. */
     val flow: Flow? = null, val schedule: Schedule? = null, val status: PlanStatus = PlanStatus.UNKNOWN,
     /** Wat er nu moet gebeuren, ook zonder geldplan. */
-    val actions: List<Action> = emptyList(), val upcoming: List<Upcoming> = emptyList())
+    val actions: List<Action> = emptyList(), val upcoming: List<Upcoming> = emptyList(),
+    /** Het verloop van de rekeningen per dag, voor de maandmail. */
+    @get:JsonIgnore val outlook: List<AccountOutlook> = emptyList())
 
 data class ReportRow(val name: String, val icon: String, val income: Boolean, val budget: BigDecimal, val actual: BigDecimal)
 data class MonthReport(val month: YearMonth, val budget: String, val rows: List<ReportRow>, val incomeBudget: BigDecimal, val income: BigDecimal,
@@ -139,7 +142,10 @@ object Planner {
 
         // Een stand van dagen geleden of een verlopen toestemming: dan klopt "op schema" misschien niet.
         val old = places.filter { it.accountId != null && (it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE) && (it.balanceOn == null || it.balanceOn < today.minusDays(3)) }
-        val actions = flow?.actions.orEmpty() + tips.filter { it.level == "WARN" }.map { Action("tip:${it.title.filterNot(Char::isDigit)}", it.title, it.text) } +
+        val outlook = if (flow == null) emptyList() else OutlookPlanner.outlook(books, settings, places, extras, months, today)
+        // Is er op een rekening nu al iets te doen, dan eerst dat.
+        val ahead = outlook.mapNotNull { o -> o.action?.takeIf { a -> flow!!.actions.none { it.key.substringBefore('-') == a.key.substringBefore('-') } } }
+        val actions = flow?.actions.orEmpty() + ahead + tips.filter { it.level == "WARN" }.map { Action("tip:${it.title.filterNot(Char::isDigit)}", it.title, it.text) } +
             (if (flow != null) shortage(settings, months, start, now) else emptyList()) +
             expiring.filter { it.second <= today.plusDays(14) }.map { (bank, until) -> Action("consent:$bank", "Geef $bank opnieuw toestemming",
                 (if (until < today) "De toestemming is verlopen; er komen geen nieuwe betalingen binnen." else "De toestemming loopt tot ${day(until)}.") + " Dat doe je in de app bij Rekeningen.") } +
@@ -152,7 +158,7 @@ object Planner {
             else -> PlanStatus.ON_TRACK
         }
         return Forecast(books.budgetFor(now.year, settings.budgetId)?.name.orEmpty(), months, pay, saved, settings.minimum, lowest, low?.month,
-            free, tips, invoices.orEmpty(), warnings, flow, schedule, status, actions, FlowPlanner.upcoming(books, settings, extras, months, today))
+            free, tips, invoices.orEmpty(), warnings, flow, schedule, status, actions, FlowPlanner.upcoming(books, settings, extras, months, today), outlook)
     }
 
     private fun names(list: List<String>) = if (list.size < 3) list.joinToString(" en ") else "${list.size} rekeningen"

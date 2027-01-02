@@ -25,7 +25,7 @@ class FlowTest {
         Txn("t${count++}", 1, account, date, BigDecimal(amount), who, iban, "", who, who, "", "", null, post, "RULE", null)
     private fun books(rows: List<Txn> = emptyList()) = Books(accounts, categories, posts, listOf(budget), rows)
     private fun place(id: String, kind: PlaceKind, amount: Int, on: LocalDate = today) = Place(0, id, id.replaceFirstChar(Char::uppercase), kind, BigDecimal(amount), on, null, null, null, null, null)
-    private fun places(main: Int = 5000, saved: Int = 30000, daily: Int = 2100) = listOf(place("vast", PlaceKind.PAY, main), place("spaar", PlaceKind.RESERVE, saved), place("dag", PlaceKind.PAY, daily))
+    private fun places(main: Int = 7000, saved: Int = 28000, daily: Int = 2100) = listOf(place("vast", PlaceKind.PAY, main), place("spaar", PlaceKind.RESERVE, saved), place("dag", PlaceKind.PAY, daily))
     private val settings = PlanSettings(minimum = BigDecimal(15000), mainAccount = "vast", dailyAccount = "dag")
     private fun same(expected: Int, actual: BigDecimal) = assertEquals(0, BigDecimal(expected).compareTo(actual)) { "verwacht $expected, was $actual" }
     private fun run(rows: List<Txn> = onPlan(), places: List<Place> = places(), day: LocalDate = today, expiring: List<Pair<String, LocalDate>> = emptyList()) =
@@ -108,7 +108,7 @@ class FlowTest {
         assertEquals("stale", run(places = old).actions.single().key)
         assertEquals("consent:Bank", run(expiring = listOf("Bank" to today.plusDays(10))).actions.single().key)
         assertTrue(run(expiring = listOf("Bank" to today.plusDays(20))).actions.isEmpty())
-        val short = run(places = places(saved = 9000)).actions.single()
+        val short = run(places = places(saved = 7000)).actions.single()
         // Nu 16.100, en in mei zakt het door het dak onder de 15.000.
         assertTrue(short.key == "minimum" && short.text.contains("Eind mei")) { short.toString() }
     }
@@ -127,10 +127,47 @@ class FlowTest {
         val report = Planner.report(books(onPlan(900)), settings, java.time.YearMonth.of(2027, 2))
         val rows = listOf(WatchedRow("Kleding", "", BigDecimal(250), BigDecimal(310), BigDecimal(500), BigDecimal(430)))
         val mail = MonthlyMail.render(MailData(report, f, today, today, "https://app", rows))
-        assertEquals("Achter op schema: €\u00a0900 · februari", mail.subject)
+        assertEquals("Februari slechter dan budget, achter op schema, niets te doen", mail.subject)
         assertTrue(mail.html.contains("Kleding") && mail.html.contains("+€\u00a060") && mail.html.contains("Sinds januari €\u00a070 minder dan budget")) { mail.html }
-        assertTrue(mail.html.contains("Verder het meest boven het budget: Wonen"))
+        assertTrue(mail.html.contains("€\u00a0900 meer uitgegeven dan begroot") && mail.html.contains("€\u00a0900 achter op het plan") && mail.html.contains("Op beide rekeningen blijft"))
+        assertTrue(!mail.html.contains("De hele maand") && !mail.html.contains("Onze rekeningen"))
+        // De grafieken zitten in de mail zelf; het voorbeeld in de app heeft ze in de pagina.
+        assertEquals(setOf("verloop-main", "verloop-daily"), mail.images.keys)
+        mail.images.forEach { (name, png) -> assertTrue(mail.html.contains("cid:$name")); assertEquals(1120, javax.imageio.ImageIO.read(png.inputStream()).width) }
+        System.getenv("MAIL_SAMPLE")?.let { java.io.File(it).writeText(mail.standalone()) }
+        assertTrue(!mail.standalone().contains("cid:") && mail.text.contains("laagste stand"))
         val urgent = MonthlyMail.urgent(run(places = places(daily = 840)).actions, "https://app")
         assertTrue(urgent.subject.startsWith("Actie: Maak")) { urgent.subject }
+    }
+
+    @Test
+    fun `de dagelijkse rekening waarschuwt op tijd als er meer uitgaat dan erbij komt`() {
+        val spend = (1L..40L).map { txn("dag", -136, today.minusDays(it), "Winkel $it") } + (0L..39L).map { txn("dag", 125, today.minusDays(it), "Wij", "IBAN spaar") }
+        val f = run(onPlan() + spend, places(daily = 1850))
+        val o = f.outlook.last()
+        same(1839, o.points[1].balance); assertEquals(today.plusMonths(4), o.points.last().date)
+        val action = f.actions.single()
+        // 1850 min 11 per dag: op dag 78 onder de 1000, na vier maanden 508; afgerond op honderd is dat 500 erbij.
+        assertEquals("daily-ahead", action.key); assertTrue(!action.soon)
+        assertTrue(action.title.contains("€\u00a0500 over van Spaar naar Dag") && action.text.contains("vóór 27 mei") && action.text.contains("€\u00a0136 per dag")) { action.toString() }
+        assertTrue(run(onPlan() + spend, places(daily = 3000)).actions.isEmpty())
+        // Onder de grens van nu: één actie, niet twee over dezelfde rekening.
+        assertEquals("daily-low", run(onPlan() + spend, places(daily = 900)).actions.single().key)
+    }
+
+    @Test
+    fun `de vaste rekening volgt het budget, blijft onder het maximum en zakt bij een grote uitgave`() {
+        val main = run(onPlan() + txn("vast", -3100, LocalDate.of(2027, 3, 2), "Huis", "", 21)).outlook.first()
+        // De huur gaat op de 2e, het loon komt op de 25e en boven het maximum gaat eraf.
+        fun on(month: Int, day: Int) = main.points.first { it.date == LocalDate.of(2027, month, day) }.balance
+        same(7000, on(3, 25)); same(3900, on(4, 2)); same(6900, on(4, 25))
+        // Het dak in mei zit alleen in het budget en komt rond de 20e.
+        same(3800, on(5, 2)); same(1800, on(5, 20)); assertTrue(main.action == null)
+        // Met minder erop is er in mei te weinig; dat kan wachten tot de maandmail.
+        val short = run(places = places(main = 5000)).actions.single()
+        assertTrue(short.key == "main-ahead" && !short.soon && short.title.contains("rond 17 mei")) { short.toString() }
+        // Wat er nu te veel op staat, zou de grafiek onleesbaar maken.
+        val full = run(places = places(main = 40000)).outlook.first()
+        assertTrue(full.points.all { it.balance <= BigDecimal(7000) } && full.note.contains("Nu staat er €\u00a040.000")) { full.note }
     }
 }
