@@ -142,7 +142,7 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
             "invoiceLink" to if (invoices.configured) "ON" else if (invoices.sample) "SAMPLE" else "OFF")
     }
 
-    fun report(month: YearMonth, books: Books = books()): MonthReport = Planner.report(books, settings(), month)
+    fun report(month: YearMonth, books: Books = books()): MonthReport = Planner.report(books, settings(), month, today())
     /** Banken waarvan de toestemming binnen drie weken verloopt of al verlopen is. */
     fun expiring(): List<Pair<String, LocalDate>> = plan.consents().filter { it.second <= today().plusDays(21) }.map { (bank, until) -> (Bank.of(bank)?.label ?: bank) to until }
     fun lastBooked(): LocalDate? = repo.latestBooked()

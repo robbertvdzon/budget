@@ -13,6 +13,8 @@
   --accent-soft: #e4effc;
   --on-accent: #ffffff;
   /* Budgetmeter: de vulling draagt de ernst, de baan is een lichte stap van dezelfde kleur. */
+  --meter-good: #2fa84f;
+  --meter-track: #e2e6ec;
   --meter-ok: #257de0;
   --meter-ok-track: #d6e7fb;
   --meter-warn: #e79a00;
@@ -47,6 +49,8 @@
     --accent-strong: #7bb8f8;
     --accent-soft: #1b3350;
     --on-accent: #0b1622;
+    --meter-good: #35b85a;
+    --meter-track: #343a44;
     --meter-ok: #338ced;
     --meter-ok-track: #1d3a5c;
     --meter-warn: #fbb315;
@@ -243,13 +247,16 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .state-warn { color: var(--warn-text); }
 .state-over { color: var(--over-text); }
 
-.meter { position: relative; height: 8px; border-radius: 4px; background: var(--meter-ok-track); }
-.meter-fill { height: 100%; border-radius: 4px; background: var(--meter-ok); min-width: 0; transition: width 0.25s; }
-.meter-warn { background: var(--meter-warn-track); }
-.meter-warn .meter-fill { background: var(--meter-warn); }
-.meter-over { background: var(--meter-over-track); }
-.meter-over .meter-fill { background: var(--meter-over); }
-.meter-marker { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); box-shadow: 0 0 0 1.5px var(--surface); }
+.meter { position: relative; height: 8px; border-radius: 4px; background: var(--meter-track); }
+.meter-good, .meter-over { position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; transition: width 0.25s; }
+.meter-good { background: var(--meter-good); }
+.meter-good.is-cut { border-radius: 4px 0 0 4px; }
+.meter-over { background: var(--meter-over); }
+.meter-marker { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 1px; background: var(--text); box-shadow: 0 0 0 1.5px var(--surface); }
+.legend-box.is-good { background: var(--meter-good); }
+.legend-box.is-over { background: var(--meter-over); }
+.legend-mark { width: 3px; height: 14px; border-radius: 1px; background: var(--text); }
+p.chart-legends { margin: 0 4px 8px; }
 
 /* ---------------------------------------------------------------- nakijken */
 .progress-card { display: flex; flex-direction: column; gap: 8px; }

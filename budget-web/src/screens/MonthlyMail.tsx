@@ -85,7 +85,7 @@ export function MailPage({ s }: { s: State }) {
       </div>
 
       <details className="card stack bc-table">
-        <summary>Uitgaven die in de mail staan ({status.settings.watch.length})</summary>
+        <summary>Uitgaven bovenaan in de mail ({status.settings.watch.length})</summary>
         <div>
           {s.categories.filter((c) => c.kind === 'EXPENSE').map((c) => (
             <label key={c.id} className="row switch-row">
@@ -102,8 +102,10 @@ export function MailPage({ s }: { s: State }) {
         <label className="field">
           <span>Maand</span>
           <select value={month} onChange={(e) => setMonth(e.target.value)}>
-            {Array.from({ length: 12 }, (_, i) => addMonths(status.month, -i)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+            <option value={addMonths(status.month, 1)}>Deze maand tot nu toe ({monthName(addMonths(status.month, 1), false)})</option>
+            {Array.from({ length: 12 }, (_, i) => addMonths(status.month, -i)).map((m, i) => <option key={m} value={m}>{i === 0 ? `Vorige maand (${monthName(m)})` : monthName(m)}</option>)}
           </select>
+          <span className="field-help">De echte maandmail gaat altijd over de vorige maand. Deze maand wordt vergeleken met hoe ver jullie vandaag horen te zijn.</span>
         </label>
         <div className="button-row button-row-left">
           <button className="button button-primary" disabled={working || !status.configured} onClick={() => run(async () => {

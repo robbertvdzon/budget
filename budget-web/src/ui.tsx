@@ -179,42 +179,50 @@ export function PageHeader({ title, backTo, wrap, children }: {
   )
 }
 
-/**
- * Budgetmeter. De vulling draagt de ernst (gewoon, bijna op, overschreden); het streepje is
- * vandaag, zodat je ziet of je voor- of achterloopt op de maand.
- */
-export function Meter({ spent, budget, warnAt, marker }: { spent: number; budget: number; warnAt: number; marker?: number }) {
-  const ratio = budget > 0 ? spent / budget : 0
-  const level = ratio >= 1 ? 'over' : warnAt > 0 && ratio * 100 >= warnAt ? 'warn' : 'ok'
+/** Een stand ten opzichte van het budget, in centen. [expected] is hoe ver je nu mag zijn; na de maand het hele budget. */
+export interface Pace { spent: number; budget: number; expected: number; fixed?: boolean; running: boolean }
+
+/** Hoeveel het te veel is. Bij vaste lasten is een paar euro verschil afronding. */
+const tooMuch = ({ spent, expected, fixed }: Pace) => (spent - expected > (fixed ? expected * 0.01 + 100 : 50) ? spent - expected : 0)
+
+/** De balk: groen tot waar je mag zijn, een zwarte streep waar je bent, en rood wat te veel is. */
+export function Meter(p: Pace) {
+  const scale = Math.max(p.budget, p.spent, 1)
+  const at = (cents: number) => `${(Math.max(0, Math.min(scale, cents)) / scale) * 100}%`
+  const green = Math.min(p.expected, p.budget)
+  const over = tooMuch(p) > 0
   return (
-    <div className={`meter meter-${level}`} role="img" aria-label={`${euro(spent)} van ${euro(budget)} gebruikt`}>
-      <div className="meter-fill" style={{ width: `${Math.max(0, Math.min(1, ratio)) * 100}%` }} />
-      {marker !== undefined && <div className="meter-marker" style={{ left: `${Math.min(1, marker) * 100}%` }} title="Vandaag" />}
+    <div className="meter" role="img" aria-label={`${euro(p.spent)} van ${euro(p.budget)}${p.running ? `, tot vandaag ${euro(p.expected)}` : ''}`}>
+      {over && <div className="meter-over" style={{ width: at(p.spent) }} />}
+      <div className={`meter-good${over ? ' is-cut' : ''}`} style={{ width: at(green) }} />
+      <div className="meter-marker" style={{ left: at(p.spent) }} />
     </div>
   )
 }
 
-export function budgetLevel(spent: number, budget: number, warnAt: number): 'ok' | 'warn' | 'over' {
-  if (spent >= budget) return 'over'
-  return warnAt > 0 && spent * 100 >= budget * warnAt ? 'warn' : 'ok'
+export function MeterLegend({ running }: { running: boolean }) {
+  return (
+    <p className="chart-legends muted">
+      <span className="chart-legend"><span className="legend-box is-good" /> {running ? 'zo ver mag je zijn' : 'budget'}</span>
+      <span className="chart-legend"><span className="legend-mark" /> {running ? 'hier staan jullie' : 'hier kwamen jullie uit'}</span>
+      <span className="chart-legend"><span className="legend-box is-over" /> te veel</span>
+    </p>
+  )
 }
 
-/**
- * De stand van een budget in woorden. Met [fixed] gaat het om vaste lasten, in de lopende maand
- * ('now') of een eerdere ('past'): daar is "bijna op" geen nieuws, alleen eroverheen gaan.
- */
-export function budgetState(spent: number, budget: number, warnAt: number, fixed?: 'now' | 'past'): { level: 'ok' | 'warn' | 'over'; icon?: 'warn' | 'check'; text: string } {
-  const left = budget - spent
-  if (fixed) {
-    // Een paar euro verschil is afronding, geen overschrijding.
-    if (spent > budget * 1.01 + 100) return { level: 'over', icon: 'warn', text: `${euro(-left)} meer dan begroot` }
-    if (left <= Math.max(100, budget * 0.01)) return { level: 'ok', icon: 'check', text: 'afgeschreven' }
-    return { level: 'ok', text: fixed === 'now' ? `nog ${euro(left)} te gaan` : `${euro(left)} minder dan begroot` }
+/** De stand in woorden; dezelfde woorden als in de maandmail (`plan/MonthlyMail.kt`). */
+export function budgetState(p: Pace): { level: 'ok' | 'over'; icon?: 'warn' | 'check'; text: string } {
+  const over = tooMuch(p)
+  if (over > 0) return { level: 'over', icon: 'warn', text: `${euro(over)} te veel` }
+  if (p.fixed && p.running) {
+    const left = p.budget - p.spent
+    return left < 100 + p.budget * 0.01 ? { level: 'ok', icon: 'check', text: 'afgeschreven' } : { level: 'ok', text: `nog ${euro(left)} te gaan` }
   }
-  const level = budgetLevel(spent, budget, warnAt)
-  if (level === 'over') return { level, icon: 'warn', text: `${euro(-left)} te veel` }
-  return { level, icon: level === 'warn' ? 'warn' : undefined, text: `nog ${euro(left)}` }
+  const room = p.expected - p.spent
+  if (Math.abs(room) < 100) return { level: 'ok', text: p.running ? 'op schema' : 'op budget' }
+  return { level: 'ok', text: `${euro(Math.max(0, room))} ${p.running ? 'ruimte' : 'over'}` }
 }
+export const paceDetail = (p: Pace) => `${euro(p.spent)} van ${euro(p.budget)}` + (!p.running ? '' : p.fixed ? ` · normaal nu ${euro(p.expected)} afgeschreven` : ` · tot vandaag ${euro(p.expected)}`)
 
 // ---------------------------------------------------------------- venster (onderaan op de telefoon, midden op een groot scherm)
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { averages, categoryBudget, deriveRules, describeRule, explain, extrasDue, fullMonths, holdings, isCard, isFixed, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, span, squash, tokens, type Budget, type Category, type Post, type Rule, type State, type Txn } from './store'
+import { averages, categoryBudget, deriveRules, describeRule, expectedBy, explain, extrasDue, fullMonths, holdings, isCard, isFixed, monthBudget, plan, planMove, planned, review, ruleMatches, siblingCategory, span, squash, tokens, type Budget, type Category, type Post, type Rule, type State, type Txn } from './store'
 
 let next = 1
 const txn = (detail: string, cents: number, key = 'BELASTINGDIENST'): Txn => ({
@@ -262,6 +262,20 @@ describe('posten in het budget', () => {
   it('noemt een categorie vast als de terugkerende posten minstens zo groot zijn als Overig', () => {
     // Wonen: 736 per maand en 570 per kwartaal tegenover 360 overig. Vervoer: 100 per maand tegenover 600.
     expect([housing, transport, holiday].map((c) => isFixed(s, c))).toEqual([true, false, true])
+  })
+
+  it('weet hoe ver je halverwege de maand hoort te zijn', () => {
+    const pay = (postId: number, cat: number, date: string, cents: number): Txn => ({ ...txn('', cents), date, ym: date.slice(0, 7), post: postId, cat })
+    const own: State = { ...state([housing, transport, holiday], posts, [main]), accounts: [{ id: 'a', iban: '', name: 'R', label: '', included: true, balance: null, balanceAt: null }],
+      txns: [pay(12, 1, '2027-02-03', -73600), pay(13, 1, '2026-11-20', -57000)] }
+    // Vervoer is wisselend: 2 van 31 dagen van 600.
+    expect(expectedBy(own, transport, '2027-03', '2027-03-02')).toBe(Math.round((60000 * 2) / 31))
+    expect([expectedBy(own, transport, '2027-02', '2027-03-02'), expectedBy(own, transport, '2027-03', '2027-03-31')]).toEqual([60000, 60000])
+    // Wonen is vast: 736 gaat op de 3e af; Overig is nog nooit betaald en telt vanaf de 15e.
+    expect(['02', '03', '15'].map((d) => expectedBy(own, housing, '2027-03', `2027-03-${d}`))).toEqual([0, 73600, 109600])
+    // Een dag eerder afgeschreven is niet te veel.
+    const early: State = { ...own, rev: ++rev, txns: [...own.txns, pay(12, 1, '2027-03-02', -73600)] }
+    expect(expectedBy(early, housing, '2027-03', '2027-03-02')).toBe(73600)
   })
 
   it('noemt wat in een maand meer vraagt dan gewoonlijk', () => {

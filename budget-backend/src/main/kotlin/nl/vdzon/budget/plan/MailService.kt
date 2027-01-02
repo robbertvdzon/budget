@@ -84,11 +84,11 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         val report = plan.report(month, books)
         val ids = settings().watch.orEmpty()
         // Over het jaar zegt het pas iets na januari, en met een budget dat voor dit jaar gemaakt is.
-        val year = if (month.monthValue == 1 || !report.sameYear) null else (1..month.monthValue).map { plan.report(YearMonth.of(month.year, it), books).rows }
+        val year = if (month.monthValue == 1 || !report.sameYear || month == YearMonth.from(plan.today())) null else (1..month.monthValue).map { plan.report(YearMonth.of(month.year, it), books).rows }
         val watched = ids.mapNotNull { id -> books.categories.firstOrNull { it.id == id } }.map { c ->
             val row = report.rows.firstOrNull { it.name == c.name && !it.income }
             val rows = year?.map { list -> list.firstOrNull { it.name == c.name && !it.income } }
-            WatchedRow(c.name, c.icon, row?.budget ?: BigDecimal.ZERO, row?.actual ?: BigDecimal.ZERO, rows?.sumOf { it?.budget ?: BigDecimal.ZERO }, rows?.sumOf { it?.actual ?: BigDecimal.ZERO })
+            WatchedRow(row ?: ReportRow(c.name, c.icon, false, BigDecimal.ZERO, BigDecimal.ZERO), rows?.sumOf { it?.budget ?: BigDecimal.ZERO }, rows?.sumOf { it?.actual ?: BigDecimal.ZERO })
         }
         return MonthlyMail.render(MailData(report, plan.forecast(books), plan.lastBooked(), plan.today(), secrets.appUrl, watched, test))
     }

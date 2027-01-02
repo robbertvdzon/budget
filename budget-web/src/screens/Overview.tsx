@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { extrasDue, setCountGifts, isFixed, markNotificationsRead, monthBudget, months, period, review, useStore, type Category, type State } from '../store'
+import { useState, type ReactNode } from 'react'
+import { expectedBy, extrasDue, setCountGifts, isFixed, markNotificationsRead, monthBudget, months, period, review, useStore, type Category, type State } from '../store'
 import { addMonths, ago, daysInMonth, euro, monthName, plural, today } from '../format'
-import { budgetState, CategoryBadge, go, Icon, Meter, Sheet } from '../ui'
+import { budgetState, CategoryBadge, go, Icon, Meter, MeterLegend, paceDetail, Sheet, type Pace } from '../ui'
 
 export function Overview({ month }: { month: string }) {
   const s = useStore()
@@ -9,20 +9,15 @@ export function Overview({ month }: { month: string }) {
   const current = today().slice(0, 7)
   const isCurrent = month === current
   const data = period(s, month)
-  const year = period(s, month.slice(0, 4), month)
   const available = months(s)
   const oldest = available.at(-1) ?? current
   const progress = review(s)
-  const marker = isCurrent ? Number(today().slice(8, 10)) / daysInMonth(month) : undefined
 
   const expense = s.categories.filter((c) => c.kind === 'EXPENSE')
   // Het budget van deze maand: het maandbedrag plus de posten die in deze maand vallen.
   const budgetOf = (c: Category) => monthBudget(s, c, month)
-  // Een budget is er per maand; jaarbudgetten per categorie bestaan niet meer.
-  const yearBudgetOf = (_c: Category) => 0
   const monthly = expense.filter((c) => budgetOf(c) > 0)
-  const yearly = expense.filter((c) => yearBudgetOf(c) > 0)
-  const loose = expense.filter((c) => budgetOf(c) === 0 && yearBudgetOf(c) === 0 && (data.byCat.get(c.id)?.net ?? 0) !== 0)
+  const loose = expense.filter((c) => budgetOf(c) === 0 && (data.byCat.get(c.id)?.net ?? 0) !== 0)
     .sort((a, b) => (data.byCat.get(b.id)?.net ?? 0) - (data.byCat.get(a.id)?.net ?? 0))
   const income = s.categories.filter((c) => c.kind === 'INCOME' && data.byCat.get(c.id))
 
@@ -39,12 +34,13 @@ export function Overview({ month }: { month: string }) {
   const split = fixed.length > 0 && variable.length > 0
   const heroBudget = split ? totalBudget - fixedBudget : totalBudget
   const heroSpent = split ? spentBudgeted - fixedSpent : spentBudgeted
+  const expected = (c: Category) => expectedBy(s, c, month)
+  const pace = (c: Category): Pace => ({ spent: net(c), budget: budgetOf(c), expected: expected(c), fixed: isFixed(s, c), running: isCurrent })
   // Posten die niet elke maand komen, maken deze maand duurder dan een gewone.
   const extras = monthly.flatMap((c) => extrasDue(s, c.id, month))
   const extraTotal = extras.reduce((total, item) => total + item.cents, 0)
   const spentLoose = loose.reduce((sum, c) => sum + net(c), 0) + data.unknownOut.net
-  const spentYearlyThisMonth = yearly.reduce((sum, c) => sum + net(c), 0)
-  const totalOut = spentBudgeted + spentLoose + spentYearlyThisMonth
+  const totalOut = spentBudgeted + spentLoose
   // Staan giften aan, dan zitten ze al in de inkomsten per categorie.
   const withGifts = s.countGifts
   const totalIn = income.reduce((sum, c) => sum - net(c), 0) - data.unknownIn.net
@@ -85,9 +81,9 @@ export function Overview({ month }: { month: string }) {
               {left >= 0 ? (isCurrent ? 'Nog te besteden deze maand' : 'Overgehouden') : 'Over het budget heen'}{split && ', buiten de vaste lasten'}
             </div>
             <div className={`hero-number${left < 0 ? ' is-over' : ''}`}>{euro(Math.abs(left))}</div>
-            <Meter spent={heroSpent} budget={heroBudget} warnAt={s.settings.warnAt} marker={marker} />
+            <Meter spent={heroSpent} budget={heroBudget} expected={sum(split ? variable : monthly, expected)} running={isCurrent} />
             <div className="hero-foot">
-              <span>{euro(heroSpent)} van {euro(heroBudget)} uitgegeven</span>
+              <span>{euro(heroSpent)} van {euro(heroBudget)} uitgegeven{isCurrent && `, tot vandaag mag ${euro(sum(split ? variable : monthly, expected))}`}</span>
               {isCurrent && <span>dag {Number(today().slice(8, 10))} van {daysInMonth(month)}</span>}
             </div>
             {split && (
@@ -144,9 +140,10 @@ export function Overview({ month }: { month: string }) {
       {variable.length > 0 && (
         <section>
           <h2 className="section-title">{fixed.length > 0 ? 'Wisselende uitgaven' : 'Budgetten'}</h2>
+          <MeterLegend running={isCurrent} />
           <div className="card list">
             {variable.map((c) => (
-              <BudgetRow key={c.id} s={s} category={c} spent={net(c)} budget={budgetOf(c)} marker={marker} href={link(c)}
+              <BudgetRow key={c.id} category={c} pace={pace(c)} href={link(c)}
                 extra={extrasDue(s, c.id, month).map((item) => item.name).join(', ')} />
             ))}
           </div>
@@ -158,20 +155,8 @@ export function Overview({ month }: { month: string }) {
           <h2 className="section-title">Vaste lasten</h2>
           <div className="card list">
             {fixed.map((c) => (
-              <BudgetRow key={c.id} s={s} category={c} spent={net(c)} budget={budgetOf(c)} href={link(c)} fixed={isCurrent ? 'now' : 'past'}
+              <BudgetRow key={c.id} category={c} pace={pace(c)} href={link(c)}
                 extra={extrasDue(s, c.id, month).map((item) => item.name).join(', ')} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {yearly.length > 0 && (
-        <section>
-          <h2 className="section-title">Jaarbudgetten {month.slice(0, 4)}</h2>
-          <div className="card list">
-            {yearly.map((c) => (
-              <BudgetRow key={c.id} s={s} category={c} spent={year.byCat.get(c.id)?.net ?? 0} budget={yearBudgetOf(c)} href={link(c)}
-                marker={isCurrent ? (Number(month.slice(5, 7)) - 1 + (marker ?? 1)) / 12 : undefined} />
             ))}
           </div>
         </section>
@@ -198,6 +183,16 @@ export function Overview({ month }: { month: string }) {
                 <span className="txn-value">{euro(data.unknownOut.net)}</span>
               </a>
             )}
+          </div>
+        </section>
+      )}
+
+      {monthly.length > 0 && (
+        <section>
+          <h2 className="section-title">Totaal</h2>
+          <div className="card list">
+            <PaceRow icon={<span className="badge" style={{ width: 36, height: 36, fontSize: 18 }} aria-hidden="true">🧮</span>} name="Alles samen"
+              pace={{ spent: totalOut, budget: totalBudget, expected: sum(monthly, expected), running: isCurrent }} />
           </div>
         </section>
       )}
@@ -261,28 +256,29 @@ export function Overview({ month }: { month: string }) {
   )
 }
 
-function BudgetRow({ s, category, spent, budget, marker, href, extra, fixed }: {
-  s: State; category: Category; spent: number; budget: number; marker?: number; href: string; extra?: string
-  /** Een categorie met vaste lasten: daar is "bijna op" geen nieuws, alleen eroverheen gaan. */
-  fixed?: 'now' | 'past'
-}) {
-  const state = budgetState(spent, budget, s.settings.warnAt, fixed)
-  return (
-    <a className="row row-button budget-row" href={href}>
-      <CategoryBadge category={category} />
+function BudgetRow({ category, pace, href, extra }: { category: Category; pace: Pace; href: string; extra?: string }) {
+  return <PaceRow icon={<CategoryBadge category={category} />} name={category.name} pace={pace} href={href} extra={extra} />
+}
+
+function PaceRow({ icon, name, pace, href, extra }: { icon: ReactNode; name: string; pace: Pace; href?: string; extra?: string }) {
+  const state = budgetState(pace)
+  const body = (
+    <>
+      {icon}
       <span className="row-main">
         <span className="budget-top">
-          <span className="row-title">{category.name}</span>
+          <span className="row-title">{name}</span>
           <span className={`budget-state state-${state.level}`}>
             {state.icon && <Icon name={state.icon} size={14} />}
             {state.text}
           </span>
         </span>
-        <Meter spent={spent} budget={budget} warnAt={fixed ? 0 : s.settings.warnAt} marker={fixed ? undefined : marker} />
-        <span className="row-sub">{euro(spent)} van {euro(budget)}{fixed ? ' afgeschreven' : ''}{extra && ` · deze maand met ${extra}`}</span>
+        <Meter {...pace} />
+        <span className="row-sub">{paceDetail(pace)}{extra && ` · deze maand met ${extra}`}</span>
       </span>
-    </a>
+    </>
   )
+  return href ? <a className="row row-button budget-row" href={href}>{body}</a> : <div className="row budget-row">{body}</div>
 }
 
 /** Een melding over een budget opent de categorie op de maand van de melding; oudere meldingen hebben die maand nog niet in hun adres. */

@@ -14,7 +14,7 @@ data class MailData(val report: MonthReport, val forecast: Forecast, val lastBoo
     /** De categorieën waar jullie zelf de meeste invloed op hebben, met wat er sinds januari bij hoort. */
     val watched: List<WatchedRow>, val test: Boolean = false)
 /** [yearBudget] en [year] zijn leeg als er over het jaar nog niets te zeggen valt. */
-data class WatchedRow(val name: String, val icon: String, val budget: BigDecimal, val actual: BigDecimal, val yearBudget: BigDecimal?, val year: BigDecimal?)
+data class WatchedRow(val row: ReportRow, val yearBudget: BigDecimal?, val year: BigDecimal?)
 
 /**
  * De mails: één keer per maand hoe het ging, en tussendoor alleen als er iets moet gebeuren. De conclusie staat al in
@@ -25,6 +25,9 @@ object MonthlyMail {
     private const val MUTED = "color:#5b6471;"
     private const val GOOD = "color:#08771a;"
     private const val BAD = "color:#b42a2b;"
+    private const val GREEN = "#2fa84f"
+    private const val RED = "#dc3c3d"
+    private const val TRACK = "#e2e6ec"
     private fun esc(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     private class Page(title: String, test: Boolean) {
@@ -74,6 +77,27 @@ object MonthlyMail {
             }
             html.append("</table>")
         }
+        fun legend(running: Boolean) {
+            fun box(color: String) = "<span style=\"color:$color;\">&#9632;</span>"
+            html.append("<p style=\"margin:0 0 4px;font-size:13px;$MUTED\">${box(GREEN)} ${if (running) "zo ver mag je zijn" else "budget"} &nbsp; <strong style=\"color:#171a1f;\">|</strong> hier ${if (running) "staan" else "kwamen"} jullie${if (running) "" else " uit"} &nbsp; ${box(RED)} te veel</p>")
+        }
+        /** Een balk van tabelcellen: mailprogramma's kunnen niets over elkaar heen leggen. */
+        fun bar(r: ReportRow, running: Boolean, extra: String = "") {
+            val over = over(r).signum() > 0
+            val scale = r.budget.max(r.actual).max(BigDecimal.ONE)
+            fun at(v: BigDecimal) = (v.max(BigDecimal.ZERO).min(scale).toDouble() / scale.toDouble() * 99)
+            val here = at(r.actual); val green = at(r.expected.min(r.budget))
+            fun part(from: Double, to: Double, color: String) = if (to - from < 0.05) "" else
+                "<td width=\"${"%.1f".format(java.util.Locale.ROOT, to - from)}%\" style=\"padding:4px 0;font-size:0;line-height:0;\"><div style=\"height:8px;background:$color;font-size:0;line-height:8px;\">&nbsp;</div></td>"
+            val mark = "<td width=\"3\" style=\"width:3px;height:16px;padding:0;background:#171a1f;font-size:0;line-height:0;\">&nbsp;</td>"
+            // Een klein verschil bij vaste lasten is geen overschrijding en krijgt dus geen rood.
+            val cells = if (here > green) part(0.0, green, GREEN) + part(green, here, if (over) RED else GREEN) + mark + part(here, 99.0, TRACK)
+                else part(0.0, here, GREEN) + mark + part(here, green, GREEN) + part(green, 99.0, TRACK)
+            html.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:10px 0 0;\"><tr><td style=\"padding:0 8px 2px 0;font-size:15px;\"><strong>${esc("${r.icon} ${r.name}".trim())}</strong></td>" +
+                "<td align=\"right\" style=\"padding:0 0 2px;font-size:14px;white-space:nowrap;${if (over) BAD else GOOD}\">${esc(state(r, running))}</td></tr></table>" +
+                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;table-layout:fixed;\"><tr>$cells</tr></table>" +
+                "<p style=\"margin:2px 0 0;font-size:13px;line-height:1.4;$MUTED\">${esc(detail(r, running))}${if (extra.isEmpty()) "" else "<br>${esc(extra)}"}</p>")
+        }
         fun close(appUrl: String, foot: String): String {
             html.append("<p style=\"margin:24px 0 0;\"><a href=\"${esc(appUrl)}/#/meer/vooruitblik\" style=\"display:inline-block;padding:12px 18px;background:#1f6fd0;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:bold;\">Bekijk in de app</a></p>")
             note(foot)
@@ -90,8 +114,10 @@ object MonthlyMail {
     fun render(d: MailData): MailContent {
         val r = d.report
         val f = d.forecast
-        val name = "${monthName(r.month)}${if (r.month.year == d.today.year) "" else " ${r.month.year}"}"
-        val blocks = listOf(monthBlock(r), yearBlock(f, d.today), actionBlock(f))
+        val name = "${monthName(r.month)}${if (r.month.year == d.today.year) "" else " ${r.month.year}"}${if (r.month == YearMonth.from(d.today)) " tot nu toe" else ""}"
+        // De lopende maand wordt vergeleken met hoe ver je nu hoort te zijn, niet met het hele budget.
+        val running = r.month == YearMonth.from(d.today)
+        val blocks = listOf(monthBlock(r, running), yearBlock(f, d.today), actionBlock(f))
         val subject = if (f.actions.isNotEmpty()) "Actie: ${f.actions.first().title.replaceFirstChar(Char::lowercase)}" + (if (f.actions.size > 1) " (en nog ${f.actions.size - 1})" else "") + " · $name"
             else "${name.replaceFirstChar(Char::uppercase)} ${blocks[0].title.replaceFirstChar(Char::lowercase).replace("het ", "")}, " +
                 (if (blocks[1].tone == Tone.GOOD) "" else "${blocks[1].title.replaceFirstChar(Char::lowercase)}, ") + "niets te doen"
@@ -105,18 +131,28 @@ object MonthlyMail {
         missing?.let(page::note)
 
         if (d.watched.isNotEmpty()) {
-            page.heading("Waar jullie zelf op kunnen sturen")
-            page.table(listOf("In $name", "Uitgegeven", "Budget", "Verschil"), d.watched.map { w ->
-                val over = w.actual - w.budget
-                val year = if (w.year == null || w.yearBudget == null) "" else (w.year - w.yearBudget).let { "<br><span style=\"font-size:13px;$MUTED\">Sinds januari ${if (it.abs() < BigDecimal.ONE) "precies op budget" else "${euro(it.abs())} ${sign(it)} dan budget"}</span>" }
-                listOf("${esc("${w.icon} ${w.name}".trim())}$year", euro(w.actual), euro(w.budget), "<span style=\"${if (over.signum() > 0) BAD else GOOD}\">${signed(over)}</span>")
-            } + listOf(d.watched.sumOf { it.actual }.let { actual -> d.watched.sumOf { it.budget }.let { budget ->
-                listOf("<strong>Samen</strong>", "<strong>${euro(actual)}</strong>", "<strong>${euro(budget)}</strong>", "<strong style=\"${if (actual > budget) BAD else GOOD}\">${signed(actual - budget)}</strong>") } }))
+            page.heading("Waar jullie zelf op kunnen sturen in $name")
+            page.legend(running)
+            d.watched.forEach { w ->
+                val year = if (w.year == null || w.yearBudget == null) "" else (w.year - w.yearBudget).let { "Sinds januari ${if (it.abs() < BigDecimal.ONE) "precies op budget" else "${euro(it.abs())} ${sign(it)} dan budget"}" }
+                page.bar(w.row, running, year)
+            }
         }
         val soon = f.upcoming.filter { YearMonth.parse(it.month) <= YearMonth.from(d.today).plusMonths(3) }.take(4)
         if (soon.isNotEmpty()) {
             page.heading("Komt eraan")
             page.table(listOf("", ""), soon.map { listOf(esc("${monthName(YearMonth.parse(it.month)).replaceFirstChar(Char::uppercase)}: ${it.name}"), signed(it.amount)) })
+        }
+        val spent = r.rows.filter { !it.income }
+        // Wat nog niet is ingedeeld hoort bij geen categorie, maar is wel uitgegeven.
+        val total = ReportRow("Alles samen", "", false, r.expensesBudget, r.expenses, spent.map { it.expected }.fold(BigDecimal.ZERO, BigDecimal::add))
+        if (spent.isNotEmpty()) {
+            page.heading("Alle categorieën")
+            if (d.watched.isEmpty()) page.legend(running)
+            spent.forEach { page.bar(it, running) }
+            if (r.openAmount.signum() > 0) page.bar(ReportRow("Nog niet ingedeeld", "", false, BigDecimal.ZERO, r.openAmount), running)
+            page.heading("Totaal")
+            page.bar(total, running)
         }
         val extra = notes(d)
         extra.forEach(page::note)
@@ -128,7 +164,8 @@ object MonthlyMail {
             f.actions.forEach { appendLine("- ${it.title}. ${it.text}") }
             if (charts.isNotEmpty()) { appendLine("\nVERLOOP"); charts.forEach { appendLine("- ${MailChart.describe(it)}. ${it.note}") } }
             missing?.let(::appendLine)
-            if (d.watched.isNotEmpty()) { appendLine("\nWAAR JULLIE ZELF OP KUNNEN STUREN ($name)"); d.watched.forEach { appendLine("- ${it.name}: ${euro(it.actual)} van ${euro(it.budget)}") } }
+            if (d.watched.isNotEmpty()) { appendLine("\nWAAR JULLIE ZELF OP KUNNEN STUREN ($name)"); d.watched.forEach { appendLine("- ${plainBar(it.row, running)}") } }
+            if (spent.isNotEmpty()) { appendLine("\nALLE CATEGORIEËN"); spent.forEach { appendLine("- ${plainBar(it, running)}") }; appendLine(plainBar(total, running)) }
             if (soon.isNotEmpty()) { appendLine("\nKOMT ERAAN"); soon.forEach { appendLine("- ${monthName(YearMonth.parse(it.month))}: ${it.name} ${signed(it.amount)}") } }
             extra.forEach { appendLine("\n$it") }
             appendLine("\n${d.appUrl}/#/meer/vooruitblik")
@@ -136,16 +173,29 @@ object MonthlyMail {
         return MailContent((if (d.test) "[Test] " else "") + subject, html, plain, charts.associate { chartName(it) to MailChart.png(it) })
     }
 
-    private fun monthBlock(r: MonthReport): Block {
-        val label = monthName(r.month).replaceFirstChar(Char::uppercase)
-        val over = r.expenses - r.expensesBudget
+    private fun monthBlock(r: MonthReport, running: Boolean): Block {
+        val label = monthName(r.month).replaceFirstChar(Char::uppercase) + if (running) " tot nu toe" else ""
+        val over = r.expenses - r.rows.filter { !it.income }.map { it.expected }.fold(BigDecimal.ZERO, BigDecimal::add)
+        val than = if (running) "normaal tot vandaag" else "begroot"
         return when {
             r.expensesBudget.signum() == 0 -> Block(label, "Geen budget om mee te vergelijken", "Er is ${euro(r.expenses)} uitgegeven.", Tone.WATCH)
             over.abs() < BigDecimal(50) -> Block(label, "Volgens het budget", "Er is ${euro(r.expenses)} uitgegeven.", Tone.GOOD)
-            over.signum() < 0 -> Block(label, "Beter dan het budget", "${euro(-over)} minder uitgegeven dan begroot.", Tone.GOOD)
-            else -> Block(label, "Slechter dan het budget", "${euro(over)} meer uitgegeven dan begroot.", Tone.WATCH)
+            over.signum() < 0 -> Block(label, "Beter dan het budget", "${euro(-over)} minder uitgegeven dan $than.", Tone.GOOD)
+            else -> Block(label, "Slechter dan het budget", "${euro(over)} meer uitgegeven dan $than.", Tone.WATCH)
         }
     }
+
+    /** Bij vaste lasten is een paar euro verschil afronding. */
+    private fun over(r: ReportRow): BigDecimal = (r.actual - r.expected).let { if (it <= (if (r.fixed) r.expected * BigDecimal("0.01") + BigDecimal.ONE else BigDecimal("0.5"))) BigDecimal.ZERO else it }
+    private fun state(r: ReportRow, running: Boolean): String = when {
+        over(r).signum() > 0 -> "${euro(over(r))} te veel"
+        r.fixed && running -> (r.budget - r.actual).let { if (it < BigDecimal.ONE + r.budget * BigDecimal("0.01")) "afgeschreven" else "nog ${euro(it)} te gaan" }
+        (r.expected - r.actual).abs() < BigDecimal.ONE -> if (running) "op schema" else "op budget"
+        else -> "${euro((r.expected - r.actual).max(BigDecimal.ZERO))} ${if (running) "ruimte" else "over"}"
+    }
+    private fun detail(r: ReportRow, running: Boolean) = "${euro(r.actual)} van ${euro(r.budget)}" +
+        if (!running) "" else if (r.fixed) " · normaal nu ${euro(r.expected)} afgeschreven" else " · tot vandaag ${euro(r.expected)}"
+    private fun plainBar(r: ReportRow, running: Boolean) = "${r.name}: ${detail(r, running)} (${state(r, running)})"
 
     private fun yearBlock(f: Forecast, today: LocalDate): Block {
         val label = "Jaarplan ${today.year}"

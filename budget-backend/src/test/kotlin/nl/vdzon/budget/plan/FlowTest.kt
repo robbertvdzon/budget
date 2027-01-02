@@ -125,12 +125,12 @@ class FlowTest {
     fun `de mail zet de conclusie in het onderwerp en laat de gekozen uitgaven zien`() {
         val f = run(onPlan(900))
         val report = Planner.report(books(onPlan(900)), settings, java.time.YearMonth.of(2027, 2))
-        val rows = listOf(WatchedRow("Kleding", "", BigDecimal(250), BigDecimal(310), BigDecimal(500), BigDecimal(430)))
+        val rows = listOf(WatchedRow(ReportRow("Kleding", "", false, BigDecimal(250), BigDecimal(310)), BigDecimal(500), BigDecimal(430)))
         val mail = MonthlyMail.render(MailData(report, f, today, today, "https://app", rows))
         assertEquals("Februari slechter dan budget, achter op schema, niets te doen", mail.subject)
-        assertTrue(mail.html.contains("Kleding") && mail.html.contains("+€\u00a060") && mail.html.contains("Sinds januari €\u00a070 minder dan budget")) { mail.html }
+        assertTrue(mail.html.contains("Kleding") && mail.html.contains("€\u00a060 te veel") && mail.html.contains("€\u00a0310 van €\u00a0250") && mail.html.contains("Sinds januari €\u00a070 minder dan budget")) { mail.html }
         assertTrue(mail.html.contains("€\u00a0900 meer uitgegeven dan begroot") && mail.html.contains("€\u00a0900 achter op het plan") && mail.html.contains("Op beide rekeningen blijft"))
-        assertTrue(!mail.html.contains("De hele maand") && !mail.html.contains("Onze rekeningen"))
+        assertTrue(mail.html.contains("Alle categorieën") && mail.html.contains("Alles samen") && mail.html.contains("€\u00a04.000 van €\u00a03.100") && !mail.html.contains("Onze rekeningen"))
         // De grafieken zitten in de mail zelf; het voorbeeld in de app heeft ze in de pagina.
         assertEquals(setOf("verloop-main", "verloop-daily"), mail.images.keys)
         mail.images.forEach { (name, png) -> assertTrue(mail.html.contains("cid:$name")); assertEquals(1120, javax.imageio.ImageIO.read(png.inputStream()).width) }
@@ -138,6 +138,28 @@ class FlowTest {
         assertTrue(!mail.standalone().contains("cid:") && mail.text.contains("laagste stand"))
         val urgent = MonthlyMail.urgent(run(places = places(daily = 840)).actions, "https://app")
         assertTrue(urgent.subject.startsWith("Actie: Maak")) { urgent.subject }
+    }
+
+    @Test
+    fun `halverwege de maand telt wat er tot vandaag uitgegeven mag zijn`() {
+        val cats = categories + listOf(Category(3, "Eten", "", "", "EXPENSE", 3, ""), Category(4, "Reis", "", "", "EXPENSE", 4, ""))
+        val all = posts + listOf(Post(31, 3, "Overig", type = Post.OTHER), Post(41, 4, "Overig", type = Post.OTHER), Post(23, 2, "Nieuw"))
+        val plan = budget.copy(lines = budget.lines + listOf(flat(31, 620), once(41, 3, 2400), flat(23, 50)))
+        fun row(name: String, day: Int, vararg extra: Txn) = Planner.report(Books(accounts, cats, all, listOf(plan), onPlan() + extra), settings, java.time.YearMonth.of(2027, 3), LocalDate.of(2027, 3, day)).rows.first { it.name == name }
+        same(40, row("Eten", 2).expected); same(620, row("Eten", 31).expected)
+        // De huur ging vorige maand op de 2e af; een post zonder verleden telt vanaf de 15e.
+        same(0, row("Wonen", 1).expected); same(3100, row("Wonen", 2).expected); same(3150, row("Wonen", 15).expected); assertTrue(row("Wonen", 1).fixed)
+        // Een dag te vroeg afgeschreven is niet te veel.
+        same(3100, row("Wonen", 1, txn("vast", -3100, LocalDate.of(2027, 3, 1), "Huis", "", 21)).expected)
+        same(0, row("Reis", 14).expected); same(2400, row("Reis", 15).expected)
+        same(800, row("Reis", 10, txn("vast", -800, LocalDate.of(2027, 3, 9), "Hotel", "", 41)).expected)
+        val books = Books(accounts, cats, all, listOf(plan), onPlan() + listOf(txn("dag", -90, LocalDate.of(2027, 3, 2), "Winkel", "", 31), txn("vast", -3100, LocalDate.of(2027, 3, 2), "Huis", "", 21)))
+        val report = Planner.report(books, settings, java.time.YearMonth.of(2027, 3), LocalDate.of(2027, 3, 2))
+        val mail = MonthlyMail.render(MailData(report, run(day = LocalDate.of(2027, 3, 2)), today, LocalDate.of(2027, 3, 2), "https://app", listOf(WatchedRow(report.rows.first { it.name == "Eten" }, null, null))))
+        assertTrue(mail.subject.startsWith("Maart tot nu toe slechter dan budget") || mail.subject.startsWith("Actie")) { mail.subject }
+        assertTrue(mail.html.contains("€\u00a050 te veel") && mail.html.contains("€\u00a090 van €\u00a0620 · tot vandaag €\u00a040")) { mail.html }
+        assertTrue(mail.html.contains("€\u00a050 meer uitgegeven dan normaal tot vandaag") && mail.html.contains("normaal nu €\u00a03.100 afgeschreven"))
+        System.getenv("MAIL_SAMPLE")?.let { java.io.File("$it.nu.html").writeText(mail.standalone()) }
     }
 
     @Test

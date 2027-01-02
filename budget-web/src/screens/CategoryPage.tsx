@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  activeBudget, assign, categoryMap, extrasDue, holdings, isFixed, monthBudget as monthBudgetOf, months, period, planMove, postMap, postsOf, span, useStore,
+  activeBudget, assign, categoryMap, expectedBy, extrasDue, holdings, isFixed, monthBudget as monthBudgetOf, months, period, planMove, postMap, postsOf, span, useStore,
   type Category, type Holding, type Source, type State,
 } from '../store'
 import { pastOf, pastText, setLook, shownBudgets, spentIn, useLook, yearOf } from '../outlook'
-import { addMonths, amount, count, day, daysInMonth, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
-import { budgetState, CategoryBadge, CategoryPicker, Empty, GiftSwitch, go, Icon, Meter, PageHeader, showTxn, type Route } from '../ui'
+import { addMonths, amount, count, day, euro, monthName, monthShort, monthSpan, plural, today } from '../format'
+import { budgetState, CategoryBadge, CategoryPicker, Empty, GiftSwitch, go, Icon, Meter, paceDetail, PageHeader, showTxn, type Route } from '../ui'
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryPayments } from './CategoryPayments'
 import { AttachSheet, CategoryPosts, NewPostSheet } from './Posts'
@@ -184,8 +184,8 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
   // Het budget hoort bij de gekozen maand: het wisselende bedrag plus wat er die maand vast valt.
   const main = activeBudget(s)
   const monthBudget = month ? monthBudgetOf(s, category, month) : 0
-  const dayPart = Number(today().slice(8, 10)) / daysInMonth(current)
-  const state = monthBudget > 0 ? budgetState(spent, monthBudget, s.settings.warnAt, fixed ? (month === current ? 'now' : 'past') : undefined) : null
+  const pace = { spent, budget: monthBudget, expected: month ? expectedBy(s, category, month) : 0, fixed, running: month === current }
+  const state = monthBudget > 0 ? budgetState(pace) : null
   // Posten die in deze maand meer dan gewoonlijk vragen: een kwartaalnota, een jaarpremie.
   const extra = month && main ? extrasDue(s, id, month).map((p) => p.name).join(', ') : ''
 
@@ -258,9 +258,9 @@ function Summary({ s, category, month, onMonth, onBudget, onPayments }: {
                 {state.text}
               </span>
             </div>
-            <Meter spent={spent} budget={monthBudget} warnAt={fixed ? 0 : s.settings.warnAt} marker={!fixed && month === current ? dayPart : undefined} />
+            <Meter {...pace} />
             <div className="hero-foot">
-              <span>{euro(spent)} van {euro(monthBudget)}{fixed && ' afgeschreven'}{extra && ` · met ${extra}`}</span>
+              <span>{paceDetail(pace)}{extra && ` · met ${extra}`}</span>
               <button className="link" onClick={toBudget}>Posten en budget</button>
             </div>
           </div>

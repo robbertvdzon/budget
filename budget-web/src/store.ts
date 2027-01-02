@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError, upload } from './api'
-import { addMonths, plainEuro, today } from './format'
+import { addMonths, daysInMonth, plainEuro, today } from './format'
 
 // ---------------------------------------------------------------- gegevens
 
@@ -711,6 +711,55 @@ export function isFixed(s: State, c: Category): boolean {
     else fixed += total
   }
   return fixed > 0 && fixed >= other
+}
+/** Vanaf deze dag telt iets groots dat niet elke maand komt mee, en een vaste last die nog nooit is betaald. */
+const LARGE_DAY = 15
+const LARGE = 50000
+/** Alle betalingen per post; om te zien op welke dag van de maand iets meestal wordt afgeschreven. */
+const txnsByPost = derived((s) => {
+  const map = new Map<number, Txn[]>()
+  for (const t of active(s)) if (t.post !== null) map.set(t.post, [...(map.get(t.post) ?? []), t])
+  return map
+})
+/** Welk deel van een post er de vorige keer op [day] al af was; `undefined` als hij nog nooit is betaald. */
+function paidBy(s: State, postId: number, ym: string, day: number): number | undefined {
+  const perMonth = new Map<string, { all: number; until: number }>()
+  for (const t of txnsByPost(s).get(postId) ?? []) {
+    if (t.ym >= ym) continue
+    const sum = perMonth.get(t.ym) ?? { all: 0, until: 0 }
+    sum.all -= t.cents
+    if (Number(t.date.slice(8, 10)) <= day) sum.until -= t.cents
+    perMonth.set(t.ym, sum)
+  }
+  const last = [...perMonth].filter(([, sum]) => sum.all > 0).sort(([a], [b]) => b.localeCompare(a))[0]?.[1]
+  return last && Math.max(0, Math.min(1, last.until / last.all))
+}
+/**
+ * Hoeveel er in [ym] tot en met vandaag uitgegeven mag zijn, in centen; buiten de lopende maand het hele budget.
+ * Wisselende uitgaven naar de dagen van de maand, vaste lasten naar wat er de vorige keer op deze dag al af was, en
+ * iets groots dat niet elke maand komt vanaf de vijftiende. De maandmail rekent hetzelfde (`plan/Pace.kt`).
+ */
+export function expectedBy(s: State, c: Category, ym: string, now = today()): number {
+  const budget = activeBudget(s)
+  const total = monthBudget(s, c, ym)
+  const day = Number(now.slice(8, 10))
+  const days = daysInMonth(ym)
+  if (ym !== now.slice(0, 7) || day === days) return total
+  const fixed = isFixed(s, c)
+  const spent = period(s, ym)
+  let due = 0
+  for (const p of postsOf(s, c.id)) {
+    const line = lineOf(s, budget, p.id)
+    const amount = line?.[monthIndex(ym)] ?? 0
+    if (!line || amount === 0) continue
+    const earlier = fixed ? paidBy(s, p.id, ym, day) : undefined
+    const average = line.reduce((sum, m) => sum + m, 0) / 12
+    if (earlier !== undefined) due += amount * earlier
+    else if (fixed || (amount >= LARGE && amount > average * 1.5)) due += day >= LARGE_DAY ? amount : Math.min(amount, Math.max(0, spent.byPost.get(p.id)?.net ?? 0))
+    else due += (amount * day) / days
+  }
+  // Een vaste last die eerder is afgeschreven dan anders, is niet te veel.
+  return Math.round(Math.min(total, fixed ? Math.max(due, spent.byCat.get(c.id)?.net ?? 0) : due))
 }
 /**
  * Posten die in [ym] meer vragen dan in een gewone maand (een kwartaalnota, een jaarpremie), volgens
