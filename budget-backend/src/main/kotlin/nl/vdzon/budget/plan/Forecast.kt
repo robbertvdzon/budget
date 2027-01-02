@@ -31,13 +31,13 @@ data class LargePayment(val name: String, val amount: BigDecimal)
 data class MainMonth(val month: String,
     /** Wat er in de maand af gaat: wat naar de dagelijkse rekening gaat, en al het andere. */
     val automatic: BigDecimal, val daily: BigDecimal, val large: List<LargePayment>,
-    /** Wat er aan het begin moet staan: alles wat er af gaat plus de buffer. Het inkomen komt pas in de loop van de maand. */
-    val needed: BigDecimal,
-    /** Over te maken aan het begin van de maand: naar het spaargeld, of (negatief) ervandaan. */
-    val transfer: BigDecimal,
+    /** Wat er aan het begin van de maand staat, na de eenmalige overboeking van nu, en wat er over is als alles is afgeschreven en het inkomen nog moet komen. */
+    val start: BigDecimal, val lowest: BigDecimal)
+data class MainPlan(val name: String, val savingsName: String, val balance: BigDecimal, val buffer: BigDecimal,
+    /** Wat er nu moet staan om zonder bijstorten het jaar door te komen; [transfer] is wat er meer staat (negatief = te weinig). */
+    val needed: BigDecimal, val transfer: BigDecimal,
     /** Het spaargeld na die overboeking. */
-    val savings: BigDecimal)
-data class MainPlan(val name: String, val savingsName: String, val balance: BigDecimal, val buffer: BigDecimal, val months: List<MainMonth>)
+    val savings: BigDecimal, val months: List<MainMonth>)
 
 data class ForecastMonth(val month: String, val income: BigDecimal, val expenses: BigDecimal, val extras: BigDecimal,
     /** Het deel van [income] dat van de facturen komt, en of dat echte facturen zijn of een schatting uit het budget. */
@@ -146,32 +146,33 @@ object Planner {
     }
 
     private val LARGE = BigDecimal(500)
+    private val WORTH_MOVING = BigDecimal(2_500)
 
     /**
-     * Hoeveel er elke maand op de rekening voor automatische betalingen moet staan. Het hele budget loopt via die
-     * rekening: rechtstreeks, of via de dagelijkse overboeking. Wat er meer staat gaat naar het spaargeld, en een tekort komt daarvandaan.
+     * Hoeveel er nu op de rekening voor automatische betalingen moet staan om het hele jaar genoeg te hebben, ook in de
+     * maand met de grootste betalingen. Het hele budget loopt via die rekening: rechtstreeks, of via de dagelijkse
+     * overboeking. Loopt tot en met december; in december zelf kijkt het alvast een jaar verder.
      */
     private fun mainPlan(books: Books, settings: PlanSettings, places: List<Place>, extras: List<Extra>, months: List<ForecastMonth>, today: LocalDate): MainPlan? {
         val account = places.firstOrNull { it.accountId != null && it.accountId == settings.mainAccount && it.kind == PlaceKind.PAY } ?: return null
         val reserves = places.filter { it.kind == PlaceKind.RESERVE }
         val target = reserves.maxByOrNull { it.rateFor(it.amount, today) ?: ZERO }
-        var balance = account.amount
-        var savings = reserves.map { it.amount }.total()
-        val list = months.mapIndexed { offset, m ->
+        val year = if (today.monthValue == 12) months else months.filter { YearMonth.parse(it.month).year == today.year }
+        // Het inkomen van een maand telt pas aan het eind: het salaris komt als de meeste rekeningen al betaald zijn.
+        fun out(m: ForecastMonth) = m.expenses - m.extras.min(ZERO)
+        var before = ZERO
+        val path = year.map { m -> (before to before - out(m)).also { before += m.net } }
+        val needed = settings.mainBuffer - path.minOf { it.second }
+        // Naar beneden afgerond, zodat er altijd genoeg blijft staan.
+        val transfer = (account.amount - needed).divide(hundred, 0, RoundingMode.FLOOR) * hundred
+        val start = account.amount - transfer
+        val list = year.mapIndexed { offset, m ->
             val month = YearMonth.parse(m.month)
-            val extraOut = m.extras.min(ZERO).negate()
-            val out = m.expenses + extraOut
             val days = if (offset == 0) month.lengthOfMonth() - today.dayOfMonth else month.lengthOfMonth()
-            val daily = (settings.mainDaily * BigDecimal(days)).min(out)
-            val needed = out + settings.mainBuffer
-            val over = balance - needed
-            // Naar het spaargeld naar beneden afgerond en ervandaan naar boven, zodat er altijd genoeg blijft staan.
-            val transfer = over.divide(hundred, 0, RoundingMode.FLOOR) * hundred
-            balance += m.net - transfer
-            savings += transfer
-            MainMonth(m.month, out - daily, daily, large(books, settings, extras, month, offset == 0, today), needed, transfer, savings)
+            val daily = (settings.mainDaily * BigDecimal(days)).min(out(m))
+            MainMonth(m.month, out(m) - daily, daily, large(books, settings, extras, month, offset == 0, today), start + path[offset].first, start + path[offset].second)
         }
-        return MainPlan(account.name, target?.name ?: "de spaarrekening", account.amount, settings.mainBuffer, list)
+        return MainPlan(account.name, target?.name ?: "de spaarrekening", account.amount, settings.mainBuffer, needed, transfer, reserves.map { it.amount }.total() + transfer, list)
     }
 
     /** Posten die in [month] veel meer kosten dan gemiddeld, en eenmalige dingen buiten het budget. */
@@ -193,15 +194,11 @@ object Planner {
 
     private fun mainTips(settings: PlanSettings, main: MainPlan, months: List<ForecastMonth>, free: BigDecimal, start: BigDecimal): List<Tip> {
         val tips = mutableListOf<Tip>()
-        val now = main.months.first()
-        val why = "Deze maand gaat er nog ongeveer ${euro(now.automatic + now.daily)} af. Met ${euro(main.buffer)} buffer moet er ${euro(now.needed)} staan; er staat ${euro(main.balance)}."
-        if (now.transfer.signum() < 0) tips += Tip("WARN", "Zet ${euro(-now.transfer)} op ${main.name}", "$why Haal het van ${main.savingsName}.")
-        else if (now.transfer >= LARGE) tips += Tip("INFO", "Maak ${euro(now.transfer)} over van ${main.name} naar ${main.savingsName}", why)
-        main.months.getOrNull(1)?.takeIf { it.transfer.signum() < 0 }?.let { next ->
-            val large = next.large.takeIf { it.isNotEmpty() }?.joinToString(", ", " Grote betaling: ", ".") { "${it.name} ${euro(it.amount)}" }.orEmpty()
-            tips += Tip("INFO", "Haal voor 1 ${monthName(YearMonth.parse(next.month))} ${euro(-next.transfer)} van ${main.savingsName}",
-                "Dan moet er ${euro(next.needed)} op ${main.name} staan.$large")
-        }
+        val last = YearMonth.parse(main.months.last().month)
+        val why = "Om tot en met ${monthName(last)} ${last.year} niets bij te hoeven storten moet er nu ${euro(main.needed)} staan, met ${euro(main.buffer)} buffer. Er staat ${euro(main.balance)}."
+        // Een kleine afwijking vangt de buffer op; anders gaat er elke maand geld heen en weer.
+        if (main.transfer.negate() > main.buffer.divide(BigDecimal(2))) tips += Tip("WARN", "Zet ${euro(-main.transfer)} op ${main.name}", "$why Haal het van ${main.savingsName}.")
+        else if (main.transfer >= WORTH_MOVING) tips += Tip("INFO", "Maak één keer ${euro(main.transfer)} over van ${main.name} naar ${main.savingsName}", why)
         if (free.signum() < 0) {
             val first = months.firstOrNull { it.total < settings.minimum }
             tips += Tip(if (first in months.take(3) || start < settings.minimum) "WARN" else "INFO", "Jullie komen ${euro(-free)} tekort",

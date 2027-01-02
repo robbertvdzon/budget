@@ -119,24 +119,29 @@ class PlannerTest {
     }
 
     @Test
-    fun `de vaste rekening krijgt elke maand genoeg en de rest gaat naar het spaargeld`() {
-        val main = place(PlaceKind.PAY, 9000, "Vast").copy(accountId = "vast")
+    fun `op de vaste rekening blijft genoeg voor het hele jaar en de rest gaat één keer naar het spaargeld`() {
+        val main = place(PlaceKind.PAY, 12500, "Vast").copy(accountId = "vast")
         val settings = PlanSettings(minimum = BigDecimal(2500), mainAccount = "vast", mainBuffer = BigDecimal(1000), mainDaily = BigDecimal(50))
         val places = listOf(main, place(PlaceKind.PAY, 300), place(PlaceKind.RESERVE, 2000, "Spaar", "3"))
-        val f = Planner.forecast(books(), settings, places, listOf(Extra(1, "Auto", BigDecimal(-900), 0, "2027-04", "", 5)), null, today)
-        val m = f.main!!.months
-        // Januari: 3600 gaat er af, waarvan 21 dagen 50. Met de buffer is 4600 nodig; 4400 kan weg.
-        same(1050, m[0].daily); same(2550, m[0].automatic); same(4600, m[0].needed); same(4400, m[0].transfer); same(6400, m[0].savings)
-        // Eind januari staat er 4600 + 3500 - 3600 = 4500; februari kost met het dak 5600 en vraagt dus 2100 terug.
-        same(6600, m[1].needed); same(-2100, m[1].transfer); same(1400, m[1].daily); assertEquals(listOf("Dak"), m[1].large.map { it.name })
-        assertEquals(listOf("Auto"), m[3].large.map { it.name }); same(4500, m[3].automatic + m[3].daily)
-        // Overboeken maakt niemand rijker of armer: het geld blijft op de betaalrekeningen en het spaargeld samen.
-        same(11300 - 1200 - 2000 - 900, f.lowest); same(4700, f.free)
-        assertTrue(f.tips[0].title.contains("4.400") && f.tips[0].title.contains("naar Spaar")) { f.tips.toString() }
-        assertTrue(f.tips[1].title.contains("1 februari") && f.tips[1].title.contains("2.100") && f.tips[1].text.contains("Dak")) { f.tips.toString() }
-        // Te weinig op de rekening is een waarschuwing, naar boven afgerond.
-        val short = Planner.forecast(books(), settings, listOf(main.copy(balance = BigDecimal(4550)), place(PlaceKind.RESERVE, 9000, "Spaar")), emptyList(), null, today)
-        same(-100, short.main!!.months[0].transfer); assertEquals("WARN", short.tips.first().level)
+        val extras = listOf(Extra(1, "Auto", BigDecimal(-900), 0, "2027-04", "", 5))
+        fun run(balance: Int = 12500, day: LocalDate = today) = Planner.forecast(books(), settings, listOf(main.copy(balance = BigDecimal(balance))) + places.drop(1), extras, null, day)
+        val f = run(); val plan = f.main!!
+        // Elf maanden 100 tekort, het dak en de auto, en dan december zelf (3600) voordat het salaris er is: 1100 + 2000 + 900 + 3600 + 1000 buffer.
+        same(8600, plan.needed); same(3900, plan.transfer); same(5900, plan.savings)
+        val m = plan.months
+        same(1050, m[0].daily); same(2550, m[0].automatic); same(8600, m[0].start); same(5000, m[0].lowest)
+        same(8500, m[1].start); assertEquals(listOf("Dak"), m[1].large.map { it.name }); assertEquals(listOf("Auto"), m[3].large.map { it.name })
+        same(1000, m.last().lowest); assertEquals("2027-12", m.last().month)
+        // De komende maanden is er zonder bijstorten steeds minstens de buffer.
+        assertTrue(m.all { it.lowest >= BigDecimal(1000) })
+        // Het minimum gaat over de betaalrekeningen en het spaargeld samen.
+        same(14800 - 1200 - 2000 - 900, f.lowest); same(8200, f.free)
+        assertTrue(f.tips[0].title.contains("één keer") && f.tips[0].title.contains("3.900") && f.tips[0].title.contains("naar Spaar")) { f.tips.toString() }
+        // Een klein verschil vangt de buffer op; pas als die voor meer dan de helft op gaat is het een waarschuwing.
+        assertTrue(run(8200).tips.none { it.title.contains("Vast") }); assertTrue(run(9500).tips.none { it.title.contains("Vast") })
+        val short = run(7950); same(-700, short.main!!.transfer); assertEquals("WARN", short.tips.first().level)
+        // In de loop van het jaar blijft december het einde; in december zelf gaat het over het jaar erna.
+        assertEquals(3, run(day = LocalDate.of(2027, 10, 5)).main!!.months.size); assertEquals(12, run(day = LocalDate.of(2027, 12, 5)).main!!.months.size)
         assertEquals(null, Planner.forecast(books(), PlanSettings(), places, emptyList(), null, today).main)
     }
 }

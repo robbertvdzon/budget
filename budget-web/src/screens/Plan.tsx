@@ -8,8 +8,8 @@ import { BalanceChart, moneyIn, moneyOut } from './BalanceChart'
 
 interface Extra { id: number; name: string; amount: number; every: number; start: string; end: string; day: number }
 interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number; mainAccount: string; mainBuffer: number; mainDaily: number }
-interface MainMonth { month: string; automatic: number; daily: number; large: { name: string; amount: number }[]; needed: number; transfer: number; savings: number }
-interface MainPlan { name: string; savingsName: string; balance: number; buffer: number; months: MainMonth[] }
+interface MainMonth { month: string; automatic: number; daily: number; large: { name: string; amount: number }[]; start: number; lowest: number }
+interface MainPlan { name: string; savingsName: string; balance: number; buffer: number; needed: number; transfer: number; savings: number; months: MainMonth[] }
 interface Month { month: string; income: number; expenses: number; extras: number; invoicesEstimated: boolean; pay: number; total: number }
 export interface Plan {
   forecast: {
@@ -148,27 +148,39 @@ export function PlanPage({ s }: { s: State }) {
   )
 }
 
-/** Wat er elke maand op de rekening voor automatische betalingen moet staan, en wat er dus heen of weg moet. */
+/** Wat er op de rekening voor automatische betalingen moet staan om het jaar door te komen, en hoe dat per maand loopt. */
 function MainAccount({ main }: { main: MainPlan }) {
+  const last = main.months.at(-1)!.month
+  // Een klein tekort is geen reden om geld heen en weer te schuiven.
+  const small = main.transfer < 0 && -main.transfer <= main.buffer / 2
+  const lowest = main.months.reduce((a, b) => (b.lowest < a.lowest ? b : a)).month
   return (
     <>
-      <h2 className="section-title">Elke maand op {main.name}</h2>
+      <h2 className="section-title">{main.name}: genoeg voor het hele jaar</h2>
       <div className="card list">
-        {main.months.map((m, i) => (
-          <div key={m.month} className="row">
-            <span className="row-main">
-              <span className="row-title wrap">{i === 0 ? 'Nu' : `1 ${monthName(m.month)}`}</span>
-              <span className="row-sub full">Nodig: {whole(m.needed)}</span>
-              {m.large.length > 0 && <span className="row-sub full">Grote betaling: {m.large.map((l) => `${l.name} ${whole(l.amount)}`).join(', ')}</span>}
-            </span>
-            <span className="txn-value" style={{ textAlign: 'right' }}>{m.transfer === 0 ? 'Niets' : whole(Math.abs(m.transfer))}<br /><span className="muted small" style={{ fontWeight: 400 }}>{m.transfer === 0 ? 'over te maken' : m.transfer > 0 ? 'naar spaargeld' : 'van spaargeld'}</span></span>
-          </div>
-        ))}
+        <div className="row"><span className="row-main"><span className="row-title wrap">Er staat nu</span></span><span className="txn-value">{whole(main.balance)}</span></div>
+        <div className="row"><span className="row-main"><span className="row-title wrap">Nodig tot en met {monthName(last)}</span><span className="row-sub full">Met {whole(main.buffer)} buffer op het krapste moment, in {monthName(lowest, false)}</span></span><span className="txn-value">{whole(main.needed)}</span></div>
+        {small
+          ? <div className="row"><span className="row-main"><strong>Staat goed</strong><span className="row-sub full">Het verschil van {whole(-main.transfer)} vangt de buffer op.</span></span></div>
+          : <div className="row"><span className="row-main"><strong>{main.transfer < 0 ? 'Te weinig' : 'Kan naar spaargeld'}</strong><span className="row-sub full">{main.transfer < 0 ? `Bijstorten van ${main.savingsName}` : `Eén keer, naar ${main.savingsName}. Daar staat dan ${whole(main.savings)}.`}</span></span><strong className={`txn-value${main.transfer < 0 ? ' error' : ''}`}>{whole(Math.abs(main.transfer))}</strong></div>}
       </div>
-      <p className="muted small">
-        Nodig is alles wat er die maand af gaat{main.months.some((m) => m.daily > 0) && ', ook het dagelijkse geld'}, plus {whole(main.buffer)} buffer. Inkomen van de maand zelf telt pas de maand erna.
-        Het spaargeld staat op {main.savingsName} en gaat volgens dit plan van {whole(main.months[0]!.savings)} nu naar {whole(main.months.at(-1)!.savings)} in {monthName(main.months.at(-1)!.month)}.
-      </p>
+      <details className="card stack bc-table">
+        <summary>Hoe de rekening per maand loopt</summary>
+        <div className="an-table-wrap">
+          <table className="an-table">
+            <thead><tr><th>Maand</th><th>Op de 1e</th><th>Eraf</th><th>Laagste stand</th></tr></thead>
+            <tbody>
+              {main.months.map((m, i) => (
+                <tr key={m.month}>
+                  <td>{i === 0 ? 'Nu' : monthShort(m.month)}{m.large.length > 0 && <><br /><span className="muted small">{m.large.map((l) => `${l.name} ${whole(l.amount)}`).join(', ')}</span></>}</td>
+                  <td>{whole(m.start)}</td><td>{whole(m.automatic + m.daily)}</td><td>{whole(m.lowest)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">Na de overboeking van nu. De laagste stand is als alles is afgeschreven{main.months.some((m) => m.daily > 0) && ', ook het dagelijkse geld,'} en het inkomen van die maand nog moet komen.</p>
+      </details>
     </>
   )
 }
@@ -264,7 +276,7 @@ function SettingsSheet({ s, plan, onClose, save }: { s: State; plan: Plan; onClo
           <option value="">Geen vaste rekening</option>
           {plan.places.filter(({ place: p }) => p.accountId && p.kind === 'PAY').map(({ place: p }) => <option key={p.accountId} value={p.accountId!}>{p.name}</option>)}
         </select>
-        <span className="field-help">De app rekent uit wat daar elke maand op moet staan; de rest kan naar het spaargeld.</span>
+        <span className="field-help">De app rekent uit wat daar voor het hele jaar op moet staan; de rest kan in één keer naar het spaargeld.</span>
       </label>
       {account && (
         <div className="field-row">
