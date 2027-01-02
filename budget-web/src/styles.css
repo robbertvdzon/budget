@@ -1206,3 +1206,6 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .gc-points { margin: 6px 0 10px; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 .gc-points li + li { margin-top: 4px; }
 .an-low .gc-points { color: inherit; }
+
+/* Maandmail: het voorbeeld is de mail zelf, altijd op een lichte achtergrond. */
+.mail-preview { width: 100%; height: 75vh; min-height: 480px; border: 1px solid var(--line); border-radius: var(--radius); background: #f4f6f8; }

@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -24,8 +25,11 @@ import java.security.MessageDigest
 import java.time.LocalDate
 
 /** Hoe de bankkoppeling ervoor staat, voor het scherm Rekeningen. */
-data class BankStatus(val direct: Boolean, val fetchedAt: String?, val warnings: List<String>, val accounts: List<BankStatusAccount>)
-data class BankStatusAccount(val iban: String, val name: String, val validUntil: String)
+data class BankStatus(val direct: Boolean, val fetchedAt: String?, val warnings: List<String>, val accounts: List<BankStatusAccount>,
+    /** De banken die je kunt koppelen. */
+    val banks: List<BankOption> = Bank.entries.map { BankOption(it.name, it.label) })
+data class BankOption(val key: String, val name: String)
+data class BankStatusAccount(val iban: String, val name: String, val validUntil: String, val bank: String)
 
 @RestController
 @RequestMapping("/api/v1")
@@ -42,16 +46,20 @@ class BankController(private val auth: AuthService, private val links: BankLinks
         val warnings = jdbc.query("select val from setting where name = 'bankWarnings'") { rs, _ -> rs.getString(1) }
             .firstOrNull().orEmpty().lines().filter { it.isNotBlank() }
         return private(BankStatus(true, l.fetchedAt()?.toString(), warnings,
-            l.links().map { BankStatusAccount(it.iban, it.name, it.validUntil.toString()) }))
+            l.links().map { BankStatusAccount(it.iban, it.name, it.validUntil.toString(), it.bank.name) }))
     }
 
     /** Geeft het adres bij de bank waar je opnieuw toestemming geeft. */
     @PostMapping("/bank/connect")
-    fun connect(@RequestHeader("Authorization", required = false) h: String?): ResponseEntity<Map<String, String>> {
+    fun connect(@RequestHeader("Authorization", required = false) h: String?,
+        @RequestBody(required = false) body: Map<String, String?>?): ResponseEntity<Map<String, String>> {
         auth.requireIdentity(h)
+        // Zonder bank is het ABN AMRO: zo blijft een app die nog open stond gewoon werken.
+        val at = body?.get("bank").let { if (it.isNullOrBlank()) Bank.ABN_AMRO else Bank.of(it) }
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Onbekende bank")
         val own = jdbc.query("select val from setting where name = 'ownIbans'") { rs, _ -> rs.getString(1) }
             .firstOrNull()?.split(",").orEmpty()
-        return private(mapOf("url" to requireLinks().connect(own)))
+        return private(mapOf("url" to requireLinks().connect(own, at)))
     }
 
     /** Hier komt de bank terug na het geven van toestemming; daarna terug naar de app. */
@@ -73,11 +81,14 @@ class BankController(private val auth: AuthService, private val links: BankLinks
         if (!valid) throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid service token")
     }
 
+    /** robberts-assistent (en daarmee facturatie) leest alleen boekingen van ABN AMRO; de andere banken blijven hier. */
+    private fun shared() = requireLinks().links().filter { it.bank == Bank.ABN_AMRO }
+
     /** De rekeningen met hun toestemming. */
     @GetMapping("/internal/bank/accounts")
     fun internalAccounts(@RequestHeader("X-Service-Token", required = false) h: String?): ResponseEntity<Map<String, Any?>> {
         service(h)
-        return private(mapOf("fetchedAt" to requireLinks().fetchedAt()?.toString(), "accounts" to requireLinks().links().map {
+        return private(mapOf("fetchedAt" to requireLinks().fetchedAt()?.toString(), "accounts" to shared().map {
             mapOf("id" to it.accountId, "uid" to it.uid, "iban" to it.iban, "name" to it.name, "sessionId" to it.sessionId,
                 "validUntil" to it.validUntil.toString())
         }))
@@ -88,7 +99,7 @@ class BankController(private val auth: AuthService, private val links: BankLinks
     fun internalTransactions(@RequestHeader("X-Service-Token", required = false) h: String?, @RequestParam uid: String,
         @RequestParam from: String, @RequestParam to: String): ResponseEntity<Map<String, Any>> {
         service(h)
-        val link = requireLinks().links().firstOrNull { it.uid == uid } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Onbekende rekening")
+        val link = shared().firstOrNull { it.uid == uid } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Onbekende rekening")
         val rows = requireLinks().raw(link.accountId, LocalDate.parse(from), LocalDate.parse(to)).map { mapper.readTree(it.payload) }
         return private(mapOf("transactions" to rows))
     }
@@ -96,7 +107,7 @@ class BankController(private val auth: AuthService, private val links: BankLinks
     @GetMapping("/internal/bank/balances")
     fun internalBalances(@RequestHeader("X-Service-Token", required = false) h: String?, @RequestParam uid: String): ResponseEntity<Map<String, Any>> {
         service(h)
-        val link = requireLinks().links().firstOrNull { it.uid == uid } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Onbekende rekening")
+        val link = shared().firstOrNull { it.uid == uid } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Onbekende rekening")
         return private(mapOf("balances" to (link.balances?.let { mapper.readTree(it) } ?: mapper.createArrayNode())))
     }
 }

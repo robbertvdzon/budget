@@ -46,6 +46,9 @@ spec:
             # en de eerste keer de bestaande banktoestemmingen (cluster-intern).
             - name: BUDGET_ASSISTANT_BASE_URL
               value: http://robberts-assistent-backend.robberts-assistent
+            # Openstaande facturen voor de vooruitblik (alleen lezen, cluster-intern).
+            - name: BUDGET_INVOICES_BASE_URL
+              value: http://facturatie-backend.facturatie
             # Afzender in het VAPID-token voor de pushdiensten.
             - name: BUDGET_VAPID_SUBJECT
               value: https://budget.vdzonsoftware.nl

@@ -1,0 +1,98 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import { addMonths, monthName } from '../format'
+import { showToast } from '../store'
+import { PageHeader } from '../ui'
+
+interface MailStatus {
+  configured: boolean
+  settings: { on: boolean; to: string[] }
+  people: string[]
+  month: string
+  lastSent: string | null
+  lastError: string | null
+}
+
+/** De maandmail: aan of uit, naar wie, hoe hij eruitziet en een testmail naar jezelf. */
+export function MailPage() {
+  const [status, setStatus] = useState<MailStatus | null>(null)
+  const [month, setMonth] = useState('')
+  const [mail, setMail] = useState<{ subject: string; html: string } | null>(null)
+  const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
+  useEffect(() => {
+    api<MailStatus>('/mail').then((s) => {
+      setStatus(s)
+      setMonth(s.month)
+    }, (e: Error) => setError(e.message))
+  }, [])
+  useEffect(() => {
+    if (!month) return
+    let current = true
+    setMail(null)
+    api<{ subject: string; html: string }>(`/mail/preview?month=${month}`).then((m) => current && setMail(m), (e: Error) => current && setError(e.message))
+    return () => {
+      current = false
+    }
+  }, [month])
+  const run = async (action: () => Promise<void>) => {
+    setWorking(true)
+    try {
+      await action()
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Dat lukte niet.', { error: true })
+    } finally {
+      setWorking(false)
+    }
+  }
+  const save = (on: boolean, to: string[]) => run(async () => setStatus(await api<MailStatus>('/mail', { on, to })))
+  if (!status) return <div className="page"><PageHeader title="Maandmail" backTo="#/meer" /><p className={error ? 'error' : 'muted'}>{error || 'Even geduld…'}</p></div>
+  const { on, to } = status.settings
+  return (
+    <div className="page">
+      <PageHeader title="Maandmail" backTo="#/meer" />
+      <p className="muted">Hoe de maand ging, wat er te doen is en wat eraan komt. De mail gaat op de 3e van de maand om half negen.</p>
+      {!status.configured && <p className="card small">De mailserver is nog niet ingesteld. Het voorbeeld hieronder werkt al wel; versturen kan zodra de gegevens van de mailserver in de instellingen van de server staan.</p>}
+      {status.lastError && <p className="card small error">De laatste keer ging het mis: {status.lastError}</p>}
+      <div className="card list">
+        {status.people.map((person) => (
+          <label key={person} className="row switch-row">
+            <span className="row-main"><span className="row-title">{person}</span></span>
+            <input type="checkbox" className="switch" checked={to.includes(person)} disabled={working} onChange={(e) => {
+              const next = e.target.checked ? [...to, person] : to.filter((p) => p !== person)
+              void save(on && next.length > 0, next)
+            }} />
+          </label>
+        ))}
+        <label className="row switch-row">
+          <span className="row-main">
+            <span className="row-title wrap">Elke maand versturen</span>
+            <span className="row-sub">{to.length === 0 ? 'Kies eerst hierboven naar wie.' : status.lastSent ? `Laatst verstuurd op ${new Date(status.lastSent).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}.` : 'Nog niet verstuurd.'}</span>
+          </span>
+          <input type="checkbox" className="switch" checked={on} disabled={working || (!on && (!status.configured || to.length === 0))} onChange={(e) => void save(e.target.checked, to)} />
+        </label>
+      </div>
+
+      <h2 className="section-title">Voorbeeld en test</h2>
+      <div className="card stack">
+        <label className="field">
+          <span>Maand</span>
+          <select value={month} onChange={(e) => setMonth(e.target.value)}>
+            {Array.from({ length: 12 }, (_, i) => addMonths(status.month, -i)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+          </select>
+        </label>
+        <div className="button-row button-row-left">
+          <button className="button button-primary" disabled={working || !status.configured} onClick={() => run(async () => {
+            const sent = await api<{ to: string }>('/mail/test', { month })
+            showToast(`Testmail verstuurd naar ${sent.to}.`)
+          })}>
+            {working ? 'Even geduld…' : 'Stuur mij een testmail'}
+          </button>
+        </div>
+        <p className="muted small">Een testmail gaat alleen naar jou.</p>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {mail ? <iframe className="mail-preview" title={mail.subject} sandbox="allow-same-origin" srcDoc={mail.html} /> : !error && <p className="muted">Het voorbeeld wordt gemaakt…</p>}
+    </div>
+  )
+}

@@ -38,6 +38,17 @@ data class AppSecrets(
     val bankingPrivateKey: String = "",
     /** Waar de bank na het geven van toestemming naartoe terugkeert; moet in de Enable Banking-app staan. */
     val bankingRedirectUrl: String = "https://budget.vdzonsoftware.nl/api/v1/bank/callback",
+    /** De facturatie-app, voor openstaande facturen in de vooruitblik (daar `FACT_SERVICE_TOKEN`). */
+    val invoicesBaseUrl: String = "",
+    val invoicesToken: String = "",
+    /** De mailserver voor de maandmail; zonder host en afzender gaat er geen mail uit. */
+    val mailHost: String = "",
+    val mailPort: Int = 465,
+    val mailUser: String = "",
+    val mailPassword: String = "",
+    val mailFrom: String = "",
+    /** Het adres van de app, voor de knop in de mail. */
+    val appUrl: String = "https://budget.vdzonsoftware.nl",
 ) {
     val bankConfigured get() = assistantBaseUrl.isNotBlank() && serviceToken.length >= 32
     /** Haalt de app zelf bij de bank op? */
@@ -57,7 +68,9 @@ object AppSecretsLoader {
         "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH", "BUDGET_PREVIEW_IDENTITY", "BUDGET_SERVICE_TOKEN", "BUDGET_ASSISTANT_BASE_URL",
         "BUDGET_VAPID_PUBLIC", "BUDGET_VAPID_PRIVATE", "BUDGET_VAPID_SUBJECT",
         "BUDGET_AGENT_RUNTIME_URL", "BUDGET_AGENT_RUNTIME_TOKEN", "BUDGET_AI_VENDOR", "BUDGET_AI_MODEL",
-        "BUDGET_BANKING_APP_ID", "BUDGET_BANKING_PRIVATE_KEY", "BUDGET_BANKING_REDIRECT_URL")
+        "BUDGET_BANKING_APP_ID", "BUDGET_BANKING_PRIVATE_KEY", "BUDGET_BANKING_REDIRECT_URL",
+        "BUDGET_INVOICES_BASE_URL", "BUDGET_INVOICES_TOKEN", "BUDGET_MAIL_HOST", "BUDGET_MAIL_PORT", "BUDGET_MAIL_USER", "BUDGET_MAIL_PASSWORD",
+        "BUDGET_MAIL_FROM", "BUDGET_APP_URL")
 
     fun load(env: Map<String, String> = System.getenv()): AppSecrets {
         val values = fileValues(env) + env
@@ -82,6 +95,14 @@ object AppSecretsLoader {
             bankingAppId = value("BUDGET_BANKING_APP_ID"),
             bankingPrivateKey = value("BUDGET_BANKING_PRIVATE_KEY"),
             bankingRedirectUrl = value("BUDGET_BANKING_REDIRECT_URL", "https://budget.vdzonsoftware.nl/api/v1/bank/callback"),
+            invoicesBaseUrl = value("BUDGET_INVOICES_BASE_URL").trimEnd('/'),
+            invoicesToken = value("BUDGET_INVOICES_TOKEN"),
+            mailHost = value("BUDGET_MAIL_HOST"),
+            mailPort = value("BUDGET_MAIL_PORT", "465").toInt(),
+            mailUser = value("BUDGET_MAIL_USER"),
+            mailPassword = value("BUDGET_MAIL_PASSWORD"),
+            mailFrom = value("BUDGET_MAIL_FROM").ifBlank { value("BUDGET_MAIL_USER") },
+            appUrl = value("BUDGET_APP_URL", "https://budget.vdzonsoftware.nl").trimEnd('/'),
         )
         if (!preview) {
             check(secrets.rememberSecret.length >= 32) { "BUDGET_REMEMBER_SECRET ontbreekt of is korter dan 32 tekens" }

@@ -13,10 +13,14 @@ import { TxnRow } from './TxnRow'
 import { SavingsPage } from './Saving'
 import { PrintPage } from './Print'
 import { AnalysisPage } from './Analysis'
+import { PlanPage } from './Plan'
+import { MailPage } from './MonthlyMail'
 
 export function More({ page, preview }: { page: string; preview: boolean }) {
   const s = useStore()
   switch (page) {
+    case 'vooruitblik': return <PlanPage s={s} />
+    case 'maandmail': return <MailPage />
     case 'regels': return <Rules s={s} />
     case 'meldingen': return <Alerts s={s} />
     case 'rekeningen': return <Accounts s={s} />
@@ -29,6 +33,8 @@ export function More({ page, preview }: { page: string; preview: boolean }) {
 
 function Menu({ s, preview }: { s: State; preview: boolean }) {
   const items = [
+    { href: '#/meer/vooruitblik', icon: 'calendar', title: 'Vooruitblik', sub: 'Hoe je geld er het komende jaar voor staat' },
+    { href: '#/meer/maandmail', icon: 'mail', title: 'Maandmail', sub: 'Elke maand een overzicht per mail' },
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
     { href: '#/meer/analyse', icon: 'sparkle', title: 'Analyse van het geheel', sub: 'AI kijkt naar alle inkomsten en uitgaven samen' },
@@ -57,7 +63,7 @@ function Menu({ s, preview }: { s: State; preview: boolean }) {
       <div className="card list">
         <div className="row row-wrap">
           <span className="row-main">
-            <span className="row-title wrap">{s.demo ? 'Voorbeeldgegevens' : 'Rechtstreeks bij de bank (ABN AMRO)'}</span>
+            <span className="row-title wrap">{s.demo ? 'Voorbeeldgegevens' : 'Rechtstreeks bij de bank'}</span>
             <span className="row-sub">
               {s.demo ? 'Er is geen koppeling met de bank ingesteld; je ziet verzonnen betalingen.'
                 : <>Laatst opgehaald {ago(s.lastSync)}. Gaat vanzelf vier keer per dag; toestemming van de bank staat bij <a className="link" href="#/meer/rekeningen">Rekeningen</a>.</>}
@@ -403,33 +409,36 @@ function Accounts({ s }: { s: State }) {
   )
 }
 
-type BankStatus = { direct: boolean; fetchedAt: string | null; warnings: string[]; accounts: { iban: string; name: string; validUntil: string }[] }
+interface BankAccountLink { iban: string; name: string; validUntil: string; bank?: string }
+interface BankStatus { direct: boolean; fetchedAt: string | null; warnings: string[]; accounts: BankAccountLink[]; banks?: { key: string; name: string }[] }
+const ABN = { key: 'ABN_AMRO', name: 'ABN AMRO' }
 
 /**
- * De koppeling met de bank: de app haalt zelf vier keer per dag op. Elke paar maanden moet je bij
- * ABN AMRO opnieuw toestemming geven; dat begint hier.
+ * De koppeling met de banken: de app haalt zelf vier keer per dag op. Elke paar maanden moet je bij
+ * elke bank opnieuw toestemming geven; dat begint hier, net als het koppelen van een andere bank.
  */
 function BankLink() {
   const [status, setStatus] = useState<BankStatus | null>(null)
   const [error, setError] = useState('')
-  const [working, setWorking] = useState(false)
+  const [working, setWorking] = useState('')
   const outcome = new URLSearchParams(location.hash.split('?')[1] ?? '').get('bank')
   useEffect(() => { api<BankStatus>('/bank/status').then(setStatus, () => setStatus(null)) }, [])
   if (!status?.direct) return null
-  const renew = async () => {
-    setWorking(true)
+  const connect = async (bank: string) => {
+    setWorking(bank)
     setError('')
     try {
-      const { url } = await api<{ url: string }>('/bank/connect', {})
+      const { url } = await api<{ url: string }>('/bank/connect', { bank })
       location.assign(url)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Dat lukte niet.')
-      setWorking(false)
+      setWorking('')
     }
   }
-  const until = status.accounts.map((a) => a.validUntil).sort()[0]
-  const daysLeft = until ? Math.floor((new Date(until).getTime() - Date.now()) / 86_400_000) : -1
   const dateOf = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })
+  const banks = (status.banks ?? [ABN]).map((bank) => ({ ...bank, accounts: status.accounts.filter((a) => (a.bank ?? ABN.key) === bank.key) }))
+  const linked = banks.filter((bank) => bank.accounts.length > 0)
+  const others = banks.filter((bank) => bank.accounts.length === 0)
   return (
     <section>
       <h2 className="section-title">Bankkoppeling</h2>
@@ -437,23 +446,42 @@ function BankLink() {
         {outcome === 'gekoppeld' && <p className="small">Toestemming opgeslagen. De betalingen worden nu opgehaald.</p>}
         {outcome === 'mislukt' && <p className="small error">De toestemming is niet gelukt of afgebroken. Probeer het opnieuw.</p>}
         <p className="muted small">
-          De app haalt de betalingen zelf bij ABN AMRO op, vier keer per dag.
+          De app haalt de betalingen zelf bij de bank op, vier keer per dag, en kan alleen lezen.
           {status.fetchedAt ? ` Laatst opgehaald ${ago(status.fetchedAt)}.` : ' Nog niet opgehaald.'}
         </p>
-        {status.accounts.length === 0
-          ? <p className="small">Er is nog geen toestemming bij de bank. Geef die hieronder.</p>
-          : (
-            <ul className="import-results">
-              {status.accounts.map((a) => <li key={a.iban}>{a.name} · toestemming tot {dateOf(a.validUntil)}</li>)}
-            </ul>
-          )}
-        {daysLeft >= 0 && daysLeft < 14 && <p className="small error">De toestemming verloopt over {plural(daysLeft, 'dag', 'dagen')}. Vernieuw hem op tijd.</p>}
         {status.warnings.length > 0 && <p className="small error">Laatste keer ging niet alles goed: {status.warnings.join('; ')}</p>}
-        <div className="button-row button-row-left">
-          <button className="button" disabled={working} onClick={() => void renew()}>
-            {working ? 'Even geduld…' : status.accounts.length === 0 ? 'Toestemming geven' : 'Toestemming vernieuwen'}
-          </button>
-        </div>
+        {linked.map((bank) => {
+          const until = bank.accounts.map((a) => a.validUntil).sort()[0]!
+          const daysLeft = Math.floor((new Date(until).getTime() - Date.now()) / 86_400_000)
+          return (
+            <div key={bank.key} className="stack">
+              <strong>{bank.name}</strong>
+              <ul className="import-results">
+                {bank.accounts.map((a, i) => <li key={a.iban + i}>{a.name}{a.iban && ` · …${a.iban.slice(-4)}`} · toestemming tot {dateOf(a.validUntil)}</li>)}
+              </ul>
+              {daysLeft < 0 && <p className="small error">De toestemming is verlopen. Vernieuw hem om weer betalingen op te halen.</p>}
+              {daysLeft >= 0 && daysLeft < 14 && <p className="small error">De toestemming verloopt over {plural(daysLeft, 'dag', 'dagen')}. Vernieuw hem op tijd.</p>}
+              <div className="button-row button-row-left">
+                <button className="button" disabled={working !== ''} onClick={() => void connect(bank.key)}>
+                  {working === bank.key ? 'Even geduld…' : 'Vernieuwen of rekening toevoegen'}
+                </button>
+              </div>
+            </div>
+          )
+        })}
+        {others.length > 0 && (
+          <div className="stack">
+            <strong>{linked.length > 0 ? 'Andere bank koppelen' : 'Kies je bank'}</strong>
+            <p className="muted small">Je logt in bij de bank zelf en kiest daar welke rekeningen de app mag lezen.</p>
+            <div className="button-row button-row-left">
+              {others.map((bank) => (
+                <button key={bank.key} className="button" disabled={working !== ''} onClick={() => void connect(bank.key)}>
+                  {working === bank.key ? 'Even geduld…' : bank.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {error && <p className="small error">{error}</p>}
       </div>
     </section>

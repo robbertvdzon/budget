@@ -1,0 +1,160 @@
+package nl.vdzon.budget.plan
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.sun.net.httpserver.HttpServer
+import nl.vdzon.budget.ledger.LedgerService
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.client.TestRestTemplate
+import org.springframework.http.HttpEntity
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.time.LocalDate
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** De vooruitblik en de maandmail over de hele keten, met een nagebootste facturatie-app en mailserver. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = [
+    "spring.datasource.url=jdbc:h2:mem:plantest;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1",
+    "spring.datasource.username=sa", "spring.datasource.password=",
+    "BUDGET_PREVIEW_SKIP_GOOGLE_AUTH=true", "BUDGET_ALLOWED_EMAILS=preview@budget.local,ander@budget.local", "BUDGET_ASSISTANT_BASE_URL=", "BUDGET_BANKING_APP_ID=",
+    "BUDGET_BANKING_PRIVATE_KEY=", "BUDGET_VAPID_PUBLIC=", "BUDGET_VAPID_PRIVATE=", "BUDGET_AGENT_RUNTIME_TOKEN=",
+    "BUDGET_MAIL_HOST=127.0.0.1", "BUDGET_MAIL_USER=", "BUDGET_MAIL_PASSWORD=", "BUDGET_MAIL_FROM=budget@budget.local",
+])
+class PlanApiTest {
+    @Autowired lateinit var rest: TestRestTemplate
+    @Autowired lateinit var mapper: ObjectMapper
+    @Autowired lateinit var ledger: LedgerService
+    @Autowired lateinit var mail: MailService
+
+    private fun call(method: HttpMethod, path: String, body: Any? = null): Pair<Int, JsonNode> {
+        val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
+        val r = rest.exchange("/api/v1$path", method, HttpEntity(body?.let(mapper::writeValueAsString), headers), String::class.java)
+        return r.statusCode.value() to mapper.readTree(r.body ?: "{}")
+    }
+    private fun get(path: String) = call(HttpMethod.GET, path).second
+    private fun post(path: String, body: Any) = call(HttpMethod.POST, path, body)
+
+    @BeforeEach fun fill() { ledger.sync(); smtp.mails.clear() }
+
+    @Test
+    fun `plekken, extra's en facturen tellen mee in de vooruitblik`() {
+        val before = get("/plan").path("forecast")
+        assertEquals(12, before.path("months").size())
+        val (_, withPlace) = post("/plan/places", mapOf("name" to "Spaarpot", "kind" to "RESERVE", "balance" to 1000, "rate" to 2.5))
+        assertEquals(before.path("reserve").asDouble() + 1000, withPlace.path("forecast").path("reserve").asDouble(), 0.001)
+        val (_, invest) = post("/plan/places", mapOf("name" to "Beleggen", "kind" to "INVEST", "balance" to 5000))
+        assertEquals(withPlace.path("forecast").path("reserve"), invest.path("forecast").path("reserve"))
+        val linked = invest.path("places").first { it.path("place").path("accountId").isTextual }.path("place")
+        val (_, out) = post("/plan/places", mapOf("accountId" to linked.path("accountId").asText(), "kind" to "OUT"))
+        assertEquals("OUT", out.path("places").first { it.path("place").path("accountId") == linked.path("accountId") }.path("place").path("kind").asText())
+        val next = LocalDate.now().withDayOfMonth(1).plusMonths(1).toString().take(7)
+        val (_, extra) = post("/plan/extras", mapOf("name" to "Pensioen", "amount" to -100, "every" to 1, "start" to next))
+        assertEquals(0, (-100).toBigDecimal().compareTo(extra.path("forecast").path("months")[1].path("extras").decimalValue()))
+        assertEquals(400, post("/plan/extras", mapOf("name" to "Fout", "amount" to -100, "every" to 5, "start" to next)).first)
+        assertEquals(400, post("/plan/places", mapOf("name" to "", "kind" to "RESERVE", "balance" to 1)).first)
+
+        val data = get("/ledger")
+        val income = data.path("categories").first { it.path("sys").asText() == "INKOMEN" }.path("id").asLong()
+        val job = data.path("posts").first { it.path("categoryId").asLong() == income }.path("id").asLong()
+        val (status, plan) = post("/plan/settings", mapOf("reserve" to 10000, "minPay" to 2500, "invoiceOwner" to "ander@budget.local", "invoicePostId" to job))
+        assertEquals(200, status)
+        assertEquals(listOf("F-1"), plan.path("forecast").path("invoices").map { it.path("number").asText() })
+        assertEquals(400, post("/plan/settings", mapOf("invoiceOwner" to "vreemd@example.com")).first)
+    }
+
+    @Test
+    fun `een testmail gaat naar de aanvrager en de maandmail één keer naar iedereen`() {
+        assertEquals("preview@budget.local", post("/mail/test", emptyMap<String, String>()).second.path("to").asText())
+        assertEquals(listOf("preview@budget.local"), smtp.mails.map { it.first })
+        assertTrue(smtp.mails.single().second.contains("[Test] Jullie geld in"))
+        assertTrue(smtp.mails.single().second.contains("text/html"))
+        smtp.mails.clear()
+
+        mail.sendMonthly(mail.lastMonth())
+        assertTrue(smtp.mails.isEmpty()) { "Uitgezet gaat er niets uit" }
+        assertEquals(400, post("/mail", mapOf("on" to true, "to" to listOf("vreemd@example.com"))).first)
+        assertEquals(400, post("/mail", mapOf("on" to true, "to" to emptyList<String>())).first)
+        assertEquals(200, post("/mail", mapOf("on" to true, "to" to listOf("preview@budget.local", "ander@budget.local"))).first)
+        smtp.refuse = "ander@budget.local"
+        mail.sendMonthly(mail.lastMonth())
+        assertEquals(listOf("preview@budget.local"), smtp.mails.map { it.first })
+        assertFalse(get("/mail").path("lastError").isNull)
+        smtp.refuse = ""
+        repeat(2) { mail.sendMonthly(mail.lastMonth()) }
+        assertEquals(listOf("preview@budget.local", "ander@budget.local"), smtp.mails.map { it.first })
+        assertTrue(get("/mail").path("lastError").isNull)
+    }
+
+    @Test
+    fun `namen in de mail worden als tekst getoond`() {
+        post("/plan/places", mapOf("name" to "<img src=x>", "kind" to "RESERVE", "balance" to 1))
+        val html = get("/mail/preview").path("html").asText()
+        assertTrue(html.contains("&lt;img src=x&gt;") && !html.contains("<img"))
+    }
+
+    companion object {
+        private val smtp = FakeSmtp()
+        private val invoices = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            createContext("/api/v1/internal/invoices/snapshot") { x ->
+                val ok = x.requestHeaders.getFirst("X-Service-Token") == "t".repeat(32) && x.requestURI.query == "owner=ander@budget.local"
+                val due = LocalDate.now().plusDays(10)
+                val body = """{"invoices":[{"number":"F-1","customer":"Klant","date":"${due.minusDays(14)}","dueDate":"$due","totalExcl":100.00,"totalIncl":121.00,"status":"OPEN","paidOn":null}]}""".toByteArray()
+                x.sendResponseHeaders(if (ok) 200 else 401, body.size.toLong()); x.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+
+        @JvmStatic @DynamicPropertySource
+        fun ports(registry: DynamicPropertyRegistry) {
+            registry.add("BUDGET_MAIL_PORT") { smtp.port }
+            registry.add("BUDGET_INVOICES_BASE_URL") { "http://127.0.0.1:${invoices.address.port}" }
+            registry.add("BUDGET_INVOICES_TOKEN") { "t".repeat(32) }
+        }
+        @JvmStatic @AfterAll fun stop() { smtp.close(); invoices.stop(0) }
+    }
+}
+
+/** Een mailserver die alles aanneemt en onthoudt: ontvanger en bericht. */
+class FakeSmtp : AutoCloseable {
+    private val socket = ServerSocket(0, 10, InetAddress.getLoopbackAddress())
+    val port get() = socket.localPort
+    val mails = CopyOnWriteArrayList<Pair<String, String>>()
+    @Volatile var refuse = ""
+    init {
+        Thread { while (!socket.isClosed) runCatching { serve(socket.accept()) } }.apply { isDaemon = true }.start()
+    }
+    private fun serve(client: java.net.Socket) = client.use { c ->
+        val input = c.getInputStream().bufferedReader()
+        val out = c.getOutputStream()
+        fun say(text: String) { out.write("$text\r\n".toByteArray()); out.flush() }
+        var to = ""
+        say("220 test")
+        while (true) {
+            val line = input.readLine() ?: return
+            when {
+                line.startsWith("RCPT", true) -> { to = line.substringAfter('<').substringBefore('>'); say(if (to == refuse) "550 nee" else "250 ok") }
+                line.startsWith("DATA", true) -> {
+                    say("354 ga door")
+                    mails += to to generateSequence { input.readLine() }.takeWhile { it != "." }.joinToString("\n")
+                    say("250 ok")
+                }
+                line.startsWith("QUIT", true) -> { say("221 dag"); return }
+                else -> say("250 ok")
+            }
+        }
+    }
+    override fun close() = socket.close()
+}

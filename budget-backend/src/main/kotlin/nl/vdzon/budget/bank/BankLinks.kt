@@ -17,13 +17,13 @@ import java.util.UUID
 
 /** De toestemming voor één rekening. */
 data class BankLink(val accountId: String, val uid: String, val iban: String, val name: String, val sessionId: String,
-    val validUntil: Instant, val balances: String?)
+    val validUntil: Instant, val balances: String?, val bank: Bank = Bank.ABN_AMRO)
 
 /** Een opgeslagen boeking: de JSON van de bank en de id die wij eraan gaven. */
 data class RawBooking(val id: String, val accountId: String, val bookingDate: LocalDate, val payload: String)
 
-/** Wat er bij het ophalen gebeurde, per rekening. */
-data class FetchResult(val accounts: Int, val bookings: Int, val failed: List<String>)
+/** Wat er bij het ophalen gebeurde, per rekening; [skipped] zijn boekingen in een andere valuta dan de euro. */
+data class FetchResult(val accounts: Int, val bookings: Int, val failed: List<String>, val skipped: List<String> = emptyList())
 
 /**
  * De rekeningen die de budget-app zelf bij de bank ophaalt, en de ruwe boekingen. De bank staat
@@ -36,9 +36,9 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
     private val zone = ZoneId.of("Europe/Amsterdam")
     private val lock = Any()
 
-    fun links(): List<BankLink> = jdbc.query("select account_id, uid, iban, name, session_id, valid_until, balances from bank_link order by iban") { rs, _ ->
+    fun links(): List<BankLink> = jdbc.query("select account_id, uid, iban, name, session_id, valid_until, balances, bank from bank_link order by bank, iban, account_id") { rs, _ ->
         BankLink(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-            rs.getTimestamp(6).toInstant(), rs.getString(7))
+            rs.getTimestamp(6).toInstant(), rs.getString(7), Bank.of(rs.getString(8)) ?: Bank.ABN_AMRO)
     }
 
     fun fetchedAt(): Instant? = setting("bankFetchedAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
@@ -51,11 +51,14 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
             jdbc.update("insert into setting (name, val) values (?, ?)", name, value)
     }
 
-    private fun saveLink(link: BankLink) {
-        // Een nieuwe toestemming voor hetzelfde rekeningnummer vervangt de oude.
-        jdbc.update("delete from bank_link where account_id = ? or (iban <> '' and iban = ?)", link.accountId, link.iban)
-        jdbc.update("insert into bank_link (account_id, uid, iban, name, session_id, valid_until, balances) values (?, ?, ?, ?, ?, ?, ?)",
-            link.accountId, link.uid, link.iban, link.name, link.sessionId, Timestamp.from(link.validUntil), link.balances)
+    private fun saveLinks(links: List<BankLink>) {
+        // Een nieuwe toestemming voor hetzelfde rekeningnummer vervangt de oude. Eerst alles weg, dan pas
+        // erbij: binnen één toestemming kunnen meer rekeningen hetzelfde nummer hebben.
+        links.forEach { jdbc.update("delete from bank_link where account_id = ? or (iban <> '' and iban = ?)", it.accountId, it.iban) }
+        links.forEach { link ->
+            jdbc.update("insert into bank_link (account_id, uid, iban, name, session_id, valid_until, balances, bank) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                link.accountId, link.uid, link.iban, link.name, link.sessionId, Timestamp.from(link.validUntil), link.balances, link.bank.name)
+        }
     }
 
     /**
@@ -65,7 +68,7 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
     fun adopt(): Int {
         if (links().isNotEmpty() || adoptFrom == null) return 0
         val accounts = adoptFrom.handover()
-        tx.executeWithoutResult { accounts.forEach(::saveLink) }
+        tx.executeWithoutResult { saveLinks(accounts) }
         if (accounts.isNotEmpty()) log.info("Bankkoppeling overgenomen van robberts-assistent: {} rekening(en)", accounts.size)
         return accounts.size
     }
@@ -82,6 +85,7 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
         val today = LocalDate.now(zone)
         val from = today.minusDays(89)
         val failed = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
         var count = 0
         val links = links()
         links.forEach { link ->
@@ -89,8 +93,11 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
             runCatching {
                 val occurrences = mutableMapOf<String, Int>()
                 val seen = LinkedHashMap<String, Pair<ParsedBooking, JsonNode>>()
+                var foreign = 0
                 bank.transactions(link.uid, from, today).forEach { json ->
                     if (json.path("status").asText("BOOK") != "BOOK") return@forEach
+                    // Het huishoudboekje rekent alleen in euro's; zo'n boeking slaan we over, maar we zeggen het wel.
+                    if (json.path("transaction_amount").path("currency").asText() != "EUR") { foreign++; return@forEach }
                     val booking = parseBooking(link.accountId, json, occurrences)
                     // De bank kan boekingen buiten de gevraagde periode meesturen; die laten we liggen.
                     if (booking.date < from || booking.date > today) return@forEach
@@ -110,15 +117,16 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
                     if (balances != null) jdbc.update("update bank_link set balances = ? where account_id = ?", balances, link.accountId)
                 }
                 count += seen.size
+                if (foreign > 0) skipped += "${link.bank.label} ${link.iban}: $foreign ${if (foreign == 1) "boeking" else "boekingen"} niet in euro's overgeslagen"
             }.onFailure {
                 log.warn("Ophalen bij de bank mislukt voor een rekening: {}", it.message)
                 failed += "${link.iban}: ${it.message}"
             }
         }
         if (links.isNotEmpty() && failed.size < links.size) putSetting("bankFetchedAt", Instant.now().toString())
-        putSetting("bankWarnings", failed.joinToString("\n"))
+        putSetting("bankWarnings", (failed + skipped).joinToString("\n"))
         log.info("Bij de bank opgehaald: {} boekingen van {} rekening(en), {} mislukt", count, links.size, failed.size)
-        FetchResult(links.size, count, failed)
+        FetchResult(links.size, count, failed, skipped)
     }
 
     /**
@@ -155,36 +163,46 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
 
     // ------------------------------------------------------------ toestemming geven
 
-    /** Begint een nieuwe toestemming bij ABN AMRO voor alle bekende eigen rekeningen. */
-    fun connect(ownIbans: List<String>): String {
+    /**
+     * Begint een nieuwe toestemming bij [at]. Bij ABN AMRO vragen we om alle bekende eigen rekeningen;
+     * bij de andere banken kies je daar zelf wat je deelt.
+     */
+    fun connect(ownIbans: List<String>, at: Bank = Bank.ABN_AMRO): String {
         val state = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) })
         jdbc.update("delete from bank_pending where expires_at < ?", Timestamp.from(Instant.now()))
-        jdbc.update("insert into bank_pending (state, expires_at) values (?, ?)", state, Timestamp.from(Instant.now().plusSeconds(900)))
-        val ibans = (links().map { it.iban } + ownIbans).map(::normalizeIban)
+        jdbc.update("insert into bank_pending (state, expires_at, bank) values (?, ?, ?)", state, Timestamp.from(Instant.now().plusSeconds(900)), at.name)
+        val ibans = if (at != Bank.ABN_AMRO) emptyList() else (links().map { it.iban } + ownIbans).map(::normalizeIban)
             .filter { it.matches(Regex("NL[0-9]{2}ABNA[0-9]{10}")) }.distinct()
-        return bank.start(state, ibans)
+        return bank.start(at, state, ibans)
     }
 
     /** De bank komt terug: bewaar de nieuwe toestemmingen. Geeft het aantal rekeningen. */
     fun callback(state: String, code: String?, error: String?): Int {
         if (state.length !in 40..100) return 0
-        val valid = tx.execute {
-            val pending = jdbc.query("select expires_at from bank_pending where state = ?", { rs, _ -> rs.getTimestamp(1).toInstant() }, state).firstOrNull()
+        val at = tx.execute {
+            val pending = jdbc.query("select expires_at, bank from bank_pending where state = ?",
+                { rs, _ -> rs.getTimestamp(1).toInstant() to Bank.of(rs.getString(2)) }, state).firstOrNull()
             jdbc.update("delete from bank_pending where state = ?", state)
-            pending != null && pending > Instant.now()
-        } == true
-        if (!valid || error != null || code.isNullOrBlank()) return 0
+            pending?.takeIf { (until) -> until > Instant.now() }?.second
+        }
+        if (at == null || error != null || code.isNullOrBlank()) return 0
         val session = bank.session(code)
         val until = Instant.parse(session.path("access").path("valid_until").asText())
-        val accounts = session.path("accounts").map { a ->
-            val iban = normalizeIban(a.path("account_id").path("iban").asText())
+        // Revolut geeft per valuta een rekening, soms met hetzelfde rekeningnummer; alleen de euro's doen mee.
+        val euro = session.path("accounts").filter { it.path("currency").asText("").ifBlank { "EUR" } in setOf("EUR", "XXX") }
+        fun ibanOf(a: JsonNode) = normalizeIban(a.path("account_id").path("iban").asText(""))
+        val shared = euro.groupingBy(::ibanOf).eachCount().filterValues { it > 1 }.keys
+        val accounts = euro.map { a ->
+            val iban = ibanOf(a)
             val hash = a.path("identification_hash").asText()
             require(iban.isNotBlank() || hash.isNotBlank())
-            BankLink(bankAccountId(iban, hash), a.path("uid").asText().also { UUID.fromString(it) }, iban,
-                a.path("name").asText("Betaalrekening"), session.path("session_id").asText(), until, null)
+            // Delen twee rekeningen een nummer, dan houdt de hash van de bank ze uit elkaar.
+            BankLink(bankAccountId(if (iban in shared && hash.isNotBlank()) "" else iban, hash), a.path("uid").asText().also { UUID.fromString(it) }, iban,
+                a.path("name").asText("").ifBlank { if (at == Bank.ABN_AMRO) "Betaalrekening" else at.label },
+                session.path("session_id").asText(), until, null, at)
         }
-        tx.executeWithoutResult { accounts.forEach(::saveLink) }
-        log.info("Nieuwe banktoestemming voor {} rekening(en), geldig tot {}", accounts.size, until)
+        tx.executeWithoutResult { saveLinks(accounts) }
+        log.info("Nieuwe banktoestemming bij {} voor {} rekening(en), geldig tot {}", at.label, accounts.size, until)
         return accounts.size
     }
 }

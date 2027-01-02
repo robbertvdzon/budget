@@ -100,6 +100,7 @@ const paths: Record<string, string> = {
   target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   tag: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
   rule: 'M4 6h10M4 12h16M4 18h7M18 4v4M15 16v4',
+  mail: 'M3 6h18v12H3zM3 7l9 7 9-7',
   card: 'M3 6h18v12H3zM3 10h18',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',

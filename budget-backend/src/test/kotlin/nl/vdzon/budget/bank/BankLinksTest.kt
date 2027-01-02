@@ -27,7 +27,14 @@ class BankLinksTest {
     private val uid = UUID.randomUUID().toString()
     private val today = LocalDate.now(java.time.ZoneId.of("Europe/Amsterdam"))
 
-    private class FakeBank(val rows: () -> List<JsonNode>, mapper: ObjectMapper) : EnableBanking("app", "", "https://x", mapper) {
+    private class FakeBank(val rows: () -> List<JsonNode>, mapper: ObjectMapper, val session: JsonNode? = null) : EnableBanking("app", "", "https://x", mapper) {
+        var auth: JsonNode? = null
+        override fun session(code: String): JsonNode = session!!
+        override fun request(path: String, body: Any?): JsonNode = when {
+            path.startsWith("/aspsps") -> jacksonObjectMapper().readTree("""{"aspsps":[{"name":"ABN AMRO","maximum_consent_validity":100},{"name":"Revolut","maximum_consent_validity":100},{"name":"Trade Republic","maximum_consent_validity":100}]}""")
+            path == "/auth" -> { auth = jacksonObjectMapper().valueToTree(body); jacksonObjectMapper().readTree("""{"url":"https://tilisy.enablebanking.com/x"}""") }
+            else -> error(path)
+        }
         override fun transactions(uid: String, from: LocalDate, to: LocalDate) = rows()
         override fun balances(uid: String): JsonNode = jacksonObjectMapper().readTree(
             """[{"balance_type":"ITAV","balance_amount":{"amount":"10.00","currency":"EUR"}},{"balance_type":"CLBD","balance_amount":{"amount":"123.45","currency":"EUR"}}]""")
@@ -99,6 +106,55 @@ class BankLinksTest {
         val result = links(rows).fetch()
         assertEquals(1, result.failed.size)
         assertEquals(0, jdbc.queryForObject("select count(*) from bank_raw", Int::class.java))
+    }
+
+    private fun session(vararg accounts: String) = mapper.readTree(
+        """{"session_id":"s2","access":{"valid_until":"${Instant.now().plusSeconds(86400)}"},"accounts":[${accounts.joinToString(",")}]}""")
+    private fun account(iban: String, hash: String, currency: String, name: String = "") =
+        """{"uid":"${UUID.randomUUID()}","account_id":{"iban":"$iban"},"identification_hash":"$hash","currency":"$currency","name":"$name"}"""
+
+    @Test
+    fun `een tweede bank koppelen laat de eerste staan en neemt alleen de eurorekeningen mee`() {
+        val bank = FakeBank({ emptyList() }, mapper, session(account("LT601010012345678901", "h1", "EUR"), account("LT601010012345678901", "h2", "USD")))
+        val links = BankLinks(jdbc, tx, mapper, bank, null)
+        links.connect(listOf("NL02ABNA0123456789"), Bank.REVOLUT)
+        assertEquals("Revolut", bank.auth!!.path("aspsp").path("name").asText())
+        assertTrue(bank.auth!!.path("access").path("accounts").isMissingNode)
+        val state = bank.auth!!.path("state").asText()
+        assertEquals(1, links.callback(state, "code", null))
+        assertEquals(0, links.callback(state, "code", null), "een state werkt maar één keer")
+        assertEquals(listOf(Bank.ABN_AMRO, Bank.REVOLUT), links.links().map { it.bank })
+        assertEquals("Revolut", links.links().last().name)
+        assertEquals(bankAccountId("LT601010012345678901", ""), links.links().last().accountId)
+    }
+
+    @Test
+    fun `rekeningen met hetzelfde nummer blijven allebei bestaan, ook na vernieuwen`() {
+        val bank = FakeBank({ emptyList() }, mapper, session(account("LT601010012345678901", "h1", "EUR", "Hoofd"), account("LT601010012345678901", "h2", "EUR", "Potje")))
+        val links = BankLinks(jdbc, tx, mapper, bank, null)
+        repeat(2) {
+            links.connect(emptyList(), Bank.REVOLUT)
+            assertEquals(2, links.callback(bank.auth!!.path("state").asText(), "code", null))
+        }
+        assertEquals(listOf("Hoofd", "Potje"), links.links().filter { it.bank == Bank.REVOLUT }.map { it.name }.sorted())
+    }
+
+    @Test
+    fun `bij ABN AMRO vraagt de app om de bekende rekeningen`() {
+        val bank = FakeBank({ emptyList() }, mapper)
+        BankLinks(jdbc, tx, mapper, bank, null).connect(listOf("NL02ABNA0123456789", "LT601010012345678901"))
+        assertEquals("ABN AMRO", bank.auth!!.path("aspsp").path("name").asText())
+        assertEquals(listOf("NL91ABNA0417164300", "NL02ABNA0123456789"), bank.auth!!.path("access").path("accounts").map { it.path("iban").asText() })
+    }
+
+    @Test
+    fun `een boeking in vreemde valuta wordt gemeld en houdt de rest niet tegen`() {
+        val dollars = mapper.readTree(booking(today, "20.00", true, "U1", "Hotel").toString().replace("EUR", "USD"))
+        val result = links(listOf(booking(today, "5.00", true, "A1", "Koffie"), dollars)).fetch()
+        assertEquals(1, result.bookings)
+        assertTrue(result.failed.isEmpty())
+        assertEquals(1, result.skipped.size)
+        assertTrue("niet in euro's" in jdbc.queryForObject("select val from setting where name = 'bankWarnings'", String::class.java)!!)
     }
 
     companion object {

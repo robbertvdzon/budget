@@ -26,6 +26,15 @@ import java.util.UUID
 class BankUnavailableException(val status: Int? = null) :
     RuntimeException("De bank is tijdelijk niet bereikbaar, of de toestemming moet worden vernieuwd" + (status?.let { " (status $it)" } ?: ""))
 
+/** De banken die je kunt koppelen; [label] is precies de naam waaronder Enable Banking ze in Nederland kent. */
+enum class Bank(val label: String) {
+    ABN_AMRO("ABN AMRO"), REVOLUT("Revolut"), TRADE_REPUBLIC("Trade Republic");
+
+    companion object {
+        fun of(key: String?): Bank? = entries.firstOrNull { it.name == key }
+    }
+}
+
 /**
  * De bank via Enable Banking: alleen rekeninginformatie lezen (AIS), geen betalingen. Dezelfde
  * Enable Banking-app als robberts-assistent eerder gebruikte, zodat de bestaande toestemmingen
@@ -58,11 +67,14 @@ open class EnableBanking(private val appId: String, privateKeyBase64: String, pr
         return mapper.readTree(response.body())
     }
 
-    /** Het adres waar je bij ABN AMRO toestemming geeft; daarna komt de bank terug op [redirectUrl]. */
-    fun start(state: String, ibans: List<String>): String {
-        val bank = request("/aspsps?country=NL").path("aspsps").firstOrNull { it.path("name").asText() == "ABN AMRO" }
+    /**
+     * Het adres waar je bij [bank] toestemming geeft; daarna komt de bank terug op [redirectUrl].
+     * Zonder [ibans] kies je bij de bank zelf welke rekeningen je deelt.
+     */
+    fun start(bank: Bank, state: String, ibans: List<String>): String {
+        val aspsp = request("/aspsps?country=NL").path("aspsps").firstOrNull { it.path("name").asText() == bank.label }
             ?: throw BankUnavailableException()
-        val validity = bank.path("maximum_consent_validity").asLong()
+        val validity = aspsp.path("maximum_consent_validity").asLong()
         check(validity > 0)
         val url = request("/auth", mapOf(
             "access" to buildMap<String, Any> {
@@ -71,14 +83,14 @@ open class EnableBanking(private val appId: String, privateKeyBase64: String, pr
                 put("balances", true)
                 if (ibans.isNotEmpty()) put("accounts", ibans.map { mapOf("iban" to it) })
             },
-            "aspsp" to mapOf("name" to "ABN AMRO", "country" to "NL"), "state" to state,
+            "aspsp" to mapOf("name" to bank.label, "country" to "NL"), "state" to state,
             "redirect_url" to redirectUrl, "psu_type" to "personal")).path("url").asText()
         val uri = URI.create(url)
         check(uri.scheme == "https" && (uri.host == "enablebanking.com" || uri.host.endsWith(".enablebanking.com")))
         return url
     }
 
-    fun session(code: String): JsonNode = request("/sessions", mapOf("code" to code))
+    open fun session(code: String): JsonNode = request("/sessions", mapOf("code" to code))
 
     /** Alle geboekte transacties van één rekening tussen [from] en [to], alle pagina's. */
     open fun transactions(uid: String, from: LocalDate, to: LocalDate): List<JsonNode> {

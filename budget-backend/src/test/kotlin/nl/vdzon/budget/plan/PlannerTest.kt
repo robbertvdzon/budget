@@ -1,0 +1,113 @@
+package nl.vdzon.budget.plan
+
+import nl.vdzon.budget.ledger.Budget
+import nl.vdzon.budget.ledger.BudgetLine
+import nl.vdzon.budget.ledger.Category
+import nl.vdzon.budget.ledger.Post
+import nl.vdzon.budget.ledger.Txn
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.YearMonth
+
+class PlannerTest {
+    private val today = LocalDate.of(2027, 1, 10)
+    private val categories = listOf(Category(1, "Salaris", "", "", "INCOME", 1, ""), Category(2, "Wonen", "", "", "EXPENSE", 2, ""), Category(3, "Sparen", "", "", "EXCLUDED", 3, ""))
+    private val posts = listOf(Post(11, 1, "Loon"), Post(12, 1, "Opdrachten"), Post(21, 2, "Huur"), Post(22, 2, "Dak", type = Post.ONCE), Post(31, 3, "Spaarpot"))
+    private fun flat(post: Long, amount: Int) = BudgetLine(post, List(12) { BigDecimal(amount) })
+    private val budget = Budget(1, "Plan", 2027, true, null, 1, listOf(flat(11, 3000), flat(12, 500), flat(21, 3600),
+        BudgetLine(22, List(12) { BigDecimal(if (it == 1) 2000 else 0) }), flat(31, 400)))
+    private fun txn(post: Long?, amount: Int, date: LocalDate = today, description: String = "") =
+        Txn("$post$amount$date", 1, "a", date, BigDecimal(amount), "", "", description, "", "", "", "", null, post, "RULE", null)
+    private fun books(vararg rows: Txn) = Books(emptyList(), categories, posts, listOf(budget), rows.toList())
+    private fun place(kind: PlaceKind, amount: Int, name: String = kind.name, rate: String? = null, limit: Int? = null, until: LocalDate? = null, after: String? = null) =
+        Place(0, null, name, kind, BigDecimal(amount), today, rate?.toBigDecimal(), limit?.toBigDecimal(), until, after?.toBigDecimal(), null)
+    private fun same(expected: Int, actual: BigDecimal) = assertEquals(0, BigDecimal(expected).compareTo(actual)) { "verwacht $expected, was $actual" }
+    private fun invoice(amount: Int, on: LocalDate?) = ExpectedInvoice("1", "Klant", today, BigDecimal(amount), false, on)
+
+    @Test
+    fun `de lopende maand telt alleen wat nog moet komen en de rest het hele budget`() {
+        val f = Planner.forecast(books(txn(21, -1000), txn(11, 3000)), PlanSettings(), listOf(place(PlaceKind.PAY, 5000)), emptyList(), null, today)
+        same(500, f.months[0].income); same(2600, f.months[0].expenses); same(2900, f.months[0].pay)
+        // Februari heeft het dak; sparen telt niet als uitgave.
+        same(5600, f.months[1].expenses); same(3500, f.months[1].income)
+        assertEquals(12, f.months.size)
+    }
+
+    @Test
+    fun `eenmalige en gestopte posten komen het jaar erna niet terug`() {
+        val f = Planner.forecast(books(), PlanSettings(), emptyList(), emptyList(), null, LocalDate.of(2027, 6, 1))
+        same(3600, f.months.first { it.month == "2028-02" }.expenses)
+        val stopped = Books(emptyList(), categories, posts.map { if (it.id == 21L) it.copy(end = "2027-03") else it }, listOf(budget), emptyList())
+        same(0, Planner.forecast(stopped, PlanSettings(), emptyList(), emptyList(), null, today).months[3].expenses)
+    }
+
+    @Test
+    fun `de buffer is het diepste punt plus wat je achter de hand houdt en beleggingen tellen niet mee`() {
+        val f = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 5000), place(PlaceKind.RESERVE, 20000), place(PlaceKind.INVEST, 90000), place(PlaceKind.PENSION, 90000)), emptyList(), null, today)
+        // Elke maand 100 tekort en in februari 2000 extra: 3200 in een jaar.
+        same(21800, f.lowest); same(13200, f.needed); same(11800, f.free)
+    }
+
+    @Test
+    fun `extra's vallen in hun eigen maanden en de lopende maand alleen als de dag nog komt`() {
+        val extras = listOf(Extra(1, "Pensioen", BigDecimal(-1000), 1, "2026-01", "", 5), Extra(2, "Zomer", BigDecimal(-800), 1, "2027-07", "2027-08"),
+            Extra(3, "Bonus", BigDecimal(300), 0, "2027-03"), Extra(4, "Kwartaal", BigDecimal(-50), 3, "2026-11"))
+        val f = Planner.forecast(books(), PlanSettings(), emptyList(), extras, null, today)
+        same(0, f.months[0].extras); same(-1050, f.months[1].extras); same(-700, f.months[2].extras); same(-1800, f.months[6].extras)
+    }
+
+    @Test
+    fun `facturen gaan voor op de schatting`() {
+        val settings = PlanSettings(invoicePostId = 12)
+        fun run(list: List<ExpectedInvoice>?) = Planner.forecast(books(), settings, emptyList(), emptyList(), list, today).months
+        val sent = run(listOf(invoice(200, LocalDate.of(2027, 2, 3)), invoice(100, LocalDate.of(2027, 4, 3)), invoice(900, LocalDate.of(2027, 5, 3)), invoice(700, null)))
+        same(200, sent[1].invoices); assertFalse(sent[1].invoicesEstimated)
+        // Zonder factuur, of ver weg met pas een deel, geldt het budget.
+        same(500, sent[2].invoices); assertTrue(sent[2].invoicesEstimated)
+        same(500, sent[3].invoices); same(900, sent[4].invoices)
+        same(500, run(null)[1].invoices)
+    }
+
+    @Test
+    fun `tekort op de betaalrekening vraagt om een overboeking en te veel levert een spaartip op`() {
+        val saving = place(PlaceKind.RESERVE, 19500, "Spaar", "4", 20000, LocalDate.of(2027, 2, 15), "2.75")
+        val low = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 3000), saving), emptyList(), null, today).tips
+        // Maart eindigt op 3000 - 2300 = 700; tot 2500 is dat 1800.
+        assertTrue(low.first().title.contains("1.800") && low.first().text.contains("Spaar")) { low.toString() }
+        assertTrue(low.any { it.title.contains("verandert na 15 februari 2027") })
+        val high = Planner.forecast(books(), PlanSettings(), listOf(place(PlaceKind.PAY, 10000), saving), emptyList(), null, today).tips
+        assertTrue(high.any { it.title.contains("5.200 te veel") && it.text.contains("eerste €\u00a0500") }) { high.toString() }
+    }
+
+    @Test
+    fun `rente kent een grens en een einddatum`() {
+        val p = place(PlaceKind.RESERVE, 30000, "Spaar", "4", 20000, LocalDate.of(2027, 2, 28), "2")
+        same(1000, p.yearly(today)!!); same(600, p.yearly(LocalDate.of(2027, 3, 1))!!)
+        same(4, p.rateFor(BigDecimal.ZERO, today)!!); same(2, p.rateFor(BigDecimal(20000), today)!!)
+    }
+
+    @Test
+    fun `openstaande facturen rekenen met het betaalgedrag van de klant`() {
+        fun inv(n: String, customer: String, due: LocalDate, status: String, paid: LocalDate? = null) = Invoice(n, customer, due.minusDays(30), due, BigDecimal(100), BigDecimal(121), status, paid)
+        val list = listOf(inv("2026-1", "Traag", LocalDate.of(2026, 11, 1), "PAID", LocalDate.of(2026, 11, 21)), inv("2027-1", "Traag", LocalDate.of(2027, 1, 20), "OPEN"),
+            inv("2027-2", "Vlot", LocalDate.of(2027, 1, 5), "OVERDUE"), inv("2027-3", "Vlot", LocalDate.of(2026, 10, 1), "OVERDUE"),
+            inv("2027-4", "Vlot", LocalDate.of(2027, 1, 9), "OVERDUE"), inv("2027-5", "Vlot", LocalDate.of(2027, 1, 20), "CREDITED"))
+        val result = InvoiceOutlook.expected(list, listOf(txn(null, 121, today, "factuur 2027-4 bedankt"), txn(null, 121, today, "factuur 2027-10")), today).associateBy { it.number }
+        assertEquals(setOf("2027-1", "2027-2", "2027-3"), result.keys)
+        assertEquals(LocalDate.of(2027, 2, 9), result.getValue("2027-1").expectedOn)
+        assertEquals(LocalDate.of(2027, 1, 17), result.getValue("2027-2").expectedOn)
+        assertEquals(null, result.getValue("2027-3").expectedOn)
+        same(100, result.getValue("2027-1").amount)
+    }
+
+    @Test
+    fun `het maandverslag telt ook wat nog niet is ingedeeld`() {
+        val r = Planner.report(books(txn(21, -3700), txn(11, 3000), txn(null, -50), txn(31, -400)), PlanSettings(), YearMonth.of(2027, 1))
+        same(3000, r.income); same(3750, r.expenses); same(3600, r.expensesBudget); assertEquals(1, r.open); same(50, r.openAmount)
+        same(-750, r.year); same(-100, r.yearBudget)
+    }
+}

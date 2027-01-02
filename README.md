@@ -8,13 +8,12 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
 
 ## Hoe het werkt
 
-- **Bankgegevens** haalt de app sinds 31 dec 2026 zelf bij ABN AMRO op via Enable Banking (alleen lezen,
-  vier keer per dag; `bank/`). De bestaande toestemmingen zijn eenmalig overgenomen van
-  [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent), dat zijn boekingen nu hier
-  ophaalt (`/api/v1/internal/bank/*`). Toestemming vernieuwen: Meer › Rekeningen.
-  Die praat als enige met de bank. Deze app haalt elk halfuur de boekingen op via
-  `GET /api/v1/internal/banking/ledger` (cluster-intern, alleen lezen, gedeeld geheim) en bewaart
-  een eigen kopie. Er gaat niets terug.
+- **Bankgegevens** haalt de app zelf op via Enable Banking (alleen lezen, vier keer per dag; `bank/`):
+  bij ABN AMRO, Revolut en Trade Republic (`Bank` in `EnableBanking.kt`). Koppelen en toestemming
+  vernieuwen gaat per bank onder *Meer › Rekeningen*; bij de bank kies je welke rekeningen je deelt.
+  De app rekent in euro's: een boeking in een andere valuta slaat hij over en meldt hij op dat scherm.
+  [robberts-assistent](https://github.com/robbertvdzon/robberts-assistent) haalt zijn boekingen hier op
+  (`/api/v1/internal/bank/*`) en krijgt alleen de rekeningen van ABN AMRO.
 - **Creditcard**: de bank geeft van een creditcard alleen de afrekening per maand door. De losse
   aankopen lees je zelf in onder *Meer › Rekeningen › Creditcard*: kies het afschrift (pdf) dat je
   bij ICS downloadt, één of meer tegelijk. Elke aankoop staat daarna als gewone betaling onder een
@@ -110,6 +109,18 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   het meer wordt dan begroot. Alleen een nieuwe boeking geeft een bericht, een eigen wijziging niet.
   Ook een afschrijving van iets waarmee je via een bezuinigingsplan gestopt bent, geeft een bericht.
   Een melding over een budget opent de categorie op de maand waar ze over gaat.
+- **Vooruitblik** (*Meer › Vooruitblik*, `plan/`): de stand per maand voor het komende jaar. Begint bij wat er
+  nu op de betaalrekeningen en spaarrekeningen staat en telt het budget erbij op; in de lopende maand alleen wat
+  nog moet komen. Wat niet in het budget staat (pensioeninleg, minder salaris in de zomer) vul je apart in.
+  De *buffer* is wat er nodig is om ook op het laagste punt nog het gekozen bedrag over te houden; beleggingen
+  en pensioen tellen daar niet in mee. De app zegt wanneer je moet overboeken en wanneer er te veel op de
+  betaalrekening staat. Rentes vul je zelf in.
+- **Facturen** in de vooruitblik komen alleen-lezen uit de facturatie-app. Een openstaande factuur telt zonder
+  btw mee rond de dag waarop die klant meestal betaalt; na zestig dagen te laat telt hij niet meer. Zonder
+  factuur geldt het bedrag uit het budget, als schatting.
+- **Maandmail** (*Meer › Maandmail*): op de 3e van de maand, of uiterlijk de 10e als het eerder niet lukte, naar
+  wie je kiest uit de mensen die mogen inloggen. Er staat een voorbeeld in beeld, en je stuurt er jezelf een
+  testmail mee. Versturen kan pas met `BUDGET_MAIL_*` in `secrets.env` (zie `secrets.example.env`).
 
 ## Opbouw
 
