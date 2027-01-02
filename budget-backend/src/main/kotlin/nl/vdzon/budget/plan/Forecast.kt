@@ -18,26 +18,17 @@ data class PlanSettings(
     val minimum: BigDecimal = BigDecimal(15_000),
     /** Van welke administratie de facturen komen, en voor welke post ze in de plaats komen; leeg/0 = niet gebruiken. */
     val invoiceOwner: String = "", val invoicePostId: Long = 0,
-    /** De rekening waar alle automatische betalingen vanaf gaan; leeg = geen maandplan. */
+    /** De rekening waar alle automatische betalingen vanaf gaan; leeg = geen geldplan. */
     val mainAccount: String = "",
-    /** Wat er op die rekening extra blijft staan, boven op wat er die maand af gaat. */
-    val mainBuffer: BigDecimal = BigDecimal(2_000),
-    /** Wat er elke dag vanaf die rekening naar de rekening voor dagelijkse betalingen gaat. */
-    val mainDaily: BigDecimal = BigDecimal.ZERO,
+    /** Wat daar boven staat, gaat naar het spaargeld; 0 = geen maximum. */
+    val mainMax: BigDecimal = BigDecimal(7_000),
+    /** Dreigt het daar onder te komen, dan moet er geld bij. */
+    val mainAlarm: BigDecimal = BigDecimal(500),
+    /** De rekening om mee te betalen, en wat er elke dag vanaf het spaargeld bij komt. */
+    val dailyAccount: String = "", val daily: BigDecimal = BigDecimal(125),
+    /** Wat er op die rekening als buffer hoort te staan, en vanaf wanneer er geld bij moet. */
+    val dailyBuffer: BigDecimal = BigDecimal(2_000), val dailyAlarm: BigDecimal = BigDecimal(1_000),
 )
-
-/** Een grote betaling die niet elke maand komt. */
-data class LargePayment(val name: String, val amount: BigDecimal)
-data class MainMonth(val month: String,
-    /** Wat er in de maand af gaat: wat naar de dagelijkse rekening gaat, en al het andere. */
-    val automatic: BigDecimal, val daily: BigDecimal, val large: List<LargePayment>,
-    /** Wat er aan het begin van de maand staat, na de eenmalige overboeking van nu, en wat er over is als alles is afgeschreven en het inkomen nog moet komen. */
-    val start: BigDecimal, val lowest: BigDecimal)
-data class MainPlan(val name: String, val savingsName: String, val balance: BigDecimal, val buffer: BigDecimal,
-    /** Wat er nu moet staan om zonder bijstorten het jaar door te komen; [transfer] is wat er meer staat (negatief = te weinig). */
-    val needed: BigDecimal, val transfer: BigDecimal,
-    /** Het spaargeld na die overboeking. */
-    val savings: BigDecimal, val months: List<MainMonth>)
 
 data class ForecastMonth(val month: String, val income: BigDecimal, val expenses: BigDecimal, val extras: BigDecimal,
     /** Het deel van [income] dat van de facturen komt, en of dat echte facturen zijn of een schatting uit het budget. */
@@ -54,8 +45,10 @@ data class Forecast(val budget: String, val months: List<ForecastMonth>, val pay
     val lowest: BigDecimal, val lowestMonth: String?,
     /** Wat er op het laagste punt boven [minimum] zit (negatief = tekort). */
     val free: BigDecimal, val tips: List<Tip>, val invoices: List<ExpectedInvoice>, val warnings: List<String>,
-    /** Met een maandplan gaat wat niet nodig is naar het spaargeld; dan gaan [lowest] en [minimum] over beide samen. */
-    val main: MainPlan? = null)
+    /** Met een geldplan gaat wat niet nodig is naar het spaargeld; dan gaan [lowest] en [minimum] over beide samen. */
+    val flow: Flow? = null, val schedule: Schedule? = null, val status: PlanStatus = PlanStatus.UNKNOWN,
+    /** Wat er nu moet gebeuren, ook zonder geldplan. */
+    val actions: List<Action> = emptyList(), val upcoming: List<Upcoming> = emptyList())
 
 data class ReportRow(val name: String, val icon: String, val income: Boolean, val budget: BigDecimal, val actual: BigDecimal)
 data class MonthReport(val month: YearMonth, val budget: String, val rows: List<ReportRow>, val incomeBudget: BigDecimal, val income: BigDecimal,
@@ -89,6 +82,7 @@ class Books(val accounts: List<Account>, val categories: List<Category>, val pos
 
 object Planner {
     const val HORIZON = 12
+    const val NO_BALANCE = "Van "
     private val ZERO = BigDecimal.ZERO
     private val hundred = BigDecimal(100)
     private fun Iterable<BigDecimal>.total() = fold(ZERO, BigDecimal::add)
@@ -98,7 +92,7 @@ object Planner {
         if (planned.signum() >= 0) (planned - done).max(ZERO) else (planned - done).min(ZERO)
 
     fun forecast(books: Books, settings: PlanSettings, places: List<Place>, extras: List<Extra>, invoices: List<ExpectedInvoice>?,
-        today: LocalDate, warnings: List<String> = emptyList()): Forecast {
+        today: LocalDate, warnings: List<String> = emptyList(), expiring: List<Pair<String, LocalDate>> = emptyList()): Forecast {
         val now = YearMonth.from(today)
         val invoicePost = settings.invoicePostId.takeIf { it != 0L && books.kindOf(it) == Knowledge.INCOME }
         val pay = places.filter { it.kind == PlaceKind.PAY }.map { it.amount }.total()
@@ -134,78 +128,43 @@ object Planner {
             cumulative += net
             ForecastMonth(month.toString(), income, expenses, extra, fromInvoices, invoicePost != null && !useSent, net, pay + cumulative, pay + saved + cumulative)
         }
-        val main = mainPlan(books, settings, places, extras, months, today)
-        fun level(m: ForecastMonth) = if (main == null) m.pay else m.total
-        val start = if (main == null) pay else pay + saved
+        val flow = FlowPlanner.flow(books, settings, places, today)
+        fun level(m: ForecastMonth) = if (flow == null) m.pay else m.total
+        val start = if (flow == null) pay else pay + saved
         val low = months.minBy(::level).takeIf { level(it) < start }
         val lowest = low?.let(::level) ?: start
         val free = lowest - settings.minimum
+        val schedule = FlowPlanner.schedule(books, settings, months, pay + saved, today)
+        val tips = (if (flow == null) balanceTips(settings, places, months, pay, free, today) else emptyList()) + rateTips(places, today)
+
+        // Een stand van dagen geleden of een verlopen toestemming: dan klopt "op schema" misschien niet.
+        val old = places.filter { it.accountId != null && (it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE) && (it.balanceOn == null || it.balanceOn < today.minusDays(3)) }
+        val actions = flow?.actions.orEmpty() + tips.filter { it.level == "WARN" }.map { Action("tip:${it.title.filterNot(Char::isDigit)}", it.title, it.text) } +
+            (if (flow != null) shortage(settings, months, start, now) else emptyList()) +
+            expiring.filter { it.second <= today.plusDays(14) }.map { (bank, until) -> Action("consent:$bank", "Geef $bank opnieuw toestemming",
+                (if (until < today) "De toestemming is verlopen; er komen geen nieuwe betalingen binnen." else "De toestemming loopt tot ${day(until)}.") + " Dat doe je in de app bij Rekeningen.") } +
+            (if (old.isEmpty() || expiring.any { it.second < today }) emptyList() else listOf(Action("stale", "De app krijgt geen nieuwe stand van ${names(old.map { it.name }.distinct())}",
+                "Kijk in de app bij Rekeningen of de koppeling nog werkt. Tot die tijd is niet zeker of alles op schema ligt.")))
+        val status = when {
+            actions.isNotEmpty() -> PlanStatus.ACTION
+            schedule == null || warnings.any { it.startsWith(NO_BALANCE) } -> PlanStatus.UNKNOWN
+            schedule.ahead < -FlowPlanner.TOLERANCE -> PlanStatus.BEHIND
+            else -> PlanStatus.ON_TRACK
+        }
         return Forecast(books.budgetFor(now.year, settings.budgetId)?.name.orEmpty(), months, pay, saved, settings.minimum, lowest, low?.month,
-            free, (if (main == null) balanceTips(settings, places, months, pay, free, today) else mainTips(settings, main, months, free, start)) + rateTips(places, today),
-            invoices.orEmpty(), warnings, main)
+            free, tips, invoices.orEmpty(), warnings, flow, schedule, status, actions, FlowPlanner.upcoming(books, settings, extras, months, today))
     }
 
-    private val LARGE = BigDecimal(500)
-    private val WORTH_MOVING = BigDecimal(2_500)
+    private fun names(list: List<String>) = if (list.size < 3) list.joinToString(" en ") else "${list.size} rekeningen"
 
-    /**
-     * Hoeveel er nu op de rekening voor automatische betalingen moet staan om het hele jaar genoeg te hebben, ook in de
-     * maand met de grootste betalingen. Het hele budget loopt via die rekening: rechtstreeks, of via de dagelijkse
-     * overboeking. Loopt tot en met december; in december zelf kijkt het alvast een jaar verder.
-     */
-    private fun mainPlan(books: Books, settings: PlanSettings, places: List<Place>, extras: List<Extra>, months: List<ForecastMonth>, today: LocalDate): MainPlan? {
-        val account = places.firstOrNull { it.accountId != null && it.accountId == settings.mainAccount && it.kind == PlaceKind.PAY } ?: return null
-        val reserves = places.filter { it.kind == PlaceKind.RESERVE }
-        val target = reserves.maxByOrNull { it.rateFor(it.amount, today) ?: ZERO }
-        val year = if (today.monthValue == 12) months else months.filter { YearMonth.parse(it.month).year == today.year }
-        // Het inkomen van een maand telt pas aan het eind: het salaris komt als de meeste rekeningen al betaald zijn.
-        fun out(m: ForecastMonth) = m.expenses - m.extras.min(ZERO)
-        var before = ZERO
-        val path = year.map { m -> (before to before - out(m)).also { before += m.net } }
-        val needed = settings.mainBuffer - path.minOf { it.second }
-        // Naar beneden afgerond, zodat er altijd genoeg blijft staan.
-        val transfer = (account.amount - needed).divide(hundred, 0, RoundingMode.FLOOR) * hundred
-        val start = account.amount - transfer
-        val list = year.mapIndexed { offset, m ->
-            val month = YearMonth.parse(m.month)
-            val days = if (offset == 0) month.lengthOfMonth() - today.dayOfMonth else month.lengthOfMonth()
-            val daily = (settings.mainDaily * BigDecimal(days)).min(out(m))
-            MainMonth(m.month, out(m) - daily, daily, large(books, settings, extras, month, offset == 0, today), start + path[offset].first, start + path[offset].second)
-        }
-        return MainPlan(account.name, target?.name ?: "de spaarrekening", account.amount, settings.mainBuffer, needed, transfer, reserves.map { it.amount }.total() + transfer, list)
-    }
-
-    /** Posten die in [month] veel meer kosten dan gemiddeld, en eenmalige dingen buiten het budget. */
-    private fun large(books: Books, settings: PlanSettings, extras: List<Extra>, month: YearMonth, current: Boolean, today: LocalDate): List<LargePayment> {
-        val budget = books.budgetFor(month.year, settings.budgetId)
-        val average = budget?.lines.orEmpty().associate { it.postId to it.months.total().divide(BigDecimal(12), 2, RoundingMode.HALF_UP) }
-        val paid = if (!current) emptyMap() else books.transactions.filter { YearMonth.from(it.booked) == month && it.postId != null }
-            .groupBy { it.postId }.mapValues { (_, list) -> -list.map { it.net }.total() }
-        val fromBudget = budget?.let { books.planned(it, month) }.orEmpty().filter { (id, amount) ->
-            books.kindOf(id) == Knowledge.EXPENSE && amount >= LARGE && amount > average.getValue(id) * BigDecimal("1.5")
-        }.mapNotNull { (id, amount) ->
-            val post = books.post.getValue(id)
-            val name = if (post.type == Post.OTHER) books.categories.firstOrNull { it.id == post.categoryId }?.name ?: post.name else post.name
-            LargePayment(name, left(amount, paid[id] ?: ZERO)).takeIf { it.amount >= LARGE }
-        }
-        val outside = extras.filter { it.every != 1 && it.amount <= -LARGE && it.inMonth(month) && (!current || it.day > today.dayOfMonth) }.map { LargePayment(it.name, -it.amount) }
-        return (fromBudget + outside).sortedByDescending { it.amount }
-    }
-
-    private fun mainTips(settings: PlanSettings, main: MainPlan, months: List<ForecastMonth>, free: BigDecimal, start: BigDecimal): List<Tip> {
-        val tips = mutableListOf<Tip>()
-        val last = YearMonth.parse(main.months.last().month)
-        val why = "Om tot en met ${monthName(last)} ${last.year} niets bij te hoeven storten moet er nu ${euro(main.needed)} staan, met ${euro(main.buffer)} buffer. Er staat ${euro(main.balance)}."
-        // Een kleine afwijking vangt de buffer op; anders gaat er elke maand geld heen en weer.
-        if (main.transfer.negate() > main.buffer.divide(BigDecimal(2))) tips += Tip("WARN", "Zet ${euro(-main.transfer)} op ${main.name}", "$why Haal het van ${main.savingsName}.")
-        else if (main.transfer >= WORTH_MOVING) tips += Tip("INFO", "Maak één keer ${euro(main.transfer)} over van ${main.name} naar ${main.savingsName}", why)
-        if (free.signum() < 0) {
-            val first = months.firstOrNull { it.total < settings.minimum }
-            tips += Tip(if (first in months.take(3) || start < settings.minimum) "WARN" else "INFO", "Jullie komen ${euro(-free)} tekort",
-                (if (first != null) "Eind ${monthName(YearMonth.parse(first.month))} is er op de betaalrekeningen en het spaargeld samen" else "Nu is er op de betaalrekeningen en het spaargeld samen") +
-                    " minder dan jullie minimum van ${euro(settings.minimum)}.")
-        }
-        return tips
+    /** Alleen over dit jaar, want daar gaat het budget over; in december kijkt het alvast verder. */
+    private fun shortage(settings: PlanSettings, months: List<ForecastMonth>, start: BigDecimal, now: YearMonth): List<Action> {
+        val year = if (now.monthValue == 12) months else months.filter { YearMonth.parse(it.month).year == now.year }
+        val low = minOf(start, year.minOf { it.total })
+        if (low >= settings.minimum) return emptyList()
+        val first = year.firstOrNull { it.total < settings.minimum }
+        return listOf(Action("minimum", "Jullie komen ${euro(settings.minimum - low)} tekort",
+            (if (first == null || start < settings.minimum) "Er is nu" else "Eind ${monthName(YearMonth.parse(first.month))} is er") + " op alle rekeningen samen minder dan jullie minimum van ${euro(settings.minimum)}."))
     }
 
     private fun balanceTips(settings: PlanSettings, places: List<Place>, months: List<ForecastMonth>, pay: BigDecimal, free: BigDecimal, today: LocalDate): List<Tip> {

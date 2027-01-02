@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { addMonths, monthName } from '../format'
-import { showToast } from '../store'
+import { showToast, type State } from '../store'
 import { Icon, PageHeader, Sheet } from '../ui'
 
 interface MailStatus {
   configured: boolean
-  settings: { on: boolean; to: string[] }
+  settings: { on: boolean; to: string[]; watch: number[] }
   people: string[]
   addresses: Record<string, string>
   month: string
@@ -15,17 +15,18 @@ interface MailStatus {
 }
 
 /** De maandmail: aan of uit, naar wie, hoe hij eruitziet en een testmail naar jezelf. */
-export function MailPage() {
+export function MailPage({ s }: { s: State }) {
   const [status, setStatus] = useState<MailStatus | null>(null)
   const [month, setMonth] = useState('')
   const [mail, setMail] = useState<{ subject: string; html: string } | null>(null)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
   useEffect(() => {
-    api<MailStatus>('/mail').then((s) => {
-      setStatus(s)
-      setMonth(s.month)
+    api<MailStatus>('/mail').then((next) => {
+      setStatus(next)
+      setMonth(next.month)
     }, (e: Error) => setError(e.message))
   }, [])
   useEffect(() => {
@@ -36,7 +37,7 @@ export function MailPage() {
     return () => {
       current = false
     }
-  }, [month])
+  }, [month, version])
   const run = async (action: () => Promise<void>) => {
     setWorking(true)
     try {
@@ -48,12 +49,16 @@ export function MailPage() {
     }
   }
   const save = (on: boolean, to: string[]) => run(async () => setStatus(await api<MailStatus>('/mail', { on, to })))
+  const watch = (ids: number[]) => run(async () => {
+    setStatus(await api<MailStatus>('/mail', { on: status!.settings.on, to: status!.settings.to, watch: ids }))
+    setVersion((v) => v + 1)
+  })
   if (!status) return <div className="page"><PageHeader title="Maandmail" backTo="#/meer" /><p className={error ? 'error' : 'muted'}>{error || 'Even geduld…'}</p></div>
   const { on, to } = status.settings
   return (
     <div className="page">
       <PageHeader title="Maandmail" backTo="#/meer" />
-      <p className="muted">Hoe de maand ging, wat er te doen is en wat eraan komt. De mail gaat op de 3e van de maand om half negen.</p>
+      <p className="muted">Op de 3e van de maand om half negen: liggen jullie op schema, en wat gaven jullie uit. Tussendoor komt er alleen een mail, en een melding op je telefoon, als er iets moet gebeuren.</p>
       {!status.configured && <p className="card small">De mailserver is nog niet ingesteld. Het voorbeeld hieronder werkt al wel; versturen kan zodra de gegevens van de mailserver in de instellingen van de server staan.</p>}
       {status.lastError && <p className="card small error">De laatste keer ging het mis: {status.lastError}</p>}
       <div className="card list">
@@ -72,12 +77,25 @@ export function MailPage() {
         ))}
         <label className="row switch-row">
           <span className="row-main">
-            <span className="row-title wrap">Elke maand versturen</span>
+            <span className="row-title wrap">Mails versturen</span>
             <span className="row-sub">{to.length === 0 ? 'Kies eerst hierboven naar wie.' : status.lastSent ? `Laatst verstuurd op ${new Date(status.lastSent).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}.` : 'Nog niet verstuurd.'}</span>
           </span>
           <input type="checkbox" className="switch" checked={on} disabled={working || (!on && (!status.configured || to.length === 0))} onChange={(e) => void save(e.target.checked, to)} />
         </label>
       </div>
+
+      <details className="card stack bc-table">
+        <summary>Uitgaven die in de mail staan ({status.settings.watch.length})</summary>
+        <div>
+          {s.categories.filter((c) => c.kind === 'EXPENSE').map((c) => (
+            <label key={c.id} className="row switch-row">
+              <span className="row-main"><span className="row-title wrap">{c.icon} {c.name}</span></span>
+              <input type="checkbox" className="switch" checked={status.settings.watch.includes(c.id)} disabled={working}
+                onChange={(e) => void watch(e.target.checked ? [...status.settings.watch, c.id] : status.settings.watch.filter((id) => id !== c.id))} />
+            </label>
+          ))}
+        </div>
+      </details>
 
       <h2 className="section-title">Voorbeeld en test</h2>
       <div className="card stack">

@@ -1,0 +1,136 @@
+package nl.vdzon.budget.plan
+
+import nl.vdzon.budget.ledger.Account
+import nl.vdzon.budget.ledger.Budget
+import nl.vdzon.budget.ledger.BudgetLine
+import nl.vdzon.budget.ledger.Category
+import nl.vdzon.budget.ledger.Post
+import nl.vdzon.budget.ledger.Txn
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class FlowTest {
+    private val today = LocalDate.of(2027, 3, 10)
+    private val categories = listOf(Category(1, "Salaris", "", "", "INCOME", 1, ""), Category(2, "Wonen", "", "", "EXPENSE", 2, ""))
+    private val posts = listOf(Post(11, 1, "Loon"), Post(21, 2, "Huur"), Post(22, 2, "Dak"), Post(12, 1, "Teruggave"))
+    private fun flat(post: Long, amount: Int) = BudgetLine(post, List(12) { BigDecimal(amount) })
+    private fun once(post: Long, month: Int, amount: Int) = BudgetLine(post, List(12) { BigDecimal(if (it == month - 1) amount else 0) })
+    private val budget = Budget(1, "Plan", 2027, true, null, 1, listOf(flat(11, 3000), flat(21, 3100), once(22, 5, 2000), once(12, 6, 900)))
+    private val accounts = listOf("vast" to true, "spaar" to true, "dag" to true, "zaak" to false).map { (id, on) -> Account(id, "IBAN $id", id, "", on, BigDecimal.ONE, null) }
+    private var count = 0
+    private fun txn(account: String, amount: Int, date: LocalDate, who: String = "X", iban: String = "", post: Long? = null) =
+        Txn("t${count++}", 1, account, date, BigDecimal(amount), who, iban, "", who, who, "", "", null, post, "RULE", null)
+    private fun books(rows: List<Txn> = emptyList()) = Books(accounts, categories, posts, listOf(budget), rows)
+    private fun place(id: String, kind: PlaceKind, amount: Int, on: LocalDate = today) = Place(0, id, id.replaceFirstChar(Char::uppercase), kind, BigDecimal(amount), on, null, null, null, null, null)
+    private fun places(main: Int = 5000, saved: Int = 30000, daily: Int = 2100) = listOf(place("vast", PlaceKind.PAY, main), place("spaar", PlaceKind.RESERVE, saved), place("dag", PlaceKind.PAY, daily))
+    private val settings = PlanSettings(minimum = BigDecimal(15000), mainAccount = "vast", dailyAccount = "dag")
+    private fun same(expected: Int, actual: BigDecimal) = assertEquals(0, BigDecimal(expected).compareTo(actual)) { "verwacht $expected, was $actual" }
+    private fun run(rows: List<Txn> = onPlan(), places: List<Place> = places(), day: LocalDate = today, expiring: List<Pair<String, LocalDate>> = emptyList()) =
+        Planner.forecast(books(rows), settings, places, emptyList(), null, day, emptyList(), expiring)
+    /** Januari en februari precies volgens het budget. */
+    private fun onPlan(extra: Int = 0) = listOf(1, 2).flatMap { m -> listOf(txn("vast", 3000, LocalDate.of(2027, m, 25), "Baas", "", 11), txn("vast", -3100 - (if (m == 2) extra else 0), LocalDate.of(2027, m, 2), "Huis", "", 21)) }
+
+    @Test
+    fun `het schema vergelijkt dit jaar met het budget en telt alleen wat al anders ging`() {
+        val f = run()
+        same(0, f.schedule!!.ahead); assertEquals(PlanStatus.ON_TRACK, f.status) { f.actions.toString() }
+        val p = f.schedule!!.points
+        // Nu 37.100 en sinds januari 200 eraf: 37.300 op 1 januari.
+        same(37300, f.schedule!!.start); assertEquals(12, p.size)
+        same(37200, p[0].actual!!); same(37200, p[0].plan); same(37100, p[1].actual!!); same(37000, p[2].expected!!); same(37000, p[2].plan)
+        same(34800, p[4].plan); same(37300 - 1200 - 2000 + 900, p[11].plan); same(37300 - 1200 - 2000 + 900, p[11].expected!!)
+        val behind = run(onPlan(900))
+        same(-900, behind.schedule!!.ahead); assertEquals(PlanStatus.BEHIND, behind.status); assertTrue(behind.actions.isEmpty())
+        assertEquals(PlanStatus.ON_TRACK, run(onPlan(400)).status)
+    }
+
+    @Test
+    fun `geld verschuiven tussen eigen rekeningen verandert niets aan het schema`() {
+        val moved = onPlan() + listOf(txn("vast", -4000, today, "Wij", "IBAN spaar"), txn("spaar", 4000, today, "Wij", "IBAN vast"))
+        val f = run(moved.map { if (it.merchantKey == "Wij") it.copy(postId = 99) else it }, places(1000, 34000))
+        same(0, f.schedule!!.ahead); same(37300, f.schedule!!.start)
+    }
+
+    @Test
+    fun `onder de grens op de dagelijkse rekening is er iets te doen en onder de buffer alleen op te letten`() {
+        val low = run(places = places(daily = 840))
+        assertEquals(PlanStatus.ACTION, low.status); assertEquals("daily-low", low.actions.single().key)
+        assertTrue(low.actions.single().title.contains("1.200 over van Spaar naar Dag")) { low.actions.toString() }
+        val watch = run(places = places(daily = 1400)); val account = watch.flow!!.accounts.last()
+        assertEquals(FlowState.WATCH, account.state); assertTrue(account.note.contains("600 onder") && account.note.contains("105 per dag")) { account.note }
+        assertTrue(watch.actions.isEmpty())
+        assertEquals(FlowState.OK, run(places = places(daily = 1850)).flow!!.accounts.last().state)
+    }
+
+    @Test
+    fun `blijft het salaris uit dan waarschuwt de vaste rekening voor de dag dat het misgaat`() {
+        // Het is 2 april: het salaris van 25 maart is er niet, en de huur van 5 april komt eraan.
+        val day = LocalDate.of(2027, 4, 2)
+        fun rows(paid: Boolean) = listOf(1, 2, 3).flatMap { m -> listOfNotNull(txn("vast", 3000, LocalDate.of(2027, m, 25), "Baas").takeIf { m < 3 || paid }, txn("vast", -3100, LocalDate.of(2027, m, 5), "Huis")) }
+        fun main(paid: Boolean, balance: Int) = FlowPlanner.flow(books(rows(paid)), settings, places(balance), day)!!
+        val late = main(false, 3000)
+        assertEquals("main-low", late.actions.single().key)
+        assertTrue(late.actions.single().title.contains("vóór 5 april") && late.actions.single().title.contains("1.100")) { late.actions.toString() }
+        assertTrue(main(true, 6000).actions.isEmpty()); assertTrue(main(false, 4000).actions.isEmpty())
+        // Is de huur al afgeschreven, dan komt hij deze maand niet nog eens.
+        val paid = FlowPlanner.flow(books(rows(true) + txn("vast", -3100, LocalDate.of(2027, 4, 1), "Huis")), settings, places(1000), day)!!
+        assertTrue(paid.actions.isEmpty()) { paid.actions.toString() }
+    }
+
+    @Test
+    fun `boodschappen zijn geen vaste betaling en het maximum telt mee`() {
+        val shop = (0L..60L).map { txn("vast", -60, today.minusDays(it), "Winkel") }
+        val low = FlowPlanner.lowest(shop, shop, { false }, BigDecimal(1000), BigDecimal.ZERO, today)
+        same(1000, low.second)
+        // Wat boven het maximum staat is weg voordat de grote betaling komt.
+        val rows = listOf(1, 2).flatMap { listOf(txn("vast", 5000, LocalDate.of(2027, it, 20), "Baas"), txn("vast", -6000, LocalDate.of(2027, it, 28), "Groot")) }
+        same(1000, FlowPlanner.lowest(rows, rows, { false }, BigDecimal(6000), BigDecimal(7000), today).second)
+    }
+
+    @Test
+    fun `een overboeking die stopt valt op, maar pas als hij eerst liep`() {
+        fun drops(last: LocalDate) = (0L..5L).map { txn("dag", 125, last.minusDays(it), "Wij", "IBAN spaar") }
+        assertTrue(run(onPlan() + drops(today.minusDays(3))).actions.isEmpty())
+        assertEquals("daily-stopped", run(onPlan() + drops(today.minusDays(6))).actions.single().key)
+        assertTrue(run(places = places(main = 20000)).actions.isEmpty())
+        val swept = onPlan() + txn("vast", -500, today.minusDays(20), "Wij", "IBAN spaar").copy(postId = 99)
+        assertEquals("main-sweep", run(swept, places(main = 20000)).actions.single().key)
+        // Vandaag pas binnengekomen: dan krijgt de bank de tijd.
+        assertTrue(run(swept + txn("vast", 15000, today, "Iemand").copy(postId = 99), places(main = 20000)).actions.isEmpty())
+    }
+
+    @Test
+    fun `een oude stand, een verlopen toestemming of te weinig geld samen vraagt om actie`() {
+        val old = places().map { if (it.accountId == "dag") it.copy(balanceOn = today.minusDays(4)) else it }
+        assertEquals("stale", run(places = old).actions.single().key)
+        assertEquals("consent:Bank", run(expiring = listOf("Bank" to today.plusDays(10))).actions.single().key)
+        assertTrue(run(expiring = listOf("Bank" to today.plusDays(20))).actions.isEmpty())
+        val short = run(places = places(saved = 9000)).actions.single()
+        // Nu 16.100, en in mei zakt het door het dak onder de 15.000.
+        assertTrue(short.key == "minimum" && short.text.contains("Eind mei")) { short.toString() }
+    }
+
+    @Test
+    fun `grote bedragen komen op de lijst en zonder budget voor dit jaar is het niet zeker`() {
+        assertEquals(listOf("2027-05" to "Dak", "2027-06" to "Teruggave"), run().upcoming.filter { it.month < "2028" }.map { it.month to it.name })
+        same(-2000, run().upcoming[0].amount)
+        val other = Books(accounts, categories, posts, listOf(budget.copy(year = 2026)), emptyList())
+        assertEquals(PlanStatus.UNKNOWN, Planner.forecast(other, settings, places(), emptyList(), null, today).status)
+    }
+
+    @Test
+    fun `de mail zet de conclusie in het onderwerp en laat de gekozen uitgaven zien`() {
+        val f = run(onPlan(900))
+        val report = Planner.report(books(onPlan(900)), settings, java.time.YearMonth.of(2027, 2))
+        val rows = listOf(WatchedRow("Kleding", "", BigDecimal(250), BigDecimal(310), BigDecimal(500), BigDecimal(430)))
+        val mail = MonthlyMail.render(MailData(report, f, today, today, "https://app", rows))
+        assertEquals("Achter op schema: €\u00a0900 · februari", mail.subject)
+        assertTrue(mail.html.contains("Kleding") && mail.html.contains("+€\u00a060") && mail.html.contains("Sinds januari €\u00a070 minder dan budget")) { mail.html }
+        assertTrue(mail.html.contains("Verder het meest boven het budget: Wonen"))
+        val urgent = MonthlyMail.urgent(run(places = places(daily = 840)).actions, "https://app")
+        assertTrue(urgent.subject.startsWith("Actie: Maak")) { urgent.subject }
+    }
+}

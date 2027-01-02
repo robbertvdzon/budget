@@ -25,9 +25,11 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
 
     fun settings(): PlanSettings = repo.settings().let { s ->
         val default = PlanSettings()
+        fun amount(key: String, other: BigDecimal) = s[key]?.toBigDecimalOrNull() ?: other
         PlanSettings(s["plan.budgetId"]?.toLongOrNull() ?: 0, s["plan.minimum"]?.toBigDecimalOrNull() ?: default.minimum,
             s["plan.invoiceOwner"].orEmpty(), s["plan.invoicePostId"]?.toLongOrNull() ?: 0,
-            s["plan.mainAccount"].orEmpty(), s["plan.mainBuffer"]?.toBigDecimalOrNull() ?: default.mainBuffer, s["plan.mainDaily"]?.toBigDecimalOrNull() ?: default.mainDaily)
+            s["plan.mainAccount"].orEmpty(), amount("plan.mainMax", default.mainMax), amount("plan.mainAlarm", default.mainAlarm),
+            s["plan.dailyAccount"].orEmpty(), amount("plan.daily", default.daily), amount("plan.dailyBuffer", default.dailyBuffer), amount("plan.dailyAlarm", default.dailyAlarm))
     }
 
     fun saveSettings(input: PlanSettings) {
@@ -36,11 +38,14 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
         require(input.minimum < LIMIT) { "Dat bedrag is te groot" }
         require(input.invoiceOwner.isBlank() || input.invoiceOwner in people()) { "Onbekende administratie" }
         require(input.invoicePostId == 0L || books().kindOf(input.invoicePostId) == Knowledge.INCOME) { "Kies een post bij de inkomsten" }
-        listOf(input.mainBuffer, input.mainDaily).forEach { require(it.signum() >= 0 && it < LIMIT) { "Dat bedrag klopt niet" } }
-        require(input.mainAccount.isBlank() || places().any { it.accountId == input.mainAccount && it.kind == PlaceKind.PAY }) { "Kies een betaalrekening" }
+        val amounts = mapOf("plan.mainMax" to input.mainMax, "plan.mainAlarm" to input.mainAlarm, "plan.daily" to input.daily, "plan.dailyBuffer" to input.dailyBuffer, "plan.dailyAlarm" to input.dailyAlarm)
+        amounts.values.forEach { require(it.signum() >= 0 && it < LIMIT) { "Dat bedrag klopt niet" } }
+        require(input.dailyAlarm <= input.dailyBuffer) { "De waarschuwing hoort lager te liggen dan de buffer" }
+        listOf(input.mainAccount, input.dailyAccount).filter { it.isNotBlank() }.forEach { id -> require(places().any { it.accountId == id && it.kind == PlaceKind.PAY }) { "Kies een betaalrekening" } }
+        require(input.mainAccount.isBlank() || input.mainAccount != input.dailyAccount) { "Kies twee verschillende rekeningen" }
         repo.putSetting("plan.mainAccount", input.mainAccount)
-        repo.putSetting("plan.mainBuffer", money(input.mainBuffer)!!.toPlainString())
-        repo.putSetting("plan.mainDaily", money(input.mainDaily)!!.toPlainString())
+        repo.putSetting("plan.dailyAccount", input.dailyAccount)
+        amounts.forEach { (key, value) -> repo.putSetting(key, money(value)!!.toPlainString()) }
         repo.putSetting("plan.budgetId", input.budgetId.toString())
         repo.putSetting("plan.minimum", money(input.minimum)!!.toPlainString())
         repo.putSetting("plan.invoiceOwner", input.invoiceOwner)
@@ -122,12 +127,12 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
         }
         val places = places()
         places.filter { it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE }.forEach { p ->
-            if (p.balance == null) warnings += "Van ${p.name} is geen stand bekend; die telt als nul."
+            if (p.balance == null) warnings += "${Planner.NO_BALANCE}${p.name} is geen stand bekend; die telt als nul."
             else if (p.balanceOn != null && p.balanceOn < today.minusDays(35)) warnings += "De stand van ${p.name} is van ${day(p.balanceOn)}."
         }
         if (places.none { it.kind == PlaceKind.PAY }) warnings += "Er is geen betaalrekening gekozen."
         if (books.budgetFor(today.year, settings.budgetId)?.lines.isNullOrEmpty()) warnings += "Het budget is nog leeg; de vooruitblik weet dus niet wat er bij komt en af gaat."
-        return Planner.forecast(books, settings, places, plan.extras(), expected, today, warnings)
+        return Planner.forecast(books, settings, places, plan.extras(), expected, today, warnings, expiring())
     }
 
     fun overview(): Map<String, Any?> {

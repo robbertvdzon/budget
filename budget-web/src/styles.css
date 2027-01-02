@@ -1237,3 +1237,32 @@ fieldset.field .check-row { display: flex; align-items: center; gap: 8px; paddin
 .bc-line { fill: none; stroke: var(--bc-line); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .bc-dot { fill: var(--bc-line); stroke: var(--surface); stroke-width: 2; }
 .bc-table summary { cursor: pointer; font-weight: 650; color: var(--accent-strong); min-height: 32px; display: flex; align-items: center; }
+.bc-plan { fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linejoin: round; }
+.bc-line.is-expected { stroke-dasharray: 2 6; }
+.bc-key.is-plan { width: 16px; height: 2px; border-radius: 1px; vertical-align: middle; background: var(--text-3); }
+.bc-key.is-line.is-expected { height: 0; border-radius: 0; background: none; border-top: 3px dotted var(--bc-line); }
+
+/* ---- vooruitblik: op schema of niet, en de weg van het geld ---- */
+.fl-status { display: flex; gap: 14px; align-items: center; padding: 16px 18px; --fl-ink: var(--warn-text); background: var(--meter-warn-track); }
+.fl-status.is-good { --fl-ink: var(--good-text); background: var(--good-soft); }
+.fl-status.is-over { --fl-ink: var(--over-text); background: var(--meter-over-track); }
+.fl-status svg { flex: none; color: var(--fl-ink); }
+.fl-status strong { font-size: 20px; color: var(--fl-ink); }
+.fl-status p { margin: 2px 0 0; }
+.menu-icon.is-over { color: var(--over-text); background: var(--meter-over-track); }
+.fl-flow { padding: 14px 16px; }
+.fl-step p { margin: 0; }
+.fl-between { color: var(--text-2); font-size: 14px; padding: 2px 0 8px; }
+.fl-step + .fl-step .fl-between { padding-top: 12px; }
+.fl-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.fl-head strong { font-size: 18px; white-space: nowrap; }
+.fl-note { font-size: 14px; line-height: 1.45; }
+.fl-state { font-weight: 650; color: var(--text-2); }
+.fl-state.is-good { color: var(--good-text); }
+.fl-state.is-warn { color: var(--warn-text); }
+.fl-state.is-over { color: var(--over-text); }
+.fl-meter { position: relative; height: 8px; border-radius: 4px; background: var(--surface-2); margin: 8px 0; --fl-fill: var(--meter-ok); }
+.fl-meter.is-warn { --fl-fill: var(--meter-warn); }
+.fl-meter.is-over { --fl-fill: var(--meter-over); }
+.fl-meter i { display: block; height: 100%; border-radius: 4px; background: var(--fl-fill); }
+.fl-meter b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-2); }

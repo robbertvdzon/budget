@@ -117,31 +117,4 @@ class PlannerTest {
         same(3000, r.income); same(3750, r.expenses); same(3600, r.expensesBudget); assertEquals(1, r.open); same(50, r.openAmount)
         same(-750, r.year); same(-100, r.yearBudget)
     }
-
-    @Test
-    fun `op de vaste rekening blijft genoeg voor het hele jaar en de rest gaat één keer naar het spaargeld`() {
-        val main = place(PlaceKind.PAY, 12500, "Vast").copy(accountId = "vast")
-        val settings = PlanSettings(minimum = BigDecimal(2500), mainAccount = "vast", mainBuffer = BigDecimal(1000), mainDaily = BigDecimal(50))
-        val places = listOf(main, place(PlaceKind.PAY, 300), place(PlaceKind.RESERVE, 2000, "Spaar", "3"))
-        val extras = listOf(Extra(1, "Auto", BigDecimal(-900), 0, "2027-04", "", 5))
-        fun run(balance: Int = 12500, day: LocalDate = today) = Planner.forecast(books(), settings, listOf(main.copy(balance = BigDecimal(balance))) + places.drop(1), extras, null, day)
-        val f = run(); val plan = f.main!!
-        // Elf maanden 100 tekort, het dak en de auto, en dan december zelf (3600) voordat het salaris er is: 1100 + 2000 + 900 + 3600 + 1000 buffer.
-        same(8600, plan.needed); same(3900, plan.transfer); same(5900, plan.savings)
-        val m = plan.months
-        same(1050, m[0].daily); same(2550, m[0].automatic); same(8600, m[0].start); same(5000, m[0].lowest)
-        same(8500, m[1].start); assertEquals(listOf("Dak"), m[1].large.map { it.name }); assertEquals(listOf("Auto"), m[3].large.map { it.name })
-        same(1000, m.last().lowest); assertEquals("2027-12", m.last().month)
-        // De komende maanden is er zonder bijstorten steeds minstens de buffer.
-        assertTrue(m.all { it.lowest >= BigDecimal(1000) })
-        // Het minimum gaat over de betaalrekeningen en het spaargeld samen.
-        same(14800 - 1200 - 2000 - 900, f.lowest); same(8200, f.free)
-        assertTrue(f.tips[0].title.contains("één keer") && f.tips[0].title.contains("3.900") && f.tips[0].title.contains("naar Spaar")) { f.tips.toString() }
-        // Een klein verschil vangt de buffer op; pas als die voor meer dan de helft op gaat is het een waarschuwing.
-        assertTrue(run(8200).tips.none { it.title.contains("Vast") }); assertTrue(run(9500).tips.none { it.title.contains("Vast") })
-        val short = run(7950); same(-700, short.main!!.transfer); assertEquals("WARN", short.tips.first().level)
-        // In de loop van het jaar blijft december het einde; in december zelf gaat het over het jaar erna.
-        assertEquals(3, run(day = LocalDate.of(2027, 10, 5)).main!!.months.size); assertEquals(12, run(day = LocalDate.of(2027, 12, 5)).main!!.months.size)
-        assertEquals(null, Planner.forecast(books(), PlanSettings(), places, emptyList(), null, today).main)
-    }
 }

@@ -24,7 +24,7 @@ export function More({ page, preview }: { page: string; preview: boolean }) {
     case 'geld': return <PlacesPage s={s} />
     case 'vooruitblik': return <PlanPage s={s} />
     case 'beleggingen': return <InvestmentsPage />
-    case 'maandmail': return <MailPage />
+    case 'maandmail': return <MailPage s={s} />
     case 'regels': return <Rules s={s} />
     case 'meldingen': return <Alerts s={s} />
     case 'rekeningen': return <Accounts s={s} />

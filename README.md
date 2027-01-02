@@ -124,6 +124,13 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   waarde, inleg, rendement en kosten per kwartaal. Een rapport telt alleen mee als begin + inleg + rendement het
   eindbedrag geeft. De rekening komt vanzelf in de vooruitblik met de stand van het nieuwste rapport; vul je zelf
   een nieuwere stand in, dan blijft die staan tot er een later rapport is. De pdf zelf wordt niet bewaard.
+- **Op schema of niet** (`plan/Flow.kt`): met een vaste rekening ingesteld volgt de app het geld langs drie
+  rekeningen: inkomen naar de vaste rekening, alles boven het maximum naar het spaargeld, en vandaar elke dag een
+  vast bedrag naar de rekening om mee te betalen. De bank doet de overboekingen; de app kijkt alleen mee. "Op
+  schema" vergelijkt inkomsten en uitgaven sinds januari met het budget, dus verschuiven tussen rekeningen telt niet.
+- **Acties**: elk uur overdag kijkt de app of er iets moet gebeuren (te weinig op een rekening, een overboeking die
+  stopt, een oude stand, een toestemming die verloopt). Elke actie geeft één mail en pushbericht, en na een week
+  opnieuw als hij er nog is. De maandmail zet de conclusie in het onderwerp en laat zelfgekozen uitgaven zien.
 - **Facturen** in de vooruitblik komen alleen-lezen uit de facturatie-app. Een openstaande factuur telt zonder
   btw mee rond de dag waarop die klant meestal betaalt; na zestig dagen te laat telt hij niet meer. Zonder
   factuur geldt het bedrag uit het budget, als schatting.

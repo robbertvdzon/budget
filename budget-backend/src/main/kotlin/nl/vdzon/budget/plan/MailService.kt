@@ -1,6 +1,8 @@
 package nl.vdzon.budget.plan
 
+import nl.vdzon.budget.alerts.AlertService
 import nl.vdzon.budget.config.AppSecrets
+import nl.vdzon.budget.ledger.Knowledge
 import nl.vdzon.budget.ledger.LedgerRepository
 import org.slf4j.LoggerFactory
 import org.springframework.mail.MailException
@@ -8,16 +10,19 @@ import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.mail.javamail.MimeMessageHelper
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
 
-data class MailSettings(val on: Boolean = false, val to: List<String> = emptyList())
+data class MailSettings(val on: Boolean = false, val to: List<String> = emptyList(),
+    /** Van welke categorieën de mail laat zien wat er is uitgegeven; `null` = niet veranderen. */
+    val watch: List<Long>? = null)
 data class MailAddress(val person: String = "", val address: String = "")
 class MailFailed(message: String) : RuntimeException(message)
 
-/** Verstuurt de maandmail: vanzelf van de 3e tot en met de 10e van de maand, of als test naar jezelf. */
+/** Verstuurt de maandmail (vanzelf van de 3e tot en met de 10e, of als test naar jezelf) en tussendoor een mail als er iets moet gebeuren. */
 @Service
-class MailService(private val repo: LedgerRepository, private val plan: PlanService, private val invoices: InvoiceClient, private val secrets: AppSecrets) {
+class MailService(private val repo: LedgerRepository, private val plan: PlanService, private val alerts: AlertService, private val secrets: AppSecrets) {
     private val log = LoggerFactory.getLogger(javaClass)
     val configured get() = secrets.mailHost.isNotBlank() && secrets.mailFrom.isNotBlank()
 
@@ -37,7 +42,14 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         }
     }
 
-    fun settings(): MailSettings = repo.settings().let { s -> MailSettings(s["mail.on"] == "true", s["mail.to"].orEmpty().split(",").filter { it in plan.people() }) }
+    fun settings(): MailSettings = repo.settings().let { s -> MailSettings(s["mail.on"] == "true", s["mail.to"].orEmpty().split(",").filter { it in plan.people() }, watched(s["mail.watch"])) }
+
+    /** Zonder eigen keuze: waar je elke maand zelf over beslist. */
+    private fun watched(saved: String?): List<Long> = repo.categories().filter { it.kind == Knowledge.EXPENSE }.let { all ->
+        if (saved != null) saved.split(",").mapNotNull { it.toLongOrNull() }.filter { id -> all.any { it.id == id } }
+        else WATCH.mapNotNull { start -> all.firstOrNull { it.name.startsWith(start, ignoreCase = true) }?.id }
+    }
+
     fun save(input: MailSettings) {
         val to = input.to.map { it.trim().lowercase() }.distinct()
         require(to.all { it in plan.people() }) { "De mail kan alleen naar wie in de app mag inloggen" }
@@ -45,6 +57,7 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         require(!input.on || configured) { "De mailserver is nog niet ingesteld" }
         repo.putSetting("mail.to", to.joinToString(","))
         repo.putSetting("mail.on", input.on.toString())
+        input.watch?.let { repo.putSetting("mail.watch", it.distinct().joinToString(",")) }
     }
 
     /** Waar de mail van [person] heen gaat: het adres waarmee hij inlogt, of een eigen keuze. */
@@ -67,8 +80,16 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
     fun content(month: YearMonth = lastMonth(), test: Boolean = false): MailContent {
         require(month <= YearMonth.from(plan.today())) { "Deze maand is nog niet geweest" }
         val books = plan.books()
-        return MonthlyMail.render(MailData(plan.report(month, books), plan.forecast(books), plan.places(), plan.expiring(), plan.lastBooked(), plan.today(),
-            secrets.appUrl, test, invoices.sample))
+        val report = plan.report(month, books)
+        val ids = settings().watch.orEmpty()
+        // Over het jaar zegt het pas iets na januari, en met een budget dat voor dit jaar gemaakt is.
+        val year = if (month.monthValue == 1 || !report.sameYear) null else (1..month.monthValue).map { plan.report(YearMonth.of(month.year, it), books).rows }
+        val watched = ids.mapNotNull { id -> books.categories.firstOrNull { it.id == id } }.map { c ->
+            val row = report.rows.firstOrNull { it.name == c.name && !it.income }
+            val rows = year?.map { list -> list.firstOrNull { it.name == c.name && !it.income } }
+            WatchedRow(c.name, c.icon, row?.budget ?: BigDecimal.ZERO, row?.actual ?: BigDecimal.ZERO, rows?.sumOf { it?.budget ?: BigDecimal.ZERO }, rows?.sumOf { it?.actual ?: BigDecimal.ZERO })
+        }
+        return MonthlyMail.render(MailData(report, plan.forecast(books), plan.lastBooked(), plan.today(), secrets.appUrl, watched, test))
     }
 
     /** Geeft terug naar welk adres de testmail ging. */
@@ -110,7 +131,30 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         repo.putSetting("mail.lastError", error)
     }
 
+    /** Overdag elk uur, na het ophalen bij de bank: dan is een overboeking nog dezelfde dag te doen. */
+    @Scheduled(cron = "0 40 8-21 * * *", zone = "Europe/Amsterdam")
+    fun urgent() { runCatching { sendUrgent() }.onFailure { log.warn("Controleren of er iets moet gebeuren mislukt: {}", it.javaClass.simpleName) } }
+
+    /** Elke actie één keer, en na een week opnieuw als hij er nog is. De telefoon en elk mailadres worden los bijgehouden. */
+    @Synchronized
+    fun sendUrgent(today: LocalDate = plan.today()) {
+        val actions = plan.forecast().actions
+        fun tell(channel: String, send: (List<Action>) -> Unit) {
+            val key = "action.$channel"
+            val sent = repo.setting(key).orEmpty().lines().filter { it.length > 11 }.associate { it.drop(11) to LocalDate.parse(it.take(10)) }
+                .filterKeys { k -> actions.any { it.key == k } }
+            val due = actions.filter { a -> sent[a.key].let { it == null || it <= today.minusDays(7) } }
+            val done = if (due.isEmpty()) false else runCatching { send(due) }.onFailure { log.warn("Actie melden mislukt: {}", it.javaClass.simpleName) }.isSuccess
+            val next = if (done) sent + due.associate { it.key to today } else sent
+            repo.putSetting(key, next.entries.joinToString("\n") { "${it.value} ${it.key}" })
+        }
+        tell("push") { due -> due.forEach { alerts.send("WARN", it.title, it.text, "#/meer/vooruitblik") } }
+        val settings = settings()
+        if (settings.on && configured) settings.to.forEach { person -> tell("mail:$person") { deliver(addressOf(person), MonthlyMail.urgent(it, secrets.appUrl)) } }
+    }
+
     private companion object {
+        val WATCH = listOf("Boodschappen", "Kleding", "Losse en luxe", "Uit eten")
         /** Precies één adres; geen naam erbij, geen lijst en geen regeleinden. */
         val ADDRESS = Regex("[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+")
     }

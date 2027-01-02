@@ -38,6 +38,7 @@ class PlanApiTest {
     @Autowired lateinit var mapper: ObjectMapper
     @Autowired lateinit var ledger: LedgerService
     @Autowired lateinit var mail: MailService
+    @Autowired lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
 
     private fun call(method: HttpMethod, path: String, body: Any? = null): Pair<Int, JsonNode> {
         val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
@@ -116,9 +117,11 @@ class PlanApiTest {
         assertEquals(400, post("/plan/settings", mapOf("invoiceOwner" to "vreemd@example.com")).first)
         assertEquals(400, post("/plan/settings", mapOf("mainAccount" to "bestaat-niet")).first)
         val payId = plan.path("places").map { it.path("place") }.first { it.path("accountId").isTextual && it.path("kind").asText() == "PAY" }.path("accountId").asText()
-        val (_, withMain) = post("/plan/settings", mapOf("mainAccount" to payId, "mainBuffer" to 500, "mainDaily" to 25))
-        assertTrue(withMain.path("forecast").path("main").path("months").size() in 1..12)
-        assertEquals(500.0, withMain.path("settings").path("mainBuffer").asDouble(), 0.001)
+        val (_, withMain) = post("/plan/settings", mapOf("mainAccount" to payId, "mainMax" to 6000, "daily" to 25))
+        assertEquals(3, withMain.path("forecast").path("flow").path("accounts").size())
+        assertEquals(6000.0, withMain.path("settings").path("mainMax").asDouble(), 0.001)
+        assertEquals(400, post("/plan/settings", mapOf("mainAccount" to payId, "dailyAccount" to payId)).first)
+        assertEquals(400, post("/plan/settings", mapOf("dailyBuffer" to 500, "dailyAlarm" to 900)).first)
         post("/plan/settings", mapOf("minimum" to 12000, "invoiceOwner" to "ander@budget.local", "invoicePostId" to job))
     }
 
@@ -126,7 +129,7 @@ class PlanApiTest {
     fun `een testmail gaat naar de aanvrager en de maandmail één keer naar iedereen`() {
         assertEquals("preview@budget.local", post("/mail/test", emptyMap<String, String>()).second.path("to").asText())
         assertEquals(listOf("preview@budget.local"), smtp.mails.map { it.first })
-        assertTrue(smtp.mails.single().second.contains("[Test] Jullie geld in"))
+        assertTrue(jakarta.mail.internet.MimeUtility.decodeText(jakarta.mail.internet.MimeUtility.unfold(smtp.mails.single().second.substringAfter("Subject: ").substringBefore("\nMIME"))).startsWith("[Test] "))
         assertTrue(smtp.mails.single().second.contains("text/html"))
         smtp.mails.clear()
 
@@ -146,6 +149,37 @@ class PlanApiTest {
     }
 
     @Test
+    fun `een actie geeft één mail, na een week nog een, en niets als de mail uit staat`() {
+        jdbc.update("insert into plan_extra (name, amount, every_months, start_month, end_month, pay_day) values ('Ramp', -9000000, 0, ?, '', 1)", LocalDate.now().plusMonths(2).toString().take(7))
+        try {
+            val day = LocalDate.now()
+            post("/mail", mapOf("on" to false, "to" to listOf("preview@budget.local")))
+            mail.sendUrgent(day)
+            assertTrue(smtp.mails.isEmpty())
+            post("/mail", mapOf("on" to true, "to" to listOf("preview@budget.local", "ander@budget.local")))
+            smtp.refuse = "ander@budget.local"
+            mail.sendUrgent(day)
+            assertEquals(listOf("preview@budget.local"), smtp.mails.map { it.first })
+            smtp.refuse = ""
+            repeat(2) { mail.sendUrgent(day) }
+            assertEquals(listOf("preview@budget.local", "ander@budget.local"), smtp.mails.map { it.first })
+            mail.sendUrgent(day.plusDays(7))
+            assertEquals(4, smtp.mails.size)
+        } finally {
+            jdbc.update("delete from plan_extra where name = 'Ramp'"); post("/mail", mapOf("on" to false, "to" to emptyList<String>()))
+        }
+    }
+
+    @Test
+    fun `je kiest zelf welke uitgaven in de mail staan`() {
+        val all = get("/ledger").path("categories").filter { it.path("kind").asText() == "EXPENSE" }
+        val chosen = all.last()
+        val (_, saved) = post("/mail", mapOf("on" to false, "to" to emptyList<String>(), "watch" to listOf(chosen.path("id").asLong())))
+        assertEquals(listOf(chosen.path("id").asLong()), saved.path("settings").path("watch").map { it.asLong() })
+        assertTrue(get("/mail/preview").path("html").asText().contains("Waar jullie zelf op kunnen sturen"))
+    }
+
+    @Test
     fun `iedereen kan een eigen mailadres kiezen en leeg is weer het inlogadres`() {
         val me = "preview@budget.local"
         val (_, saved) = post("/mail/address", mapOf("person" to me, "address" to " ik@elders.example "))
@@ -162,7 +196,8 @@ class PlanApiTest {
 
     @Test
     fun `namen in de mail worden als tekst getoond`() {
-        post("/plan/places", mapOf("name" to "<img src=x>", "kind" to "RESERVE", "balance" to 1))
+        val next = LocalDate.now().withDayOfMonth(1).plusMonths(1).toString().take(7)
+        post("/plan/extras", mapOf("name" to "<img src=x>", "amount" to -600, "every" to 0, "start" to next))
         val html = get("/mail/preview").path("html").asText()
         assertTrue(html.contains("&lt;img src=x&gt;") && !html.contains("<img"))
     }
