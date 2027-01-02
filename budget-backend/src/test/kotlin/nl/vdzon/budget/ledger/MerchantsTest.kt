@@ -111,6 +111,15 @@ class MerchantsTest {
     }
 
     @Test
+    fun `zonder naam telt de omschrijving als naam`() {
+        assertEquals(Merchant("CARD DELIVERY FEE", "Card Delivery Fee", ""), Merchants.of("", "Card Delivery Fee"))
+        assertEquals("IDEAL TOP UP", Merchants.of("", "IDEAL Top-Up").key)
+        assertEquals("Bakkerij Smit", Merchants.of("Bakkerij Smit", "Card Payment").name)
+        assertEquals(Merchant("ONBEKEND", "Onbekend", ""), Merchants.of("", ""))
+        assertEquals("ONBEKEND", Merchants.of("", sepa("SEPA Overboeking", "IBAN" to "NL00TEST0123456789")).key)
+    }
+
+    @Test
     fun `voorstellen van de ingebouwde herkenning`() {
         fun suggest(key: String, description: String = "", amount: String = "-10") = Knowledge.suggest(key, description, BigDecimal(amount))
         assertEquals("BOODSCHAPPEN", suggest("JUMBO"))

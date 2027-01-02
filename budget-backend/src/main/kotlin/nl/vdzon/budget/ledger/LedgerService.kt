@@ -77,7 +77,8 @@ class LedgerService(
             ensureStructure()
             // Na een verbetering van de naamherkenning krijgen alle bestaande betalingen hun nieuwe tegenpartij.
             if (repo.setting("merchantVersion") != MERCHANT_VERSION) {
-                repo.transactions().forEach { t ->
+                // Creditcardaankopen zijn op hun eigen manier gelezen (ofCard) en houden hun naam.
+                repo.transactions().filterNot { it.id.startsWith(Classifier.CARD_ACCOUNT) }.forEach { t ->
                     val m = Merchants.of(t.counterparty, t.description)
                     if (m.key != t.merchantKey || m.name != t.merchantName || m.detail != t.detail)
                         repo.updateTxnFacts(t.copy(merchantKey = m.key, merchantName = m.name, detail = m.detail))
@@ -734,6 +735,6 @@ class LedgerService(
     companion object {
         private val zone: ZoneId = ZoneId.of("Europe/Amsterdam")
         /** Ophogen als [Merchants] anders gaat normaliseren; bestaande betalingen worden dan opnieuw benoemd. */
-        const val MERCHANT_VERSION = "2"
+        const val MERCHANT_VERSION = "3"
     }
 }

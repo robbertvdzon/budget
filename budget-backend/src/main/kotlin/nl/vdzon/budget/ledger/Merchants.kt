@@ -95,6 +95,8 @@ object Merchants {
         }.replace(space, " ").trim()
         val bankItself = source.isBlank() && text.startsWith("ABN AMRO Bank", true)
         if (bankItself) source = "ABN AMRO"
+        // Revolut geeft bij eigen kosten en opwaarderen geen naam mee; dan zegt de omschrijving waar het om gaat.
+        if (source.isBlank() && !text.startsWith("SEPA", true) && !text.startsWith("/TRTP", true)) source = tidy(text, "").take(60).trim()
 
         // Een Tikkie die bij ons binnenkomt: wie betaalde en waarvoor staat in de omschrijving.
         if (inzTikkie.containsMatchIn(source)) {

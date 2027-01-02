@@ -36,6 +36,7 @@ class BudgetApiTest {
     @Autowired lateinit var mapper: ObjectMapper
     @Autowired lateinit var alerts: AlertService
     @Autowired lateinit var repo: LedgerRepository
+    @Autowired lateinit var service: nl.vdzon.budget.ledger.LedgerService
 
     private fun get(path: String): JsonNode = mapper.readTree(rest.getForObject("/api/v1$path", String::class.java))
     private fun post(path: String, body: Any): JsonNode {
@@ -524,6 +525,12 @@ class BudgetApiTest {
         assertEquals("Creditcard, Utrecht NLD", card.first { it[MERCHANT].asText() == "KOFFIEBAR TEST" }[6].asText())
         // "PROEFWINKEL*BESTELLING 12" is dezelfde winkel als "PROEFWINKEL".
         assertEquals(2, card.count { it[MERCHANT].asText() == "PROEFWINKEL" })
+        // Na een verbetering van de naamherkenning houdt een creditcardaankoop zijn naam.
+        fun names() = repo.transactions().filter { it.id.startsWith("cc-") }.associate { it.id to Triple(it.merchantKey, it.merchantName, it.detail) }
+        val before = names()
+        repo.putSetting("merchantVersion", "oud")
+        service.init()
+        assertEquals(before, names())
         // De afrekening bij de bank telt niet meer mee; het toevallig even grote bedrag wel.
         fun row(merchant: String) = ledger.path("transactions").first { it[MERCHANT].asText() == merchant && it[2].asText().startsWith("2026-10-0") && it[3].asLong() == -18045L }
         val p = ledger.postCats()
