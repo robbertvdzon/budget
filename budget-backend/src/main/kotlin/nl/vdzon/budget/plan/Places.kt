@@ -30,7 +30,9 @@ data class Place(val id: Long, val accountId: String?, val name: String, val kin
     /** Tot en met deze dag geldt [rate]. */
     val rateUntil: LocalDate?,
     /** De rente na [rateUntil], en over het geld boven [rateLimit]. */
-    val rateAfter: BigDecimal?, val rateChecked: LocalDate?) {
+    val rateAfter: BigDecimal?, val rateChecked: LocalDate?,
+    /** Het rekeningnummer op de kwartaalrapporten waar de stand uit komt; zie [InvestmentService]. */
+    val reportAccount: String? = null) {
 
     val amount: BigDecimal get() = balance ?: BigDecimal.ZERO
 
@@ -72,7 +74,7 @@ class PlanRepository(private val jdbc: JdbcTemplate) {
     fun places(): List<Place> = jdbc.query("select * from money_place order by id") { rs, _ ->
         Place(rs.getLong("id"), rs.getString("account_id"), rs.getString("name"), PlaceKind.valueOf(rs.getString("kind")), rs.getBigDecimal("balance"),
             rs.getDate("balance_on")?.toLocalDate(), rs.getBigDecimal("rate"), rs.getBigDecimal("rate_limit"), rs.getDate("rate_until")?.toLocalDate(),
-            rs.getBigDecimal("rate_after"), rs.getDate("rate_checked")?.toLocalDate())
+            rs.getBigDecimal("rate_after"), rs.getDate("rate_checked")?.toLocalDate(), rs.getString("report_account"))
     }
 
     fun savePlace(p: Place) {

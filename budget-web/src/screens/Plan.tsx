@@ -9,6 +9,8 @@ type Kind = 'PAY' | 'RESERVE' | 'INVEST' | 'PENSION' | 'OUT'
 interface Place {
   id: number; accountId: string | null; name: string; kind: Kind; balance: number | null; balanceOn: string | null
   rate: number | null; rateLimit: number | null; rateUntil: string | null; rateAfter: number | null
+  /** Gevuld als de stand uit de kwartaalrapporten komt. */
+  reportAccount: string | null
 }
 interface Extra { id: number; name: string; amount: number; every: number; start: string; end: string; day: number }
 interface Settings { budgetId: number; minimum: number; invoiceOwner: string; invoicePostId: number }
@@ -32,6 +34,7 @@ const EVERY: Record<number, string> = { 0: 'Eén keer', 1: 'Elke maand', 3: 'Elk
 // De vooruitblik komt in euro's van de server; de rest van de app rekent in centen.
 const whole = (amount: number) => euro(amount * 100)
 const percentText = (rate: number) => `${rate.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+const dayMonth = (date: string) => new Date(date).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })
 const text = (value: number | null) => (value === null ? '' : plainEuro(value))
 
 /** Hoe het geld er het komende jaar voor staat: de stand per maand, het laagste punt en wat er te doen is. */
@@ -116,7 +119,7 @@ export function PlanPage({ s }: { s: State }) {
           <button key={p.accountId ?? p.id} className="row row-button" onClick={() => setPlace(p)}>
             <span className="row-main">
               <span className="row-title wrap">{p.name}</span>
-              <span className="row-sub">{KINDS[p.kind]}{p.rate !== null && ` · ${percentText(p.rate)} rente`}{yearly !== null && yearly > 0 && `, ${whole(yearly)} per jaar`}</span>
+              <span className="row-sub">{KINDS[p.kind]}{p.rate !== null && ` · ${percentText(p.rate)} rente`}{yearly !== null && yearly > 0 && `, ${whole(yearly)} per jaar`}{p.reportAccount && p.balanceOn && ` · stand van ${dayMonth(p.balanceOn)}`}</span>
             </span>
             <span className="txn-value">{p.balance === null ? '–' : whole(p.balance)}</span>
             <Icon name="right" size={18} />
@@ -203,7 +206,8 @@ function PlaceSheet({ place, onClose, save }: { place: Place | null; onClose: ()
   return (
     <Sheet title={place?.name ?? 'Rekening toevoegen'} onClose={onClose}>
       {!linked && <label className="field"><span>Naam</span><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Beleggingsrekening" /></label>}
-      {!linked && <Money label="Wat staat er nu?" value={balance} onChange={setBalance} help={place?.balanceOn ? `Laatst ingevuld op ${new Date(place.balanceOn).toLocaleDateString('nl-NL')}.` : undefined} />}
+      {!linked && <Money label="Wat staat er nu?" value={balance} onChange={setBalance} help={place?.balanceOn ? `${place.reportAccount ? 'Stand van' : 'Laatst ingevuld op'} ${new Date(place.balanceOn).toLocaleDateString('nl-NL')}.${place.reportAccount ? ' Een nieuwer kwartaalrapport past dit vanzelf aan.' : ''}` : undefined} />}
+      {place?.reportAccount && <p className="small"><a className="link" href="#/meer/beleggingen">Waarde, inleg en rendement per kwartaal</a><br /><span className="muted">Verwijder je deze rekening, dan gaan de ingelezen rapporten ook weg.</span></p>}
       <label className="field">
         <span>Waar is het geld voor?</span>
         <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</select>

@@ -15,11 +15,13 @@ import { PrintPage } from './Print'
 import { AnalysisPage } from './Analysis'
 import { PlanPage } from './Plan'
 import { MailPage } from './MonthlyMail'
+import { InvestmentsPage, ReportUpload } from './Investments'
 
 export function More({ page, preview }: { page: string; preview: boolean }) {
   const s = useStore()
   switch (page) {
     case 'vooruitblik': return <PlanPage s={s} />
+    case 'beleggingen': return <InvestmentsPage />
     case 'maandmail': return <MailPage />
     case 'regels': return <Rules s={s} />
     case 'meldingen': return <Alerts s={s} />
@@ -34,6 +36,7 @@ export function More({ page, preview }: { page: string; preview: boolean }) {
 function Menu({ s, preview }: { s: State; preview: boolean }) {
   const items = [
     { href: '#/meer/vooruitblik', icon: 'calendar', title: 'Vooruitblik', sub: 'Hoe je geld er het komende jaar voor staat' },
+    { href: '#/meer/beleggingen', icon: 'chart', title: 'Beleggingen en pensioen', sub: 'Waarde, inleg en rendement per kwartaal' },
     { href: '#/meer/maandmail', icon: 'mail', title: 'Maandmail', sub: 'Elke maand een overzicht per mail' },
     { href: '#/meer/regels', icon: 'rule', title: 'Regels', sub: s.rules.length ? `${plural(s.rules.length, 'regel', 'regels')} delen betalingen automatisch in` : 'Ontstaan vanzelf bij het indelen' },
     { href: '#/meer/meldingen', icon: 'bell', title: 'Meldingen', sub: 'Bericht als een budget (bijna) op is' },
@@ -405,6 +408,7 @@ function Accounts({ s }: { s: State }) {
       </div>
       <BankLink />
       <CardStatements s={s} />
+      <ReportUpload />
     </div>
   )
 }

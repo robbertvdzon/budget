@@ -129,6 +129,7 @@ function Shell({ preview, retry }: { preview: boolean; retry: () => void }) {
   const underMore = section === 'meer'
   const more = [
     { href: '#/meer/vooruitblik', icon: 'calendar', label: 'Vooruitblik', page: 'vooruitblik' },
+    { href: '#/meer/beleggingen', icon: 'chart', label: 'Beleggingen', page: 'beleggingen' },
     { href: '#/meer/maandmail', icon: 'mail', label: 'Maandmail', page: 'maandmail' },
     { href: '#/meer/regels', icon: 'rule', label: 'Regels', page: 'regels' },
     { href: '#/meer/meldingen', icon: 'bell', label: 'Meldingen', page: 'meldingen' },

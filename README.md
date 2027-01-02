@@ -115,6 +115,11 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   Je stelt één bedrag in: wat er op het *laagste punt* van dat jaar nog op de betaalrekeningen samen moet staan
   (standaard € 15.000). Spaargeld, beleggingen en pensioen tellen daar niet in mee. De app zegt hoeveel je kunt
   missen of hoeveel erbij moet. De grafiek toont de stand als lijn, met inkomsten en uitgaven als staven. Rentes vul je zelf in.
+- **Beleggingen en pensioen** (*Meer › Beleggingen*, `plan/QuarterReports.kt` en `plan/Investments.kt`): leest de
+  kwartaalrapporten van Brand New Day uit de pdf (kiezen bij *Rekeningen* of op de pagina zelf). Per rekening zie je
+  waarde, inleg, rendement en kosten per kwartaal. Een rapport telt alleen mee als begin + inleg + rendement het
+  eindbedrag geeft. De rekening komt vanzelf in de vooruitblik met de stand van het nieuwste rapport; vul je zelf
+  een nieuwere stand in, dan blijft die staan tot er een later rapport is. De pdf zelf wordt niet bewaard.
 - **Facturen** in de vooruitblik komen alleen-lezen uit de facturatie-app. Een openstaande factuur telt zonder
   btw mee rond de dag waarop die klant meestal betaalt; na zestig dagen te laat telt hij niet meer. Zonder
   factuur geldt het bedrag uit het budget, als schatting.

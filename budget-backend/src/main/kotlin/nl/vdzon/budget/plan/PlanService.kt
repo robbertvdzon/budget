@@ -77,10 +77,11 @@ class PlanService(private val repo: LedgerRepository, private val plan: PlanRepo
             requireNotNull(input.balance) { "Vul in hoeveel er staat" }
         }
         val manual = input.accountId == null
+        // Een andere naam geven is geen nieuwe stand: dan blijft de datum van het kwartaalrapport staan.
+        val sameBalance = before?.reportAccount != null && before.balance?.compareTo(money(input.balance)) == 0
         plan.savePlace(Place(before?.id ?: 0, input.accountId, if (manual) name else "", kind, if (manual) money(input.balance) else null,
-            if (manual) today() else null, input.rate, money(input.rateLimit), input.rateUntil, input.rateAfter, if (input.rate == null) null else today()))
+            if (!manual) null else if (sameBalance) before?.balanceOn else today(), input.rate, money(input.rateLimit), input.rateUntil, input.rateAfter, if (input.rate == null) null else today()))
     }
-    fun deletePlace(id: Long) = plan.deletePlace(id)
 
     fun extras() = plan.extras()
     fun saveExtra(input: Extra) {

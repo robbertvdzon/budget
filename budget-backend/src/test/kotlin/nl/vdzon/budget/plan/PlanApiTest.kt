@@ -49,6 +49,46 @@ class PlanApiTest {
 
     @BeforeEach fun fill() { ledger.sync(); smtp.mails.clear() }
 
+    private fun upload(pdf: ByteArray): JsonNode {
+        val form = org.springframework.util.LinkedMultiValueMap<String, Any>()
+        form.add("file", object : org.springframework.core.io.ByteArrayResource(pdf) { override fun getFilename() = "rapport.pdf" })
+        val r = rest.exchange("/api/v1/plan/investments/import", HttpMethod.POST, HttpEntity(form, HttpHeaders().apply { contentType = MediaType.MULTIPART_FORM_DATA }), String::class.java)
+        return mapper.readTree(r.body)
+    }
+
+    @Test
+    fun `kwartaalrapporten zetten de stand in de vooruitblik en tellen niet dubbel`() {
+        fun place() = get("/plan").path("places").map { it.path("place") }.single { it.path("reportAccount").asText() == "NL00BNDA******1234" }
+        val pay = get("/plan").path("forecast").path("pay")
+        val second = ExampleReport.pdf(2, 2026, "1.000,00", "100,00", "1.150,00", "50,00")
+        assertTrue(upload(second).path("ok").asBoolean())
+        assertEquals("INVEST", place().path("kind").asText())
+        assertEquals(1150.0, place().path("balance").asDouble(), 0.001)
+        assertEquals("2026-06-30", place().path("balanceOn").asText())
+        assertEquals(pay, get("/plan").path("forecast").path("pay"))
+
+        // Nog een keer hetzelfde rapport, en een ouder: de stand blijft die van het nieuwste.
+        assertEquals(1, upload(second).path("known").asInt())
+        upload(ExampleReport.pdf(1, 2026, "900,00", "0,00", "1.000,00", "100,00"))
+        val reports = get("/plan/investments").single { it.path("account").asText() == "NL00BNDA******1234" }.path("reports")
+        assertEquals(listOf(1, 2), reports.map { it.path("quarter").asInt() })
+        assertEquals(1, reports[1].path("funds").size())
+        assertEquals(1150.0, place().path("balance").asDouble(), 0.001)
+
+        // Een andere naam is geen nieuwe stand; een eigen bedrag wel, en dat blijft staan tot er een rapport van later is.
+        val id = place().path("id").asLong()
+        post("/plan/places", mapOf("id" to id, "name" to "Mijn beleggingen", "kind" to "INVEST", "balance" to 1150))
+        assertEquals("2026-06-30", place().path("balanceOn").asText())
+        post("/plan/places", mapOf("id" to id, "name" to "Mijn beleggingen", "kind" to "INVEST", "balance" to 1300))
+        upload(second)
+        assertEquals(1300.0, place().path("balance").asDouble(), 0.001)
+        assertEquals("Mijn beleggingen", place().path("name").asText())
+
+        assertFalse(upload("onzin".toByteArray()).path("ok").asBoolean())
+        call(HttpMethod.DELETE, "/plan/places/$id")
+        assertTrue(get("/plan/investments").none { it.path("account").asText() == "NL00BNDA******1234" })
+    }
+
     @Test
     fun `plekken, extra's en facturen tellen mee in de vooruitblik`() {
         val before = get("/plan").path("forecast")
