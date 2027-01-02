@@ -82,10 +82,10 @@ class BankLinks(private val jdbc: JdbcTemplate, private val tx: TransactionTempl
     }
 
     /** Haalt op als het laatste ophalen langer dan [minAgeMinutes] geleden is. */
-    fun fetchIfStale(minAgeMinutes: Long): FetchResult? {
+    fun fetchIfStale(minAgeMinutes: Long): FetchResult? = synchronized(lock) {
+        // Binnen het slot: drukken twee mensen tegelijk, dan wacht de tweede en ziet hij dat het al is gedaan.
         val last = fetchedAt()
-        if (last != null && last.isAfter(Instant.now().minusSeconds(minAgeMinutes * 60))) return null
-        return fetch()
+        if (last != null && last.isAfter(Instant.now().minusSeconds(minAgeMinutes * 60))) null else fetch()
     }
 
     /** Haalt de boekingen van de laatste 89 dagen en de saldi van alle rekeningen op. */

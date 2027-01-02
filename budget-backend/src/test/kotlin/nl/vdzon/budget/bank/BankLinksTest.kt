@@ -137,6 +137,14 @@ class BankLinksTest {
         assertEquals(listOf("Koffie" to false, "Supermarkt" to false), gateway.snapshot(null).transactions.map { it.counterparty to it.pending }.sortedBy { it.first })
     }
 
+    @Test
+    fun `tegelijk op ophalen drukken haalt maar een keer op`() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val links = BankLinks(jdbc, tx, mapper, FakeBank({ calls.incrementAndGet(); Thread.sleep(200); emptyList() }, mapper), null)
+        (1..2).map { Thread { links.fetchIfStale(60) }.apply { start() } }.forEach { it.join() }
+        assertEquals(1, calls.get())
+    }
+
     private fun session(vararg accounts: String) = mapper.readTree(
         """{"session_id":"s2","access":{"valid_until":"${Instant.now().plusSeconds(86400)}"},"accounts":[${accounts.joinToString(",")}]}""")
     private fun account(iban: String, hash: String, currency: String, name: String = "") =
