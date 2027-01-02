@@ -153,7 +153,7 @@ object MonthlyMail {
 
     private fun notes(d: MailData): List<String> = buildList {
         val late = d.forecast.invoices.filter { it.overdue }
-        if (late.isNotEmpty()) add("${if (late.size == 1) "Eén factuur is" else "${late.size} facturen zijn"} te laat betaald: samen ${euro(late.sumOf { it.amount })} zonder btw.")
+        if (late.isNotEmpty()) add("${if (late.size == 1) "Eén factuur is" else "${late.size} facturen zijn"} nog niet betaald en te laat: samen ${euro(late.sumOf { it.amount })} zonder btw.")
         if (d.report.open > 0) add("${if (d.report.open == 1) "Eén betaling is" else "${d.report.open} betalingen zijn"} nog niet ingedeeld (${euro(d.report.openAmount)}).")
     }
 
