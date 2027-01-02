@@ -288,7 +288,7 @@ export function useStore(): State {
 
 function metaPatch(meta: Meta): Partial<State> {
   return {
-    accounts: meta.accounts, categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
+    accounts: [...meta.accounts].sort((a, b) => (a.label || a.name || a.iban).localeCompare(b.label || b.name || b.iban, 'nl')), categories: [...meta.categories].sort((a, b) => a.sort - b.sort), rules: meta.rules,
     posts: [...(meta.posts ?? [])].sort((a, b) => a.sort - b.sort || a.id - b.id), budgets: meta.budgets ?? [],
     mixed: new Set(meta.mixed), notFixed: meta.notFixed ?? [], cardStatements: meta.cardStatements ?? [], choices: meta.choices ?? [], settings: meta.settings, lastSync: meta.lastSync, bankLastSync: meta.bankLastSync,
   }

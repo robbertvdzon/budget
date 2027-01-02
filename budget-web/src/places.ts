@@ -19,10 +19,10 @@ export interface PlaceGroup<T> { title: string; note: string; kind: Kind; /** Zi
 
 const sum = (places: Place[]) => places.reduce((total, p) => total + Math.round((p.balance ?? 0) * 100), 0) / 100
 
-/** De groepen waar iets in zit, in vaste volgorde; pensioen altijd als laatste. */
+/** De groepen waar iets in zit, in vaste volgorde; pensioen altijd als laatste. Binnen een groep op naam. */
 export function groupPlaces<T extends { place: Place }>(all: T[]): PlaceGroup<T>[] {
   return GROUPS.map((group) => {
-    const items = all.filter((x) => x.place.kind === group.kind)
+    const items = all.filter((x) => x.place.kind === group.kind).sort((a, b) => a.place.name.localeCompare(b.place.name, 'nl'))
     return { ...group, counts: group.kind !== 'OUT' && group.kind !== 'PENSION', items, total: sum(items.map((x) => x.place)) }
   }).filter((group) => group.items.length > 0)
 }

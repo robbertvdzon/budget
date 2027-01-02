@@ -11,6 +11,11 @@ describe('waar het geld staat', () => {
     expect(groups.map((g) => [g.title, g.total])).toEqual([['Betaalrekeningen', 100.3], ['Spaargeld', 50], ['Beleggingen', 200], ['Telt niet mee', 999], ['Pensioen', 300]])
     expect(grandTotal(groups)).toBe(350.3)
   })
+  it('zet de rekeningen in een groep op naam', () => {
+    const names = ['Revolut (Robbert)', 'ABN AMRO (zakelijk)', 'Revolut (dagelijks)', 'ABN AMRO (voorheen)', 'ABN AMRO (vaste lasten)']
+    expect(groupPlaces(names.map((n) => item('PAY', 1, n)))[0]!.items.map((x) => x.place.name))
+      .toEqual(['ABN AMRO (vaste lasten)', 'ABN AMRO (voorheen)', 'ABN AMRO (zakelijk)', 'Revolut (dagelijks)', 'Revolut (Robbert)'])
+  })
   it('laat lege groepen weg en telt een onbekende stand als nul', () => {
     const groups = groupPlaces([item('PAY', null), item('PAY', 10)])
     expect(groups.map((g) => g.title)).toEqual(['Betaalrekeningen'])
