@@ -142,7 +142,7 @@ class FlowTest {
         val full = MonthlyMail.render(MailData(report, f.copy(invoices = bills), today, today, "https://app", rows))
         val order = listOf("Waar jullie zelf op kunnen sturen", "cid:verloop-", "Komt eraan", "Alle categorieën", "Facturen die te laat zijn", "Klant A", "F1 · 12 dagen te laat", "F2 · 1 dag te laat", "€\u00a0300", "Facturen die nog open staan", "Klant &amp; Co").map(full.html::indexOf)
         assertTrue(order.all { it > 0 } && order == order.sorted()) { order.toString() }
-        assertTrue(full.text.contains("Klant & Co F3: €\u00a0300, betalen voor") && !mail.html.contains("Facturen die"))
+        assertTrue(full.text.contains("Klant & Co F3: €\u00a0300, uiterlijk") && !mail.html.contains("Facturen die"))
         val failed = MonthlyMail.render(MailData(report, f.copy(warnings = listOf("${MonthlyMail.NO_INVOICES}; dit inkomen komt nu uit het budget.")), today, today, "https://app", rows))
         assertTrue(failed.html.contains("dus hier staat niet wat er nog open is"))
         System.getenv("MAIL_SAMPLE")?.let { java.io.File("$it.facturen.html").writeText(full.standalone()) }

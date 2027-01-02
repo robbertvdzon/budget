@@ -159,7 +159,7 @@ object MonthlyMail {
         }
         // Te laat eerst, de oudste bovenaan.
         val (late, open) = f.invoices.sortedBy { it.dueDate }.partition { it.overdue }
-        fun term(i: ExpectedInvoice) = if (i.overdue) java.time.temporal.ChronoUnit.DAYS.between(i.dueDate, d.today).let { "$it ${if (it == 1L) "dag" else "dagen"} te laat" } else "betalen voor ${day(i.dueDate)}"
+        fun term(i: ExpectedInvoice) = if (i.overdue) java.time.temporal.ChronoUnit.DAYS.between(i.dueDate, d.today).let { "$it ${if (it == 1L) "dag" else "dagen"} te laat" } else "uiterlijk ${day(i.dueDate)}"
         val bills = listOf("Facturen die te laat zijn" to late, "Facturen die nog open staan" to open).filter { it.second.isNotEmpty() }
         bills.forEach { (title, list) ->
             page.heading(title)
