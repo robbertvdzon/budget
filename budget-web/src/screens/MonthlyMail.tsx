@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { addMonths, monthName } from '../format'
 import { showToast } from '../store'
-import { PageHeader } from '../ui'
+import { Icon, PageHeader, Sheet } from '../ui'
 
 interface MailStatus {
   configured: boolean
   settings: { on: boolean; to: string[] }
   people: string[]
+  addresses: Record<string, string>
   month: string
   lastSent: string | null
   lastError: string | null
@@ -20,6 +21,7 @@ export function MailPage() {
   const [mail, setMail] = useState<{ subject: string; html: string } | null>(null)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
   useEffect(() => {
     api<MailStatus>('/mail').then((s) => {
       setStatus(s)
@@ -56,13 +58,17 @@ export function MailPage() {
       {status.lastError && <p className="card small error">De laatste keer ging het mis: {status.lastError}</p>}
       <div className="card list">
         {status.people.map((person) => (
-          <label key={person} className="row switch-row">
-            <span className="row-main"><span className="row-title">{person}</span></span>
-            <input type="checkbox" className="switch" checked={to.includes(person)} disabled={working} onChange={(e) => {
+          <div key={person} className="row switch-row">
+            <span className="row-main">
+              <span className="row-title">{status.addresses[person] ?? person}</span>
+              {(status.addresses[person] ?? person) !== person && <span className="row-sub">In plaats van {person}</span>}
+            </span>
+            <button className="icon-button" aria-label={`Mailadres van ${person} wijzigen`} disabled={working} onClick={() => setEditing(person)}><Icon name="edit" size={18} /></button>
+            <input type="checkbox" className="switch" aria-label={`Mail naar ${status.addresses[person] ?? person}`} checked={to.includes(person)} disabled={working} onChange={(e) => {
               const next = e.target.checked ? [...to, person] : to.filter((p) => p !== person)
               void save(on && next.length > 0, next)
             }} />
-          </label>
+          </div>
         ))}
         <label className="row switch-row">
           <span className="row-main">
@@ -89,10 +95,36 @@ export function MailPage() {
             {working ? 'Even geduld…' : 'Stuur mij een testmail'}
           </button>
         </div>
-        <p className="muted small">Een testmail gaat alleen naar jou.</p>
+        <p className="muted small">Een testmail gaat alleen naar jou, op het adres dat hierboven staat.</p>
       </div>
       {error && <p className="error">{error}</p>}
       {mail ? <iframe className="mail-preview" title={mail.subject} sandbox="allow-same-origin" srcDoc={mail.html} /> : !error && <p className="muted">Het voorbeeld wordt gemaakt…</p>}
+      {editing && (
+        <AddressSheet person={editing} address={status.addresses[editing] ?? editing} working={working} onClose={() => setEditing(null)}
+          onSave={(address) => run(async () => {
+            setStatus(await api<MailStatus>('/mail/address', { person: editing, address }))
+            setEditing(null)
+          })} />
+      )}
     </div>
+  )
+}
+
+function AddressSheet({ person, address, working, onClose, onSave }: { person: string; address: string; working: boolean; onClose: () => void; onSave: (address: string) => Promise<void> }) {
+  const [value, setValue] = useState(address)
+  return (
+    <Sheet title="Mailadres" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => {
+        e.preventDefault()
+        void onSave(value)
+      }}>
+        <label className="field">
+          <span>Stuur de maandmail naar</span>
+          <input type="email" value={value} maxLength={200} autoComplete="email" onChange={(e) => setValue(e.target.value)} placeholder={person} />
+          <span className="field-help">Inloggen blijft met {person}. Leeg laten stuurt de mail daarheen.</span>
+        </label>
+        <div className="button-row"><button type="submit" className="button button-primary" disabled={working}>Opslaan</button></div>
+      </form>
+    </Sheet>
   )
 }

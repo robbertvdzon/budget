@@ -45,6 +45,10 @@ class PlanController(private val auth: AuthService, private val plan: PlanServic
     fun saveMail(@RequestHeader("Authorization", required = false) h: String?, @RequestBody input: MailSettings): ResponseEntity<Map<String, Any?>> {
         auth.requireIdentity(h); mail.save(input); return private(mail.status())
     }
+    @PostMapping("/mail/address")
+    fun saveAddress(@RequestHeader("Authorization", required = false) h: String?, @RequestBody input: MailAddress): ResponseEntity<Map<String, Any?>> {
+        auth.requireIdentity(h); mail.saveAddress(input); return private(mail.status())
+    }
     @GetMapping("/mail/preview")
     fun preview(@RequestHeader("Authorization", required = false) h: String?, @RequestParam(required = false) month: String?): ResponseEntity<MailContent> {
         auth.requireIdentity(h); return private(mail.content(month(month)))
@@ -53,8 +57,8 @@ class PlanController(private val auth: AuthService, private val plan: PlanServic
     /** Een testmail gaat altijd naar wie hem aanvraagt. */
     @PostMapping("/mail/test")
     fun test(@RequestHeader("Authorization", required = false) h: String?, @RequestBody input: TestMailRequest): ResponseEntity<Map<String, String>> {
-        val to = auth.requireIdentity(h)
-        try { mail.sendTest(to, month(input.month)) } catch (e: MailFailed) { throw ResponseStatusException(HttpStatus.BAD_GATEWAY, e.message) }
+        val person = auth.requireIdentity(h)
+        val to = try { mail.sendTest(person, month(input.month)) } catch (e: MailFailed) { throw ResponseStatusException(HttpStatus.BAD_GATEWAY, e.message) }
         return private(mapOf("to" to to))
     }
 }

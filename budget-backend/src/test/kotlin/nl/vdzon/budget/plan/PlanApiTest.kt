@@ -100,6 +100,21 @@ class PlanApiTest {
     }
 
     @Test
+    fun `iedereen kan een eigen mailadres kiezen en leeg is weer het inlogadres`() {
+        val me = "preview@budget.local"
+        val (_, saved) = post("/mail/address", mapOf("person" to me, "address" to " ik@elders.example "))
+        assertEquals("ik@elders.example", saved.path("addresses").path(me).asText())
+        assertEquals("ander@budget.local", saved.path("addresses").path("ander@budget.local").asText())
+        assertEquals("ik@elders.example", post("/mail/test", emptyMap<String, String>()).second.path("to").asText())
+        assertEquals(listOf("ik@elders.example"), smtp.mails.map { it.first })
+        listOf("geen adres", "a@b.nl,c@d.nl", "a@b.nl\r\nBcc: c@d.nl", "Naam <a@b.nl>", "a@b").forEach {
+            assertEquals(400, post("/mail/address", mapOf("person" to me, "address" to it)).first) { it }
+        }
+        assertEquals(400, post("/mail/address", mapOf("person" to "vreemd@example.com", "address" to "a@b.nl")).first)
+        assertEquals(me, post("/mail/address", mapOf("person" to me, "address" to "")).second.path("addresses").path(me).asText())
+    }
+
+    @Test
     fun `namen in de mail worden als tekst getoond`() {
         post("/plan/places", mapOf("name" to "<img src=x>", "kind" to "RESERVE", "balance" to 1))
         val html = get("/mail/preview").path("html").asText()

@@ -12,6 +12,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 data class MailSettings(val on: Boolean = false, val to: List<String> = emptyList())
+data class MailAddress(val person: String = "", val address: String = "")
 class MailFailed(message: String) : RuntimeException(message)
 
 /** Verstuurt de maandmail: vanzelf van de 3e tot en met de 10e van de maand, of als test naar jezelf. */
@@ -46,7 +47,19 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         repo.putSetting("mail.on", input.on.toString())
     }
 
-    fun status(): Map<String, Any?> = mapOf("configured" to configured, "settings" to settings(), "people" to plan.people(), "month" to lastMonth().toString(),
+    /** Waar de mail van [person] heen gaat: het adres waarmee hij inlogt, of een eigen keuze. */
+    fun addressOf(person: String): String = repo.setting("mail.address:$person")?.ifBlank { null } ?: person
+
+    /** Een leeg adres zet hem terug op het adres waarmee [MailAddress.person] inlogt. */
+    fun saveAddress(input: MailAddress) {
+        require(input.person in plan.people()) { "Onbekende persoon" }
+        val address = input.address.trim()
+        require(address.isEmpty() || (address.length <= 200 && ADDRESS.matches(address))) { "Dit is geen geldig mailadres" }
+        repo.putSetting("mail.address:${input.person}", if (address.equals(input.person, ignoreCase = true)) "" else address)
+    }
+
+    fun status(): Map<String, Any?> = mapOf("configured" to configured, "settings" to settings(), "people" to plan.people(),
+        "addresses" to plan.people().associateWith(::addressOf), "month" to lastMonth().toString(),
         "lastSent" to repo.setting("mail.lastSent"), "lastError" to repo.setting("mail.lastError")?.ifBlank { null })
 
     fun lastMonth(): YearMonth = YearMonth.from(plan.today()).minusMonths(1)
@@ -58,9 +71,10 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
             secrets.appUrl, test, invoices.sample))
     }
 
-    fun sendTest(to: String, month: YearMonth) {
+    /** Geeft terug naar welk adres de testmail ging. */
+    fun sendTest(person: String, month: YearMonth): String {
         if (!configured) throw MailFailed("De mailserver is nog niet ingesteld.")
-        deliver(to, content(month, test = true))
+        return addressOf(person).also { deliver(it, content(month, test = true)) }
     }
 
     private fun deliver(to: String, mail: MailContent) {
@@ -89,10 +103,15 @@ class MailService(private val repo: LedgerRepository, private val plan: PlanServ
         if (open.isEmpty()) return
         val mail = content(month)
         var error = ""
-        open.forEach { to ->
-            runCatching { deliver(to, mail) }.onSuccess { sent += to; repo.putSetting(key, sent.joinToString(",")); repo.putSetting("mail.lastSent", LocalDate.now(plan.zone).toString()) }
+        open.forEach { person ->
+            runCatching { deliver(addressOf(person), mail) }.onSuccess { sent += person; repo.putSetting(key, sent.joinToString(",")); repo.putSetting("mail.lastSent", LocalDate.now(plan.zone).toString()) }
                 .onFailure { error = it.message ?: "Versturen mislukt" }
         }
         repo.putSetting("mail.lastError", error)
+    }
+
+    private companion object {
+        /** Precies één adres; geen naam erbij, geen lijst en geen regeleinden. */
+        val ADDRESS = Regex("[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+")
     }
 }

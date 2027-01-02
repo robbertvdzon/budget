@@ -119,7 +119,7 @@ beginscherm zet (PWA). Iedereen die mag inloggen werkt in hetzelfde huishoudboek
   btw mee rond de dag waarop die klant meestal betaalt; na zestig dagen te laat telt hij niet meer. Zonder
   factuur geldt het bedrag uit het budget, als schatting.
 - **Maandmail** (*Meer › Maandmail*): op de 3e van de maand, of uiterlijk de 10e als het eerder niet lukte, naar
-  wie je kiest uit de mensen die mogen inloggen. Er staat een voorbeeld in beeld, en je stuurt er jezelf een
+  wie je kiest uit de mensen die mogen inloggen, op een mailadres naar keuze. Er staat een voorbeeld in beeld, en je stuurt er jezelf een
   testmail mee. Versturen kan pas met `BUDGET_MAIL_*` in `secrets.env` (zie `secrets.example.env`).
 
 ## Opbouw
