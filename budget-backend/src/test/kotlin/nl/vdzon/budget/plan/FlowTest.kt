@@ -151,6 +151,12 @@ class FlowTest {
         assertEquals("daily-ahead", action.key); assertTrue(!action.soon)
         assertTrue(action.title.contains("€\u00a0500 over van Spaar naar Dag") && action.text.contains("vóór 27 mei") && action.text.contains("€\u00a0136 per dag")) { action.toString() }
         assertTrue(run(onPlan() + spend, places(daily = 3000)).actions.isEmpty())
+        // Een grote uitgave die eraan komt telt mee in het bedrag, en zonder genoeg spaargeld komt het van de vaste rekening.
+        val trip = Books(accounts, categories + Category(3, "Wintersport", "", "", "EXPENSE", 3, ""), posts + Post(31, 3, "Overig", type = Post.OTHER), listOf(budget.copy(lines = budget.lines + once(31, 4, 9000))), onPlan())
+        val now = Planner.forecast(trip, settings, places(main = 40000, saved = 4000, daily = 100), emptyList(), null, today).actions.first { it.key.startsWith("daily") }
+        assertTrue(now.key == "daily-low" && now.title.contains("over van Vast naar Dag") && now.text.contains("ook voor Wintersport")) { now.toString() }
+        // 100 + 36 dagen van 125 - 9000 = -4.400; met de grens van 1.000 is er 5.400 nodig.
+        assertTrue(now.title.contains("€\u00a05.400")) { now.toString() }
         // Onder de grens van nu: één actie, niet twee over dezelfde rekening.
         assertEquals("daily-low", run(onPlan() + spend, places(daily = 900)).actions.single().key)
     }

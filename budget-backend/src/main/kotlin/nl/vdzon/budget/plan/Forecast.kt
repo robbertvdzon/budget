@@ -143,9 +143,10 @@ object Planner {
         // Een stand van dagen geleden of een verlopen toestemming: dan klopt "op schema" misschien niet.
         val old = places.filter { it.accountId != null && (it.kind == PlaceKind.PAY || it.kind == PlaceKind.RESERVE) && (it.balanceOn == null || it.balanceOn < today.minusDays(3)) }
         val outlook = if (flow == null) emptyList() else OutlookPlanner.outlook(books, settings, places, extras, months, today)
-        // Is er op een rekening nu al iets te doen, dan eerst dat.
+        // Is er op een rekening nu al iets te doen, dan eerst dat; het bedrag komt uit het verloop, want dat telt ook wat eraan komt.
+        val urgent = flow?.actions.orEmpty().map { a -> outlook.firstOrNull { it.action?.key == a.key }?.action ?: a }
         val ahead = outlook.mapNotNull { o -> o.action?.takeIf { a -> flow!!.actions.none { it.key.substringBefore('-') == a.key.substringBefore('-') } } }
-        val actions = flow?.actions.orEmpty() + ahead + tips.filter { it.level == "WARN" }.map { Action("tip:${it.title.filterNot(Char::isDigit)}", it.title, it.text) } +
+        val actions = urgent + ahead + tips.filter { it.level == "WARN" }.map { Action("tip:${it.title.filterNot(Char::isDigit)}", it.title, it.text) } +
             (if (flow != null) shortage(settings, months, start, now) else emptyList()) +
             expiring.filter { it.second <= today.plusDays(14) }.map { (bank, until) -> Action("consent:$bank", "Geef $bank opnieuw toestemming",
                 (if (until < today) "De toestemming is verlopen; er komen geen nieuwe betalingen binnen." else "De toestemming loopt tot ${day(until)}.") + " Dat doe je in de app bij Rekeningen.") } +

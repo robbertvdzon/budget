@@ -51,7 +51,8 @@ object OutlookPlanner {
         fun pay(id: String) = places.firstOrNull { id.isNotBlank() && it.accountId == id && it.kind == PlaceKind.PAY && it.balance != null }
         val main = pay(settings.mainAccount)
         val daily = pay(settings.dailyAccount)
-        val savings = places.filter { it.kind == PlaceKind.RESERVE }.maxByOrNull { it.amount }?.name ?: "de spaarrekening"
+        val saved = places.filter { it.kind == PlaceKind.RESERVE }.maxByOrNull { it.amount }
+        val savings = saved?.name ?: "de spaarrekening"
         val end = today.plusMonths(MONTHS)
         val horizon = generateSequence(YearMonth.from(today)) { it.plusMonths(1) }.takeWhile { it <= YearMonth.from(end) }.toList()
         val internal = FlowPlanner.internal(books)
@@ -155,12 +156,18 @@ object OutlookPlanner {
             val spend = pace ?: if (budgetDays == 0L) ZERO else per(budgetTotal, budgetDays)
             val note = (if (pace != null) "Als jullie blijven uitgeven zoals de laatste 30 dagen: ${euro(pace)} per dag." else "Als jullie volgens het budget uitgeven.") +
                 " Er komt ${euro(settings.daily)} per dag bij." + large.groupBy { it.name }.map { (name, l) -> " De daling in ${list(l.map { monthName(YearMonth.from(it.on)) }.distinct())} is voor $name." }.joinToString("")
-            val short = points.firstOrNull { it.balance < limit }?.takeIf { it.date > today }
+            val short = points.firstOrNull { it.balance < limit }
             result += AccountOutlook(FlowRole.DAILY, daily.name, points, limit, note, short?.let {
-                val amount = FlowPlanner.up(limit - points.minOf { p -> p.balance })
-                Action("daily-ahead", "Maak ${euro(amount)} over van $savings naar ${daily.name}",
-                    "Doe dat vóór ${FlowPlanner.short(it.date)}. Zonder actie zakt de rekening dan onder ${euro(limit)}. Er gaat ongeveer ${euro(spend)} per dag af en er komt ${euro(settings.daily)} per dag bij. " +
-                        "Met ${euro(amount)} erbij is het tot ${FlowPlanner.short(end)} genoeg.", soon = it.date <= today.plusDays(PACE_DAYS))
+                val now = it.date <= today
+                val needed = limit - points.minOf { p -> p.balance }
+                val amount = FlowPlanner.up(if (now) needed.max(settings.dailyBuffer - daily.amount) else needed)
+                // Staat het teveel nog op de vaste rekening en is er te weinig gespaard, dan komt het daarvandaan.
+                val from = if (saved != null && saved.amount >= amount) saved.name else if (main != null && main.amount - settings.mainMax >= amount) main.name else savings
+                val title = "Maak ${euro(amount)} over van $from naar ${daily.name}"
+                val enough = "Met ${euro(amount)} erbij is het tot ${FlowPlanner.short(end)} genoeg" + (if (large.isEmpty()) "." else ", ook voor ${list(large.map { l -> l.name }.distinct())}.")
+                if (now) Action("daily-low", title, "Er staat nog ${euro(daily.amount)}. $enough")
+                else Action("daily-ahead", title, "Doe dat vóór ${FlowPlanner.short(it.date)}. Zonder actie zakt de rekening dan onder ${euro(limit)}. Er gaat ongeveer ${euro(spend)} per dag af en er komt ${euro(settings.daily)} per dag bij. $enough",
+                    soon = it.date <= today.plusDays(PACE_DAYS))
             })
         }
         return result
