@@ -14,6 +14,6 @@ images:
   newTag: sha-0c306c1
 - name: ghcr.io/robbertvdzon/budget-frontend
   newName: ghcr.io/robbertvdzon/budget-frontend
-  newTag: sha-44063c7
+  newTag: sha-26f00d9
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
