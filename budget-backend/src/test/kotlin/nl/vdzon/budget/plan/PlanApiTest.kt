@@ -38,6 +38,7 @@ class PlanApiTest {
     @Autowired lateinit var mapper: ObjectMapper
     @Autowired lateinit var ledger: LedgerService
     @Autowired lateinit var mail: MailService
+    @Autowired lateinit var plan: PlanService
     @Autowired lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
 
     private fun call(method: HttpMethod, path: String, body: Any? = null): Pair<Int, JsonNode> {
@@ -146,6 +147,19 @@ class PlanApiTest {
         repeat(2) { mail.sendMonthly(mail.lastMonth()) }
         assertEquals(listOf("preview@budget.local", "ander@budget.local"), smtp.mails.map { it.first })
         assertTrue(get("/mail").path("lastError").isNull)
+    }
+
+    @Test
+    fun `de grafiek zit als plaatje in de verstuurde mail`() {
+        val account = plan.places().first { it.accountId != null && it.kind == PlaceKind.PAY && it.balance != null }.accountId!!
+        val before = plan.settings()
+        try {
+            plan.saveSettings(before.copy(mainAccount = account))
+            post("/mail/test", emptyMap<String, String>())
+            val message = smtp.mails.single().second
+            assertTrue(message.contains("Content-ID: <verloop-main>") && message.contains("Content-Type: image/png")) { message.take(2000) }
+            assertTrue(get("/mail/preview").path("html").asText().contains("data:image/png;base64,"))
+        } finally { plan.saveSettings(before) }
     }
 
     @Test
