@@ -26,7 +26,7 @@ export function MailPage({ s }: { s: State }) {
   useEffect(() => {
     api<MailStatus>('/mail').then((next) => {
       setStatus(next)
-      setMonth(next.month)
+      setMonth(addMonths(next.month, 1))
     }, (e: Error) => setError(e.message))
   }, [])
   useEffect(() => {
